@@ -2,29 +2,54 @@
 
 # Vocum
 
-Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording, and streaming on Linux. A small speech model runs on your NVIDIA GPU. Audio stays on your machine, and the model ships with the app. [Control panel screenshot](resources/preview.png) · [1.0.0 release notes](RELEASE_NOTES_1.0.0.md)
+Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording, and streaming on Linux. A small speech model runs on your NVIDIA GPU. Audio stays on your machine, and the model ships with the app. [Control panel screenshot](resources/preview.png)
 
 ## Install
 
 Vocum targets x86-64 CachyOS and Bazzite desktops. You need a working NVIDIA driver with CUDA support for compute capability 5.2 or newer, plus a PipeWire session managed by WirePlumber. Run `nvidia-smi -L` in your desktop terminal to check that the driver sees your GPU.
 
-### CachyOS
+### Flatpak
 
-Download `vocum-1.0.0-1-x86_64.pkg.tar.zst` from the 1.0.0 release assets. Install it from the download directory.
+On CachyOS or in Bazzite Desktop Mode, install the downloaded bundle from a terminal. Then open **Vocum** from the application menu.
 
 ```sh
-sudo pacman -U ./vocum-1.0.0-1-x86_64.pkg.tar.zst
+flatpak install --user ./Vocum-1.1.0-x86_64-v4.flatpak
+flatpak run com.iruixos.Vocum --check
+```
+
+This build requires an **x86-64-v4 CPU**. On either distribution, run `/lib64/ld-linux-x86-64.so.2 --help` and look for `x86-64-v4 (supported, searched)`. The Flatpak uses the Freedesktop 25.08 runtime and the NVIDIA extension matching your host driver. Flatpak can download these from Flathub. After a driver update, reboot and run `flatpak update` if the CUDA check fails.
+
+Vocum connects to your desktop’s PipeWire socket to read your selected input and publish **Vocum Microphone**. You can check the inputs it sees with `flatpak run com.iruixos.Vocum --list-inputs`. Changes to **At login** go through your desktop’s background portal.
+
+### AppImage
+
+The AppImage requires an **x86-64-v4 CPU** and **glibc 2.43 or later**. Check glibc with `getconf GNU_LIBC_VERSION`. Save the file in the directory where you intend to keep it, then run it from there.
+
+```sh
+chmod +x ./Vocum-1.1.0-x86_64-v4.AppImage
+./Vocum-1.1.0-x86_64-v4.AppImage --check
+./Vocum-1.1.0-x86_64-v4.AppImage
+```
+
+For microphone discovery, append `--list-inputs`. On a desktop without FUSE, add `--appimage-extract-and-run` before any Vocum arguments. **At login** saves the absolute AppImage path and remembers whether to use extraction. If you move the file, launch it from its new home and turn **At login** off and back on. When switching package formats, turn off **At login** in the previous copy before enabling it in the new one.
+
+### CachyOS
+
+Download `vocum-1.1.0-1-x86_64.pkg.tar.zst` from the 1.1.0 release assets. Install it from the download directory.
+
+```sh
+sudo pacman -U ./vocum-1.1.0-1-x86_64.pkg.tar.zst
 ```
 
 ### Bazzite
 
-In Desktop Mode on a Bazzite NVIDIA image, download the release asset named `vocum-1.0.0.tar.gz`. Build and install the RPM from a host terminal in the download directory.
+In Desktop Mode on a Bazzite NVIDIA image, download the release asset named `vocum-1.1.0.tar.gz`. Build and install the RPM from a host terminal in the download directory.
 
 ```sh
-tar -xzf vocum-1.0.0.tar.gz
-cd vocum-1.0.0
+tar -xzf vocum-1.1.0.tar.gz
+cd vocum-1.1.0
 ./packaging/rpm/build.sh
-rpm-ostree install ./vocum-1.0.0-1.fc*.x86_64.rpm
+rpm-ostree install ./vocum-1.1.0-1.fc*.x86_64.rpm
 ```
 
 The builder uses Podman to download a Fedora environment matching your host release and build a native RPM. Reboot after installation, then open Vocum from the desktop application menu. Physical Bazzite hardware validation is still pending. Local RPM upgrades are manual. To remove it, run `rpm-ostree uninstall vocum` and reboot. [Bazzite package layering guide](https://docs.bazzite.gg/Installing_and_Managing_Software/rpm-ostree/)
@@ -42,7 +67,7 @@ The builder uses Podman to download a Fedora environment matching your host rele
 
 Under **At login**, choose **Don’t start** (the default), **Open Vocum** to open the idle panel, or **Start filtering** to use your saved microphone and strength automatically. If the saved microphone takes time to appear, Vocum waits about 20 seconds before opening the panel for you to choose an input.
 
-The **Theme** selector offers **Dark**, **Retro Terminal**, **Aero**, and **Vapourwave**. You can switch while filtering, and Vocum remembers your choice. The animated **by iruixos** footer opens the project website. [iruixos](https://iruixos.com)
+The **Theme** selector offers **Dark**, **Retro Terminal**, **Aero**, and **Vapourwave**. You can switch while filtering, and Vocum remembers your choice. All four themes share the iruixos header with Vocum’s folded V. The footer shows the installed Vocum version. Click the animated **by iruixos** credit to open the project website. [iruixos](https://iruixos.com)
 
 ## What the filter handles
 
@@ -67,6 +92,18 @@ make -j2
 
 Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
 
+### Rebuild the portable packages
+
+From the repository or the matching `vocum-1.1.0-portable-source.tar.gz`, use the command for your target.
+
+| Target | Build command | Build environment |
+| --- | --- | --- |
+| Flatpak using the KDE SDK | `./packaging/flatpak/build.sh` | Flatpak, flatpak-builder and a Flathub remote. The script builds Vocum inside the KDE 6.11 SDK. The resulting package uses the KDE runtime and its CPU baseline. |
+| Flatpak using local libraries | `./packaging/flatpak/build-local.py` | Arch or CachyOS with the native build dependencies, Python 3, Flatpak, `rsvg-convert` (librsvg) and the installed Freedesktop 25.08 runtime. This is the recipe used for the v4 bundle. |
+| AppImage | `./packaging/appimage/build.py --runtime /path/to/runtime-x86_64` | Arch or CachyOS with the native build dependencies, Python 3.11+, squashfs-tools and an executable standalone x86-64 Type 2 AppImage runtime. [Upstream runtime](https://github.com/AppImage/type2-runtime/releases) |
+
+The local-library builders derive the artifact’s CPU label from the packages they include. Building on a system with a lower CPU baseline and older glibc can widen AppImage compatibility.
+
 ## License and credits
 
-The MIT license covers Vocum’s code, model weights, kernel, documentation, and project artwork. Third-party components retain their own licenses. The package installs notices under `/usr/share/licenses/vocum/`. [MIT license](LICENSE) · [Third-party credits](THIRD-PARTY.md) · [Provenance review](PROVENANCE.md)
+The MIT license covers Vocum’s code, model weights, kernel, documentation, and project artwork. Third-party components retain their own licenses. The package installs notices under `/usr/share/licenses/vocum/`. [MIT license](LICENSE) · [Third-party credits](THIRD-PARTY.md)

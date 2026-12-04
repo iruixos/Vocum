@@ -14,6 +14,12 @@ Vocum uses shared libraries supplied by system packages. For the LGPL components
 | GStreamer FFT | The engine dynamically links the float Fourier transform functions in `libgstfft-1.0` from GStreamer Base Plug-ins. Sebastian Dröge’s FFT interface uses the Kiss FFT implementation by Mark Borgerding. GStreamer offers the library under the GNU Library GPL version 2 or later, with the Kiss FFT implementation under BSD terms. The distribution supplies the library. [GStreamer licensing](https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html) · [FFT source](https://gitlab.freedesktop.org/gstreamer/gstreamer/-/tree/1.28.9/subprojects/gst-plugins-base/gst-libs/gst/fft) |
 | NVIDIA driver | The engine opens `libcuda.so.1` from the host driver. NVIDIA’s license covers that driver. Vocum ships its own PTX kernel. [NVIDIA licensing](https://docs.nvidia.com/cuda/eula/index.html) |
 
+## Portable packages
+
+The AppImage and the Freedesktop-based Flatpak include shared Qt, KDE, PipeWire, GStreamer and supporting libraries. Each contains a package inventory with the exact versions, package bases, architectures, upstream sites and declared licenses at `share/doc/vocum/PORTABLE-PACKAGES.tsv`, alongside the dependency notices under `share/licenses/`. These paths are relative to `usr/` inside the AppImage and `/app/` inside the Flatpak. The Flatpak also carries a private glibc for its executables, while the AppImage uses the host glibc. The SDK-built Flatpak obtains libraries from the KDE runtime.
+
+For redistribution, use the inventory to identify the matching upstream sources, distribution patches and build instructions for bundled libraries and make the required corresponding source available with the binaries. The Vocum source archive contains Vocum’s code and packaging scripts. [Arch package sources](https://gitlab.archlinux.org/archlinux/packaging/packages) · [CachyOS package sources](https://github.com/CachyOS/CachyOS-PKGBUILDS)
+
 ## Model development
 
 The offline trainer can use FFTW to reproduce the historical training run. FFTW is GPL-2.0-or-later. A binary built and distributed with the FFTW backend must satisfy its applicable terms, including the corresponding-source obligations when distributed under the GPL. The separate BSD notice for the FFTW header is included in `FFTW-header-COPYING`. The released audio helper uses GStreamer FFT. [FFTW license and copyright](https://www.fftw.org/doc/License-and-Copyright.html)

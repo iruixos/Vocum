@@ -34,11 +34,12 @@ output=$(cd -- "$output" && pwd)
 staging=$(mktemp -d)
 trap 'rm -rf -- "$staging"' EXIT
 mkdir "$staging/input" "$staging/result"
-tar --create --gzip --file="$staging/input/$source_name" --directory="$project" \
+cd -- "$project"
+tar --create --gzip --file="$staging/input/$source_name" \
     --sort=name --mtime="@${SOURCE_DATE_EPOCH:-0}" --owner=0 --group=0 --numeric-owner \
     --exclude=__pycache__ --transform="flags=r;s,^,vocum-$version/," \
     audio engine resources service ui packaging/rpm Makefile build.sh PKGBUILD \
-    README.md RELEASE_NOTES_1.0.0.md PROVENANCE.md LICENSE THIRD-PARTY.md COPYING.LGPL-3.0 COPYING.GPL-3.0
+    README.md RELEASE_NOTES_*.md PROVENANCE.md LICENSE THIRD-PARTY.md COPYING.LGPL-3.0 COPYING.GPL-3.0
 cp -- "$staging/input/$source_name" "$output/"
 if [[ $source_only == true ]]; then
     printf 'Source archive: %s/%s\n' "$output" "$source_name"

@@ -1,5 +1,6 @@
 #include "autostart.hpp"
 #include "brandcredit.hpp"
+#include "brandheader.hpp"
 #include "instance.hpp"
 #include "theme.hpp"
 
@@ -12,8 +13,8 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QFontDatabase>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QJsonArray>
@@ -26,10 +27,12 @@
 #include <QPainter>
 #include <QProcess>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSlider>
-#include <QStandardPaths>
 #include <QStyle>
 #include <QSystemTrayIcon>
 #include <QTimer>
@@ -133,33 +136,41 @@ public:
     explicit VocumWindow(const QIcon &icon, bool loginFilter = false) : loginPending_(loginFilter) {
         theme_ = vocum::themeFromSlug(settings_.value("theme").toString());
         setObjectName("vocumWindow");
+        // Capture the desktop typeface for the shared brand title before theming the controls.
+        banner_ = new vocum::BrandHeader(this);
         vocum::applyTheme(theme_);
         setWindowTitle("Vocum");
         setWindowIcon(icon);
-        resize(550, 510);
-        auto *page = new QVBoxLayout(this);
-        page->setContentsMargins(26, 23, 26, 19);
-        page->setSpacing(14);
+        auto *shell = new QVBoxLayout(this);
+        shell->setContentsMargins(0, 0, 0, 0);
+        shell->setSpacing(0);
+        shell->addWidget(banner_);
 
-        auto *header = new QHBoxLayout;
-        auto *mark = new QLabel;
-        mark->setPixmap(icon.pixmap(52, 52));
-        header->addWidget(mark);
-        auto *identity = new QVBoxLayout;
-        identity->setSpacing(0);
-        identity->addWidget(label("Vocum", "brand"));
-        identity->addWidget(label("CUDA microphone filter", "subtitle"));
-        header->addLayout(identity);
-        header->addStretch();
+        auto *scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        auto *body = new QWidget;
+        auto *page = new QVBoxLayout(body);
+        page->setContentsMargins(24, 9, 24, 10);
+        page->setSpacing(9);
+        scroll->setWidget(body);
+        body->setAutoFillBackground(false);
+        scroll->viewport()->setAutoFillBackground(false);
+        shell->addWidget(scroll, 1);
+
+        auto *filterState = new QHBoxLayout;
+        filterState->addWidget(label("CUDA microphone filter", "subtitle"));
+        filterState->addStretch();
         badge_ = label("Standby", "badge");
-        header->addWidget(badge_, 0, Qt::AlignVCenter);
-        page->addLayout(header);
+        filterState->addWidget(badge_, 0, Qt::AlignVCenter);
+        page->addLayout(filterState);
 
         auto *controls = new QFrame;
         controls->setObjectName("card");
         auto *settingsLayout = new QVBoxLayout(controls);
-        settingsLayout->setContentsMargins(19, 16, 19, 17);
-        settingsLayout->setSpacing(10);
+        settingsLayout->setContentsMargins(18, 13, 18, 14);
+        settingsLayout->setSpacing(8);
         auto *sourceLabel = label("Input microphone", "field");
         settingsLayout->addWidget(sourceLabel);
         auto *inputs = new QHBoxLayout;
@@ -256,9 +267,18 @@ public:
         hide_->hide();
         actions->addWidget(hide_);
         page->addLayout(actions);
-        auto *credit = new vocum::BrandCredit(this);
+        auto *credit = new vocum::BrandCredit(body);
         credit->setTheme(theme_);
-        page->addWidget(credit, 0, Qt::AlignHCenter);
+        auto *footer = new QGridLayout;
+        footer->setHorizontalSpacing(0);
+        footer->setColumnStretch(0, 1);
+        footer->setColumnStretch(2, 1);
+        footer->addWidget(credit, 0, 1);
+        const QString version = QCoreApplication::applicationVersion();
+        auto *versionLabel = label(QStringLiteral("v%1").arg(version), "muted");
+        versionLabel->setAccessibleName(QStringLiteral("Vocum version %1").arg(version));
+        footer->addWidget(versionLabel, 0, 2, Qt::AlignRight | Qt::AlignVCenter);
+        page->addLayout(footer);
 
         connect(themeSelector, &QComboBox::currentIndexChanged, this, [this, themeSelector, credit] {
             theme_ = vocum::themeFromSlug(themeSelector->currentData().toString());
@@ -271,17 +291,21 @@ public:
 
         connect(login_, &QComboBox::currentIndexChanged, this, [this] {
             auto mode = static_cast<vocum::LoginMode>(login_->currentData().toInt());
-            QString error;
-            if (!vocum::setLoginMode(mode, error)) {
-                QSignalBlocker blocker(login_);
-                login_->setCurrentIndex(login_->findData(int(vocum::loginMode())));
-                QMessageBox::warning(this, "At login", error);
-            } else {
-                cancelLoginStart();
-                if (mode == vocum::LoginMode::Filter && input_->currentIndex() >= 0)
-                    settings_.setValue("input", input_->currentData());
-            }
-            renderState();
+            loginChangePending_ = true;
+            login_->setEnabled(false);
+            vocum::requestLoginMode(mode, this, [this, mode](const QString &error) {
+                loginChangePending_ = false;
+                if (!error.isEmpty()) {
+                    QSignalBlocker blocker(login_);
+                    login_->setCurrentIndex(login_->findData(int(vocum::loginMode())));
+                    QMessageBox::warning(this, "At login", error);
+                } else {
+                    cancelLoginStart();
+                    if (mode == vocum::LoginMode::Filter && input_->currentIndex() >= 0)
+                        settings_.setValue("input", input_->currentData());
+                }
+                renderState();
+            });
         });
         connect(input_, &QComboBox::activated, this, [this] {
             cancelLoginStart();
@@ -316,6 +340,8 @@ public:
         connect(&loginRetry_, &QTimer::timeout, this, [this] { discover(); });
         if (loginPending_) loginWait_.start();
         discover();
+        setMinimumSize(body->minimumSizeHint().width() + style()->pixelMetric(QStyle::PM_ScrollBarExtent), 350);
+        resize(550, std::min(760, screen()->availableGeometry().height() - 48));
     }
 
     bool hasTray() const { return tray_ != nullptr; }
@@ -338,6 +364,11 @@ public:
         }
     }
 protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        banner_->fitWindowHeight(event->size().height());
+    }
+
     void paintEvent(QPaintEvent *event) override {
         QWidget::paintEvent(event);
         QPainter painter(this);
@@ -542,7 +573,7 @@ private:
 
     void renderState() {
         const bool idle = mode_ == Mode::Idle;
-        login_->setEnabled(!scanning_);
+        login_->setEnabled(!scanning_ && !loginChangePending_);
         input_->setEnabled(idle && !scanning_ && input_->count() > 0);
         refresh_->setEnabled(idle && !scanning_);
         strength_->setEnabled(idle || mode_ == Mode::Running);
@@ -596,6 +627,7 @@ private:
     }
 
     QSettings settings_;
+    vocum::BrandHeader *banner_;
     vocum::Theme theme_ = vocum::Theme::Dark;
     QComboBox *input_, *login_;
     QCheckBox *monitor_;
@@ -610,6 +642,7 @@ private:
     QTimer loginRetry_;
     QElapsedTimer loginWait_;
     bool loginPending_;
+    bool loginChangePending_ = false;
     bool monitorPending_ = false;
     Mode mode_ = Mode::Idle;
     bool scanning_ = false, listTimeout_ = false, quitAfterStop_ = false;
@@ -622,9 +655,14 @@ private:
 int main(int argc, char **argv) {
     if (argc == 2) {
         const auto flag = QByteArray(argv[1]);
+        if (flag == "--version") {
+            std::puts("Vocum " VOCUM_VERSION);
+            return 0;
+        }
         if (flag == "--help" || flag == "-h") {
-            std::puts("Usage: vocum [--check | --list-inputs | --login | --login-filter]\n"
+            std::puts("Usage: vocum [--version | --check | --list-inputs | --login | --login-filter]\n"
                       "Run without arguments to open the microphone control panel.\n"
+                      "  --version      Print the Vocum version.\n"
                       "  --check        Check the CUDA audio engine and print diagnostics.\n"
                       "  --list-inputs  List available microphone inputs as JSON.\n"
                       "  --login        Open the control panel at login.\n"
@@ -642,14 +680,14 @@ int main(int argc, char **argv) {
     }
     QApplication app(argc, argv);
     QApplication::setApplicationName("Vocum");
+    QApplication::setApplicationVersion(QStringLiteral(VOCUM_VERSION));
     QApplication::setOrganizationName("Vocum");
     QApplication::setOrganizationDomain("iruixos.com");
-    QApplication::setDesktopFileName("vocum");
+    const QString desktopId = vocum::inVocumFlatpak() ? vocum::flatpakId : "vocum";
+    QApplication::setDesktopFileName(desktopId);
     auto *instance = vocum::claimGuiInstance();
     app.setStyle("Fusion");
-    const auto iconPath = QStandardPaths::locate(QStandardPaths::GenericDataLocation, "icons/hicolor/scalable/apps/vocum.svg");
-    QIcon icon = QIcon::fromTheme("vocum", QIcon(iconPath));
-    if (icon.isNull()) icon = QIcon(QCoreApplication::applicationDirPath() + "/../resources/vocum.svg");
+    const QIcon icon = QIcon::fromTheme(desktopId, QIcon(":/vocum/vocum.svg"));
     app.setWindowIcon(icon);
     const bool loginFilter = app.arguments().contains("--login-filter");
     VocumWindow window(icon, loginFilter);

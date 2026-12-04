@@ -1,5 +1,5 @@
 Name:           vocum
-Version:        1.0.0
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Native CUDA microphone noise suppression for PipeWire
 License:        MIT
@@ -13,6 +13,7 @@ BuildRequires:  pkgconf-pkg-config
 BuildRequires:  desktop-file-utils
 BuildRequires:  pkgconfig(Qt6Widgets)
 BuildRequires:  pkgconfig(Qt6DBus)
+BuildRequires:  pkgconfig(Qt6Svg)
 BuildRequires:  kf6-kdbusaddons-devel
 BuildRequires:  pkgconfig(KF6WindowSystem)
 BuildRequires:  pkgconfig(gstreamer-fft-1.0)
@@ -34,10 +35,10 @@ the host's NVIDIA installation.
 
 %build
 %set_build_flags
-%make_build PREFIX=%{_prefix} LIBEXECDIR=%{_libexecdir}/%{name}
+%make_build VOCUM_VERSION=%{version} PREFIX=%{_prefix} LIBEXECDIR=%{_libexecdir}/%{name}
 
 %install
-%make_install PREFIX=%{_prefix} LIBEXECDIR=%{_libexecdir}/%{name}
+%make_install VOCUM_VERSION=%{version} PREFIX=%{_prefix} LIBEXECDIR=%{_libexecdir}/%{name}
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/vocum.desktop

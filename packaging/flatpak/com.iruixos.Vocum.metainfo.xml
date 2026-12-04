@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.iruixos.Vocum</id>
+  <name>Vocum</name>
+  <summary>Filter microphone noise locally with an NVIDIA GPU</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="com.iruixos"><name>iruixos</name></developer>
+  <description>
+    <p>Vocum uses a local speech model and CUDA to reduce background noise. Select a physical microphone and send the filtered audio to your calling, streaming or recording app through the Vocum Microphone PipeWire source.</p>
+    <p>Adjust the suppression strength, monitor your voice through headphones, and choose whether filtering starts when you log in.</p>
+  </description>
+  <launchable type="desktop-id">com.iruixos.Vocum.desktop</launchable>
+  <url type="homepage">https://iruixos.com</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.1.0" date="2026-12-04">
+      <description><p>The control panel footer shows the installed Vocum version.</p></description>
+    </release>
+    <release version="1.0.2" date="2026-12-04">
+      <description><p>A new transparent ribbon V illustration blends into the control panel header.</p></description>
+    </release>
+    <release version="1.0.1" date="2026-12-04">
+      <description><p>The control panel pairs the iruixos wordmark with Vocum’s ribbon V artwork in a new header.</p></description>
+    </release>
+    <release version="1.0.0" date="2026-12-03">
+      <description><p>Includes four panel themes, a headphone monitor, live level meters and startup preferences.</p></description>
+    </release>
+  </releases>
+</component>

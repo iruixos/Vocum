@@ -1,0 +1,34 @@
+{
+    "id": "com.iruixos.Vocum",
+    "runtime": "org.kde.Platform",
+    "runtime-version": "6.11",
+    "sdk": "org.kde.Sdk",
+    "command": "vocum",
+    "finish-args": [
+        "--share=ipc",
+        "--socket=wayland",
+        "--socket=fallback-x11",
+        "--device=dri",
+        "--filesystem=xdg-run/pipewire-0:ro",
+        "--talk-name=org.kde.StatusNotifierWatcher"
+    ],
+    "modules": [
+        {
+            "name": "vocum",
+            "only-arches": ["x86_64"],
+            "buildsystem": "simple",
+            "build-commands": [
+                "make -j${FLATPAK_BUILDER_N_JOBS} PREFIX=/app",
+                "make install PREFIX=/app",
+                "sh packaging/flatpak/desktop.sh /app"
+            ],
+            "sources": [
+                {
+                    "type": "dir",
+                    "path": "../..",
+                    "skip": [".git", ".flatpak-builder", "build", "dist", "*.pkg.tar.*", "*.tar.gz", "*.AppImage", "*.flatpak"]
+                }
+            ]
+        }
+    ]
+}

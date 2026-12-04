@@ -1,5 +1,9 @@
 <RCC>
     <qresource prefix="/vocum">
         <file>checkmark.svg</file>
+        <file>vocum.svg</file>
+        <file>brand-cube.svg</file>
+        <file>brand-wordmark.svg</file>
+        <file>vocum-ribbon.png</file>
     </qresource>
 </RCC>

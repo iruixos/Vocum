@@ -59,7 +59,6 @@ QString styleSheet(const ThemeSpec &spec) {
         QCheckBox::indicator:hover, QCheckBox::indicator:focus { border-color: @focus; }
         QCheckBox::indicator:disabled { background: @raised; border-color: @line; }
         QCheckBox::indicator:disabled:checked { background: @muted; }
-        QLabel#brand { font-size: 23pt; font-weight: 700; }
         QLabel#subtitle, QLabel#muted, QLabel#status { color: @muted; }
         QLabel#field { font-weight: 600; }
         QLabel#percentage { color: @end; font-weight: 600; }
@@ -121,7 +120,6 @@ QString styleSheet(const ThemeSpec &spec) {
         break;
     case Theme::RetroTerminal:
         css += QStringLiteral(R"(
-            QLabel#brand { color: @hot; font-weight: 500; }
             QFrame#card, QPushButton, QComboBox, QLabel#badge, QCheckBox::indicator,
             QSlider::handle:horizontal, QSlider::groove:horizontal, QSlider::sub-page:horizontal { border-radius: 0; }
             QPushButton#primary { background: @hot; border-color: @hot; }
@@ -133,7 +131,6 @@ QString styleSheet(const ThemeSpec &spec) {
     case Theme::Aero:
         // The site places pale glossy input controls on a deep blue-green desktop.
         css += QStringLiteral(R"(
-            QLabel#brand { font-weight: 500; }
             QFrame#card { border: 1px solid #a3cbda; border-radius: 7px;
                 background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #f4faff,stop:1 #d9ecf6); }
             QFrame#card QLabel, QFrame#card QCheckBox { color: #163448; }
@@ -165,7 +162,6 @@ QString styleSheet(const ThemeSpec &spec) {
         break;
     case Theme::Vapourwave:
         css += QStringLiteral(R"(
-            QLabel#brand { color: #faf4ff; }
             QFrame#card { border-color: #82729f;
                 background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #302048,stop:.55 #251941,stop:1 #22213f); }
         )");
