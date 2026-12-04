@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Vocum
+GenericName=Microphone Noise Suppression
+Comment=Filter microphone noise locally with your NVIDIA GPU
+Exec=vocum
+Icon=vocum
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+Keywords=CUDA;NVIDIA;noise;suppression;cancellation;voice;microphone;
+StartupNotify=true

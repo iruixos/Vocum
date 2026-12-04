@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Vocum</title>
+  <defs>
+    <linearGradient id="enclosure" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#312136"/>
+      <stop offset=".55" stop-color="#201725"/>
+      <stop offset="1" stop-color="#17131B"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="18" y1="52" x2="106" y2="43" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FA45D6"/>
+      <stop offset=".37" stop-color="#FC489A"/>
+      <stop offset=".65" stop-color="#FF735C"/>
+      <stop offset="1" stop-color="#FFAE58"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="29" fill="url(#enclosure)" stroke="#51354F" stroke-width="2"/>
+  <g fill="url(#ribbon)">
+    <path d="M14 44 C24 43 30 48 35 57 L54 90 Q60 100 66 88 L92 39 C97 29 104 26 114 26
+             L79 92 C75 100 70 108 63 109 C54 111 48 103 43 95 Z"/>
+    <path d="M21 34 C32 32 39 37 45 48 L57 69 Q60 75 63 69 L80 36 C85 25 92 20 103 19
+             C98 22 94 28 90 36 L68 79 Q61 93 53 79 L34 47 C31 41 27 37 21 34 Z"/>
+  </g>
+</svg>

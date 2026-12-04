@@ -1,0 +1,21 @@
+# Vocum licensing and credits
+
+The MIT License covers the Vocum project’s own application code, training code, released model weights, CUDA kernel, documentation and project artwork. Keep the copyright and permission notice when redistributing copies or substantial portions of the project. The iruixos name and logo identify the project. Trademark rights remain with their respective owners. [Vocum license](LICENSE)
+
+## Libraries used by the native Linux packages
+
+Vocum uses shared libraries supplied by system packages. For the LGPL components, users can substitute compatible modified versions and reverse engineer Vocum to debug those changes. The package includes the LGPLv3 and GPLv3 texts. [LGPLv3](COPYING.LGPL-3.0) · [GPLv3](COPYING.GPL-3.0)
+
+| Component | Use and license |
+| --- | --- |
+| Qt 6 | Qt Core, GUI, Widgets, D-Bus and SVG support provide the interface and process integration. Vocum uses the LGPLv3 option for these Qt modules. [Qt licensing](https://doc.qt.io/qt-6/licensing.html) |
+| KDE Frameworks 6 | KDBusAddons and KWindowSystem handle single-instance launches and window activation. Their used interfaces permit LGPLv3. [KDBusAddons source](https://invent.kde.org/frameworks/kdbusaddons) · [KWindowSystem source](https://invent.kde.org/frameworks/kwindowsystem) |
+| PipeWire and SPA | The engine uses the shared PipeWire library and MIT-licensed PipeWire/SPA headers. The package includes Wim Taymans’s copyright and permission notice in `PipeWire-COPYING`. [PipeWire source](https://gitlab.freedesktop.org/pipewire/pipewire) |
+| GStreamer FFT | The engine dynamically links the float Fourier transform functions in `libgstfft-1.0` from GStreamer Base Plug-ins. Sebastian Dröge’s FFT interface uses the Kiss FFT implementation by Mark Borgerding. GStreamer offers the library under the GNU Library GPL version 2 or later, with the Kiss FFT implementation under BSD terms. The distribution supplies the library. [GStreamer licensing](https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html) · [FFT source](https://gitlab.freedesktop.org/gstreamer/gstreamer/-/tree/1.28.9/subprojects/gst-plugins-base/gst-libs/gst/fft) |
+| NVIDIA driver | The engine opens `libcuda.so.1` from the host driver. NVIDIA’s license covers that driver. Vocum ships its own PTX kernel. [NVIDIA licensing](https://docs.nvidia.com/cuda/eula/index.html) |
+
+## Model development
+
+The offline trainer can use FFTW to reproduce the historical training run. FFTW is GPL-2.0-or-later. A binary built and distributed with the FFTW backend must satisfy its applicable terms, including the corresponding-source obligations when distributed under the GPL. The separate BSD notice for the FFTW header is included in `FFTW-header-COPYING`. The released audio helper uses GStreamer FFT. [FFTW license and copyright](https://www.fftw.org/doc/License-and-Copyright.html)
+
+NumPy, eSpeak NG, FFTW, Clang and FFmpeg are development tools obtained separately. The model notes list the training and evaluation inputs. Both packages contain the trained weights and compiled kernel within the Vocum engine.
