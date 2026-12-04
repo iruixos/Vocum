@@ -73,6 +73,8 @@ Under **At login**, choose **Don’t start** (the default), **Open Vocum** to op
 
 The **Theme** selector offers **Dark**, **Retro Terminal**, **Aero**, and **Vapourwave**. You can switch while filtering, and Vocum remembers your choice. All four themes share the iruixos header with Vocum’s folded V. The footer shows the installed Vocum version. Click the animated **by iruixos** credit to open the project website. [iruixos](https://iruixos.com)
 
+![Control panel screenshot](resources/preview-themes.png)
+
 ## What the filter handles
 
 Vocum’s 1,089-parameter spectral-mask network estimates how much speech to preserve in each frequency bin. It processes mono audio at 48 kHz in 10 ms steps. It was trained on synthetic English speech mixed with fan noise, hiss, motor hum, and clicks. Competing speakers and music can still come through. The model notes include recorded-speech measurements, training inputs, and commands to reproduce the weights. [Model notes](engine/MODEL.md)
