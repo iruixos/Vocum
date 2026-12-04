@@ -65,6 +65,8 @@ The builder uses Podman to download a Fedora environment matching your host rele
 
 **Hide to tray** keeps Vocum running on desktops with a system tray. **Stop filtering** or closing the window releases the microphone and GPU. Vocum remembers your input and suppression strength. Listening starts off each session.
 
+![Control panel screenshot](resources/preview-systemtray.png)
+
 ### Startup and appearance
 
 Under **At login**, choose **Don’t start** (the default), **Open Vocum** to open the idle panel, or **Start filtering** to use your saved microphone and strength automatically. If the saved microphone takes time to appear, Vocum waits about 20 seconds before opening the panel for you to choose an input.
