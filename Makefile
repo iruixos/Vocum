@@ -42,7 +42,7 @@ install: all
 	install -Dm644 resources/vocum.svg "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/vocum.svg"
 	install -Dm644 README.md "$(DESTDIR)$(PREFIX)/share/doc/vocum/README.md"
 	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum" RELEASE_NOTES_*.md
-	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum/resources" resources/vocum-header.png resources/preview.png
+	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum/resources" resources/vocum-header.png resources/preview.png resources/preview-themes.png
 	install -Dm644 PROVENANCE.md "$(DESTDIR)$(PREFIX)/share/doc/vocum/PROVENANCE.md"
 	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/licenses/vocum" LICENSE THIRD-PARTY.md COPYING.LGPL-3.0 COPYING.GPL-3.0 resources/PipeWire-COPYING resources/FFTW-header-COPYING
 	ln -sf ../../licenses/vocum/LICENSE ../../licenses/vocum/THIRD-PARTY.md "$(DESTDIR)$(PREFIX)/share/doc/vocum/"

@@ -1,9 +1,10 @@
 #!/bin/sh
 set -eu
 appdir=${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)}
-# qt.conf selects the bundled plugins. Inherited desktop-specific search paths
-# can point to Qt plugins built against a different Qt version.
-unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
+# Only the bundle with its own Qt needs to isolate its plugins.
+if [ -f "$appdir/usr/bin/qt.conf" ]; then
+    unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
+fi
 unset VOCUM_APPIMAGE_EXTRACTED
 case "${appdir##*/}" in
     appimage_extracted_*) export VOCUM_APPIMAGE_EXTRACTED=1 ;;

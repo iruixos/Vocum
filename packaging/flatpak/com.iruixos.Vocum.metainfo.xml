@@ -14,6 +14,9 @@
   <url type="homepage">https://iruixos.com</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.0" date="2026-12-12">
+      <description><p>Updated speech filtering reduces keyboard clacks, desk taps, and changing motor and airflow noise.</p></description>
+    </release>
     <release version="1.1.0" date="2026-12-04">
       <description><p>The control panel footer shows the installed Vocum version.</p></description>
     </release>

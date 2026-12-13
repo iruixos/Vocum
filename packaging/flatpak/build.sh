@@ -5,7 +5,7 @@ project=$(cd "$(dirname "$0")/../.." && pwd)
 id=com.iruixos.Vocum
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-output=${1:-"$project/Vocum-1.1.0-x86_64.flatpak"}
+output=${1:-"$project/Vocum-1.2.0-x86_64.flatpak"}
 flatpak-builder --arch=x86_64 --default-branch=stable --disable-rofiles-fuse \
     --install-deps-from=flathub --state-dir="$work/state" --repo="$work/repo" \
     "$work/build" "$project/packaging/flatpak/$id.json"

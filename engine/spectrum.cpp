@@ -8,7 +8,7 @@
 namespace vocum {
 
 namespace {
-// Keep the original FFT implementation available to reproduce the trained weights.
+// The offline training build uses FFTW. The shipped engine uses GStreamer.
 #ifdef VOCUM_TRAINING_FFTW
 void freePlan(fftwf_plan plan) { if (plan) fftwf_destroy_plan(plan); }
 #else
@@ -93,6 +93,58 @@ void Spectrum::analyze(const float* input) {
         total += power[k];
         if (k<=28) bass += power[k];
     }
+    // A clack concentrates energy into a few milliseconds. Measure both
+    // waveform and high-frequency attacks on the existing 20 ms window.
+    float peak = 0, energy = 0, edgePeak = 0, edgeEnergy = 0;
+    for (int i=0; i<windowSize; i+=48) {
+        float local = 0, edge = 0;
+        for (int j=i; j<i+48; ++j) {
+            float delta = j ? frame[j]-frame[j-1] : 0;
+            local += frame[j]*frame[j];
+            edge += delta*delta;
+        }
+        energy += local;
+        edgeEnergy += edge;
+        peak = std::max(peak,local);
+        edgePeak = std::max(edgePeak,edge);
+    }
+    // A moving motor produces sustained, relatively stationary bands even
+    // as its individual harmonics drift across adjacent bins.
+    float mid = 1e-8f, high = 1e-8f, midLog = 0, highLog = 0, rise = 0;
+    for (int k=4; k<160; ++k) {
+        if (k<64) {
+            mid += power[k];
+            midLog += level[k];
+        } else {
+            high += power[k];
+            highLog += level[k];
+        }
+        rise += std::clamp(level[k]-previousLog[k],-8.f,8.f);
+    }
+    const float logTotal = std::log2(total);
+    const float logHigh = std::log2(high);
+    const float logMid = std::log2(mid);
+    const float midJump = started ? logMid-std::log2(slowMid) : 0;
+    const float highJump = started ? logHigh-std::log2(slowHigh) : 0;
+    slowMid = started ? .94f*slowMid+.06f*mid : mid;
+    slowHigh = started ? .94f*slowHigh+.06f*high : high;
+    const float totalDelta = started ? logTotal-lastTotal : 0;
+    const float transient = std::log2(1+19*peak/(energy+1e-8f));
+    const float sharp = std::log2(1+19*edgePeak/(edgeEnergy+1e-8f));
+    const float midFlatness = (logMid-std::log2(60.f)-midLog/60)/6;
+    const float highFlatness = (logHigh-std::log2(96.f)-highLog/96)/6;
+    const float highDelta = started ? logHigh-lastHigh : 0;
+    const float lowDelta = started ? logMid-lastMid : 0;
+    const float pitchHistory = recentPitch;
+    recentPitch = .87f*recentPitch+.13f*pitch.confidence;
+    // Let a sharp onset shed the preceding vowel's gain. Speech tails
+    // and gradual changes keep the normal release, without lookahead.
+    const float onset = std::clamp((highDelta-1.f)*.28f,0.f,1.f);
+    const float impact = std::clamp((sharp-2.f)*.7f,0.f,1.f);
+    release = .55f - .47f*onset*impact;
+    lastTotal = logTotal;
+    lastHigh = logHigh;
+    lastMid = logMid;
     const float harmonicSpacing = (windowSize/6.f) / pitch.period;
     for (int k=0; k<bins; ++k) {
         auto idx = [k](int d) { return std::clamp(k+d, 0, bins-1); };
@@ -100,14 +152,26 @@ void Spectrum::analyze(const float* input) {
         float wideLevel = (level[idx(-4)]+level[idx(4)]+level[idx(-8)]+level[idx(8)])*.25f;
         int step = std::lround(harmonicSpacing);
         float position = k/harmonicSpacing;
+        float context = 0, history = 0;
+        for (int d=-3;d<=3;d++) {
+            context += power[idx(d)];
+            history += average[idx(d)];
+        }
         observations[k] = {
             std::log2(1.f+k)/8.f, level[k]/12.f, snr[k]/6.f, meanSnr[k]/6.f,
             (level[k]-nearLevel)/6.f, (level[k]-wideLevel)/6.f,
             (snr[idx(-1)]+snr[idx(1)])/12.f, (snr[idx(-3)]+snr[idx(3)])/12.f,
             (level[k]-previousLog[k])/6.f, voiceSnr/6.f, std::log2(bass/total)/6.f,
             pitch.confidence, std::abs(position-std::round(position))*2.f,
-            (snr[idx(-step)]+snr[idx(step)])/12.f, std::log2(total)/12.f,
-            std::log2(average[k]+1e-8f)/12.f
+            (snr[idx(-step)]+snr[idx(step)])/12.f, logTotal/12.f,
+            std::log2(average[k]+1e-8f)/12.f,
+            transient/4.f, sharp/4.f, midFlatness, highFlatness,
+            (logMid-logTotal)/8.f, (logHigh-logTotal)/8.f, totalDelta/8.f,
+            lowDelta/8.f, highDelta/8.f, rise/(156*5.f), pitchHistory,
+            (average[k] - power[k])/(average[k] + power[k] + 1e-8f),
+            std::clamp(midJump/8.f,-2.f,2.f), std::clamp(highJump/8.f,-2.f,2.f),
+            (context-history)/(context+history+1e-8f),
+            (level[k]-std::log2(context/7+1e-8f))/6.f
         };
     }
     previousLog = level;
@@ -124,7 +188,7 @@ void Spectrum::reconstruct(const Gains& gains, float strength, float* output) {
     for (int k=0; k<bins; ++k) {
         // Smooth isolated bins and give voiced decays a short release.
         float mask = .75f*gains[k] + .125f*(gains[std::max(0,k-1)] + gains[std::min(bins-1,k+1)]);
-        lastMask[k] = std::max(.55f*lastMask[k], std::clamp(mask, .025f, 1.f));
+        lastMask[k] = std::max(release*lastMask[k], std::clamp(mask, .025f, 1.f));
         float gain = 1.f + strength*(lastMask[k]-1.f);
         auto &[real, imaginary] = coefficients[k];
         real *= gain;

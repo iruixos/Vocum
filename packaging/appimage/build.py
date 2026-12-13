@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from portable import bundle_libraries, copy, write_notices
+from portable import bundle_libraries, copy, output, write_notices
 
 
 def write_runtime_notice(licenses, runtime, notice_dir):
@@ -53,9 +53,21 @@ def digest_field(runtime):
     return digest
 
 
+def check_baseline_isa(binary):
+    # -march applies to the app sources. The toolchain's startup objects can
+    # independently raise the ISA requirement of the linked executable.
+    notes = output("readelf", "--notes", "--wide", str(binary))
+    higher = re.findall(r"\bx86-64-v[2-9]\b", notes)
+    if higher:
+        raise SystemExit(f"{binary.name} declares {', '.join(sorted(set(higher)))}. "
+                         "Build the system-libraries edition with a baseline x86-64 toolchain and startup files.")
+
+
 def build(args):
     runtime = args.runtime.resolve()
     digest = digest_field(runtime)
+    if args.system_libs:
+        check_baseline_isa(runtime)
     target_dir = args.output_dir.resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="vocum-appimage-") as temp:
@@ -63,40 +75,53 @@ def build(args):
         appdir = work / "Vocum.AppDir"
         # Qt may spawn the system browser. Relative ELF search paths keep the bundled
         # libraries inside Vocum and its helper, without exporting LD_LIBRARY_PATH.
-        rpath = "LDFLAGS=-Wl,--disable-new-dtags,-rpath,'$$ORIGIN/../lib:$$ORIGIN/..'"
+        ldflags = "LDFLAGS=" if args.system_libs else "LDFLAGS=-Wl,--disable-new-dtags,-rpath,'$$ORIGIN/../lib:$$ORIGIN/..'"
         subprocess.run(["make", "-C", str(PROJECT), "-j2", f"BUILD={work / 'build'}", "PREFIX=/usr",
-                        "LIBEXECDIR=/usr/lib/vocum", f"DESTDIR={appdir}", "CXXFLAGS=-O2 -march=x86-64 -mtune=generic", rpath, "install"], check=True)
+                        "LIBEXECDIR=/usr/lib/vocum", f"DESTDIR={appdir}", "CXXFLAGS=-O2 -march=x86-64 -mtune=generic",
+                        ldflags, "install"], check=True)
         copy(HERE / "AppRun", appdir / "AppRun")
-        (appdir / "usr/bin/qt.conf").write_text("[Paths]\nPrefix=..\nPlugins=lib/qt6/plugins\n")
         for name, target in {"vocum.desktop": "usr/share/applications/vocum.desktop",
                              "vocum.svg": "usr/share/icons/hicolor/scalable/apps/vocum.svg",
                              ".DirIcon": "vocum.svg"}.items():
             (appdir / name).symlink_to(target)
         prefix = appdir / "usr"
-        inputs = bundle_libraries(prefix)
-        # Restrict the private PipeWire plugin paths to the audio helper. A browser
-        # opened from Vocum then inherits the desktop's normal audio environment.
         helper = prefix / "lib/vocum/vocum-engine"
-        helper.rename(helper.with_suffix(".bin"))
-        copy(HERE / "vocum-engine", helper)
-        baseline = write_notices(prefix, inputs)
+        if args.system_libs:
+            from audit_isa import check_baseline_code
+
+            for binary in (prefix / "bin/vocum", helper):
+                check_baseline_isa(binary)
+                instructions = check_baseline_code(binary)
+                print(f"Verified x86-64 baseline code in {binary.name} ({instructions} instructions).", flush=True)
+            architecture = "x86_64-system-libs"
+            cpu_note = ("Vocum CPU target: x86-64 baseline\n"
+                        "Library provider: host Qt, KDE, GStreamer and PipeWire")
+        else:
+            (prefix / "bin/qt.conf").write_text("[Paths]\nPrefix=..\nPlugins=lib/qt6/plugins\n")
+            inputs = bundle_libraries(prefix)
+            # Restrict the private PipeWire plugin paths to the audio helper. A browser
+            # opened from Vocum then inherits the desktop's normal audio environment.
+            helper.rename(helper.with_suffix(".bin"))
+            copy(HERE / "vocum-engine", helper)
+            baseline = write_notices(prefix, inputs)
+            architecture = "x86_64" + (f"-v{baseline}" if baseline > 1 else "")
+            cpu_note = f"Maximum x86-64 package architecture level: v{baseline}"
         write_runtime_notice(prefix / "share/licenses", runtime, args.runtime_licenses)
         # Each GLIBC_* string in an imported symbol version table names a required ABI.
         elf_files = [p for p in prefix.rglob("*") if p.is_file() and
-                     (p.name.endswith(".so") or ".so." in p.name or p.name in ("vocum", "vocum-engine.bin"))]
+                     (p.name.endswith(".so") or ".so." in p.name or p.name in ("vocum", "vocum-engine", "vocum-engine.bin"))]
         versions = [tuple(map(int, match.split(b"."))) for p in elf_files
                     for match in re.findall(rb"\bGLIBC_(2(?:\.[0-9]+)+)\x00", p.read_bytes())]
         glibc = ".".join(map(str, max(versions)))
         note = (f"Minimum glibc version: {glibc}\n"
-                f"Maximum x86-64 package architecture level: v{baseline}\n"
+                f"{cpu_note}\n"
                 f"Standalone runtime SHA-256: {hashlib.sha256(runtime.read_bytes()).hexdigest()}\n")
         (prefix / "share/doc/vocum/APPIMAGE-BUILD.txt").write_text(note)
         print(note, flush=True)
         payload = work / "payload.squashfs"
         subprocess.run(["mksquashfs", str(appdir), str(payload), "-noappend", "-no-xattrs", "-all-root",
                         "-no-progress", "-comp", "zstd", "-processors", "2"], check=True)
-        architecture = "x86_64" + (f"-v{baseline}" if baseline > 1 else "")
-        target = target_dir / f"Vocum-1.1.0-{architecture}.AppImage"
+        target = target_dir / f"Vocum-1.2.0-{architecture}.AppImage"
         with tempfile.NamedTemporaryFile(dir=target_dir, prefix=".vocum-", delete=False) as handle:
             staging = Path(handle.name)
         try:
@@ -123,4 +148,6 @@ if __name__ == "__main__":
     parser.add_argument("--runtime-licenses", type=Path, default=HERE / "runtime-licenses",
                         help="runtime component notices (defaults to those for fedfad5)")
     parser.add_argument("--output-dir", type=Path, default=PROJECT)
+    parser.add_argument("--system-libs", action="store_true",
+                        help="package baseline x86-64 Vocum executables that use the host's Qt, KDE and audio libraries")
     build(parser.parse_args())

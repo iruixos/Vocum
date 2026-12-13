@@ -9,9 +9,13 @@
 #define NN_CONSTANT
 #define NN_DEVICE
 #endif
+#include "geometry.hpp"
 #include "weights.hpp"
 
 namespace vocum {
+
+static_assert(sizeof(layer1[0]) == (features + 1)*sizeof(float),
+              "Rebuild the neural network for this feature layout");
 
 template<int Outputs, int InputsPlusBias>
 NN_DEVICE inline void hiddenLayer(const float (&weights)[Outputs][InputsPlusBias],

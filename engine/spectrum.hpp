@@ -1,4 +1,5 @@
 #pragma once
+#include "geometry.hpp"
 #include <array>
 #ifdef VOCUM_TRAINING_FFTW
 #include <fftw3.h>
@@ -7,10 +8,6 @@
 #endif
 
 namespace vocum {
-constexpr int hop = 480;
-constexpr int windowSize = hop * 2;
-constexpr int bins = hop + 1;
-constexpr int features = 16;
 using Gains = std::array<float, bins>;
 using Features = std::array<std::array<float, features>, bins>;
 
@@ -40,6 +37,9 @@ private:
     Gains average{}, runningMin{}, previousLog{}, lastMask{};
     std::array<Gains, 4> blockMin{};
     int counter = 0, oldest = 0;
+    float slowMid = 0, slowHigh = 0;
+    float release = .55f;
+    float lastTotal = 0, lastHigh = 0, lastMid = 0, recentPitch = 0;
     bool started = false;
 };
 }

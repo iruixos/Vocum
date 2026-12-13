@@ -21,7 +21,7 @@ For the 1.0.2 panel, the built-in OpenAI image generator used the original repos
 
 </details>
 
-Vocum’s training code synthesizes English speech with eSpeak NG, mixes it with procedurally generated noise and trains a 1,089-parameter network from an initialized set of weights. Retraining with the recorded seeds, tools and voice data reproduced the shipped weight header byte for byte. Recompiling the CUDA kernel from the local sources also reproduced the embedded PTX header byte for byte. The ALSA speech clips used for evaluation, eSpeak voices and training audio are absent from the binary package. [Training inputs, commands and hashes](engine/MODEL.md)
+The original 1.0.0 model had 1,089 parameters. The 1.2.0 update trains a 1,601-parameter network from scratch on eSpeak NG speech and procedurally generated noise, including mechanical keys and variable-speed appliances. Retraining with the recorded seeds, tools and voice data reproduced the shipped weight header byte for byte. Recompiling the CUDA kernel from the local sources also reproduced the embedded PTX header byte for byte. The ALSA speech clips used for evaluation, eSpeak voices and training audio are absent from the binary package. [Training inputs, commands and hashes](engine/MODEL.md)
 
 The angled cube, gradient and hinged lid in the footer come from the iruixos website supplied in the same workspace. The paths are in `website-iruixos/index.html` and the hover and keyboard-focus motion is in `website-iruixos/assets/site.css`. The three additional palettes and their visual details come from the same site. The footer renders “by iruixos” with the selected theme’s font. It credits the project. Ownership of the supplied branding was not independently authenticated.
 
