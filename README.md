@@ -83,7 +83,7 @@ Use **Theme** to switch between **Dark**, **Retro Terminal**, **Aero**, and **Va
 
 Vocum remembers your theme across upgrades, even when new themes change the menu order. If you open a version that does not recognize your saved theme, it displays Dark and keeps your preference until you choose a theme. Native installs and AppImages share settings for the same user. Flatpak keeps its own settings.
 
-[![Vocum in Retro Terminal with a green phosphor V, Aero with a blue and green glass V, and Vapourwave with a neon sunset V.](resources/preview-themes.png)](resources/preview-themes-updated.png)
+[![Vocum in Retro Terminal with a green phosphor V, Aero with a blue and green glass V, and Vapourwave with a neon sunset V.](resources/preview-themes-updated.png)](resources/preview-themes-updated.png)
 
 ## What the filter handles
 
