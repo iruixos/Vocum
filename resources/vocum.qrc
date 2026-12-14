@@ -1,12 +1,20 @@
 <RCC>
     <qresource prefix="/vocum">
         <file>checkmark.svg</file>
+        <file>chevron.svg</file>
+        <file>chevron-plum.svg</file>
         <file>vocum.svg</file>
         <file>brand-cube.svg</file>
         <file>brand-wordmark.svg</file>
         <file>vocum-ribbon.png</file>
-        <file>vocum-ribbon-retro-terminal.png</file>
         <file>vocum-ribbon-aero.png</file>
+        <file>vocum-ribbon-deep-space.png</file>
+        <file>vocum-ribbon-northern-lights.png</file>
+        <file>vocum-ribbon-obsidian.png</file>
+        <file>vocum-ribbon-retro-terminal.png</file>
+        <file>vocum-ribbon-sakura.png</file>
+        <file>vocum-ribbon-studio-1978.png</file>
+        <file>vocum-ribbon-synthesizer.png</file>
         <file>vocum-ribbon-vapourwave.png</file>
     </qresource>
 </RCC>

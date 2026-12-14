@@ -8,9 +8,6 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
-#include <QSettings>
-#include <QStandardPaths>
-#include <QStyle>
 #include <QStyleHints>
 #include <QUrl>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
@@ -41,16 +38,6 @@ QEasingCurve bezier(QPointF first, QPointF second) {
     QEasingCurve curve(QEasingCurve::BezierSpline);
     curve.addCubicBezierSegment(first, second, {1, 1});
     return curve;
-}
-
-bool allowsMotion(const QWidget &widget) {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
-    if (QApplication::styleHints()->accessibility()->motionPreference() == Qt::MotionPreference::ReducedMotion)
-        return false;
-#endif
-    if (!widget.style()->styleHint(QStyle::SH_Widget_Animate, nullptr, &widget)) return false;
-    const auto path = QStandardPaths::locate(QStandardPaths::GenericConfigLocation, "kdeglobals");
-    return path.isEmpty() || QSettings(path, QSettings::IniFormat).value("KDE/AnimationDurationFactor", 1.).toDouble() > 0.;
 }
 
 void transition(QVariantAnimation &animation, qreal target, int duration) {

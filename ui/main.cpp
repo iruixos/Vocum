@@ -107,7 +107,9 @@ private:
     void drawMeter(QPainter &p, int y, const QString &name, double db, bool filtered) const {
         const int left = fontMetrics().horizontalAdvance("Filtered") + 16;
         const int right = width() - fontMetrics().horizontalAdvance("−60.0") - 16;
-        const int segments = std::max(8, (right - left) / 10);
+        using vocum::Theme;
+        const int pitch = theme_ == Theme::Studio1978 ? 6 : theme_ == Theme::Synthesizer ? 8 : 10;
+        const int segments = std::max(8, (right - left) / pitch);
         const qreal step = qreal(right - left) / segments;
         const qreal fraction = (db + 60.) / 60.;
         QLinearGradient gradient(left, 0, right, 0);
@@ -121,7 +123,30 @@ private:
         p.setPen(Qt::NoPen);
         for (int i = 0; i < segments; ++i) {
             p.setBrush(i + .5 < fraction * segments ? QBrush(gradient) : QBrush(colors.meterEmpty));
-            p.drawRoundedRect(QRectF(left + i*step, y-5, step - 2, 10), 2, 2);
+            const qreal x = left + i*step;
+            switch (theme_) {
+            case Theme::Studio1978:
+                p.drawRect(QRectF(x, y-5, step-1.5, 10));
+                if (i % 5 == 0) p.fillRect(QRectF(x,y-10,1,3), colors.meterLabel);
+                break;
+            case Theme::Sakura:
+                p.drawEllipse(QPointF(x+step/2, y), 3.7, 3.7);
+                break;
+            case Theme::Obsidian:
+                p.drawPolygon(QPolygonF{{x,y+5.}, {x+3,y-5.}, {x+step+1,y-5.}, {x+step-2,y+5.}});
+                break;
+            case Theme::Synthesizer:
+                for (int row : {-6,-1,4}) p.drawRect(QRectF(x,y+row,step-2,3));
+                break;
+            case Theme::NorthernLights:
+                p.drawRoundedRect(QRectF(x, y-6, step-3, 12), 3.5, 3.5);
+                break;
+            case Theme::DeepSpace:
+                p.drawRoundedRect(QRectF(x, y-3, step-1, 6), 1, 1);
+                break;
+            default:
+                p.drawRoundedRect(QRectF(x, y-5, step-2, 10), 2, 2);
+            }
         }
         p.setPen(colors.meterValue);
         const QString value = db <= -60. ? QStringLiteral("−∞") : QString::number(db, 'f', 1);

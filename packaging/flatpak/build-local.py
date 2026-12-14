@@ -86,7 +86,7 @@ def build(output_dir, icon_validator_flags):
         repo = work / "repo"
         run("flatpak", "build-export", "--arch=x86_64", *icon_validator_flags, repo, stage, "stable")
         arch = "x86_64" + (f"-v{tier}" if tier > 1 else "")
-        output = output_dir / f"Vocum-1.2.1-{arch}.flatpak"
+        output = output_dir / f"Vocum-1.2.2-{arch}.flatpak"
         with tempfile.TemporaryDirectory(dir=output_dir, prefix=".vocum-bundle-") as staging:
             artifact = Path(staging) / output.name
             run("flatpak", "build-bundle", "--arch=x86_64",

@@ -1,6 +1,6 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the model, artwork and software components used in Vocum 1.2.1.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the model, artwork and software components used in Vocum 1.2.2.
 
 ## Source comparison for Vocum 1.0.0
 
@@ -25,13 +25,13 @@ Retraining with the recorded seeds, tools and voice data reproduced the shipped 
 
 ## Vocum artwork
 
-We used OpenAI image generation to create the original Vocum header and the standalone ribbon V introduced in the 1.0.2 control panel. That V served as the reference for the Retro Terminal, Aero and Vapourwave header artwork introduced in 1.2.1. The system tray uses the vector paths from the hand-drawn SVG launcher icon, which was also exported as a 512-pixel PNG.
+We used OpenAI image generation to create the original Vocum header and the standalone ribbon V introduced in the 1.0.2 control panel. That V served as the reference for the Retro Terminal, Aero and Vapourwave header artwork introduced in 1.2.1. We used the same ribbon as a reference to generate six more variants for 1.2.2. Vocum draws the animated scenery in Qt. The system tray uses the vector paths from the hand-drawn SVG launcher icon, which was also exported as a 512-pixel PNG.
 
 ## Software and distribution
 
 Vocum’s source code, model weights and CUDA kernel are released under the [MIT license](LICENSE). The Arch and RPM packages use Qt, KDE, PipeWire, GStreamer and other libraries supplied by the operating system. Portable packages include additional libraries listed in their inventories. Vocum loads the separately installed NVIDIA driver or the matching Flatpak extension.
 
-Vocum 0.3.2 linked against FFTW, licensed under GPL-2.0-or-later. Vocum 1.2.0 uses GStreamer FFT for live audio and retains FFTW for offline model reproduction. Training and evaluation also use NumPy, eSpeak NG, Clang and FFmpeg.
+Vocum 0.3.2 linked against FFTW, licensed under GPL-2.0-or-later. Vocum 1.2.2 uses GStreamer FFT for live audio and retains FFTW for offline model reproduction. Training and evaluation also use NumPy, eSpeak NG, Clang and FFmpeg.
 
 When distributing Vocum binaries, include the matching source package so recipients have the project assets and build inputs.
 

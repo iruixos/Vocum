@@ -14,6 +14,9 @@
   <url type="homepage">https://vocum.app/</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.2" date="2026-12-13">
+      <description><p>Six new themes bring the total to ten. Studio 1978, Sakura, Obsidian, Synthesizer, Northern Lights and Deep Space each include custom header artwork, matching tray icons and signal meters.</p></description>
+    </release>
     <release version="1.2.1" date="2026-12-13">
       <description><p>Retro Terminal, Aero and Vapourwave have new header artwork and matching tray icons. Vocum remembers your theme across upgrades, even when the menu order changes.</p></description>
     </release>

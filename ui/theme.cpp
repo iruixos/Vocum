@@ -7,13 +7,19 @@
 #include <QPainter>
 #include <QPalette>
 #include <QPixmap>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QStyle>
+#include <QStyleHints>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+#include <QAccessibilityHints>
+#endif
 #include <QSvgRenderer>
 
 namespace vocum {
 namespace {
 
-// The coloured themes use the iruixos site's page, control and cube palettes.
+// Keep the saved ID independent of the display name and position in this table.
 struct ThemeSpec {
     Theme id;
     const char *slug;  // Persistent settings ID. Keep stable across renames and reordering.
@@ -43,6 +49,36 @@ const ThemeSpec themes[] = {
       {"#82729f", "#bfb2db", "#eee7ff"}, {"#ff71d8", "#b398ff", "#56eee8"},
       {"#ff71d8", "#b398ff", "#56eee8"}, {"#120c27", "#351749", "#1a3656"}},
      "#160f2c", "#251941", "#362553", "#82729f", "#44345f", "#ff9ce3", "#523575", "#ffd39f"},
+    {Theme::Studio1978, "studio-1978", "Studio 1978",
+     {"#fff1d6", "#d8c2aa", "#ffcf7c", "#f5dcbd", "#ffcb78", "#574233", "#964724",
+      {"#cf9861", "#ffe7aa", "#ff9c50"}, {"#ff9534", "#ffca52", "#ff6542"},
+      {"#ff9c52", "#ffce7f", "#ffedbf"}, {"#271713", "#59301d", "#341d15"}},
+     "#251c17", "#332822", "#47392e", "#997957", "#65503e", "#ffd28a", "#78431e", "#ffa189"},
+    {Theme::Sakura, "sakura", "Sakura",
+     {"#402039", "#73465a", "#8d1052", "#61314a", "#78224d", "#eacfd8", "#f396b1",
+      {"#986980", "#763f66", "#633351"}, {"#c94075", "#a82262", "#72234e"},
+      {"#99244d", "#b52c68", "#77294e"}, {"#fff5ef", "#ffdfeb", "#f4bbc9"}},
+     "#fff2f4", "#fffcfa", "#ffecf0", "#ce94a7", "#e5bdcb", "#a31852", "#ffd4de", "#a82b18"},
+    {Theme::Obsidian, "obsidian", "Obsidian",
+     {"#faf7f9", "#c2b9c0", "#ffadb3", "#eee7eb", "#ffc5ca", "#38343b", "#a42543",
+      {"#99929e", "#cec5d2", "#ffffff"}, {"#fe304d", "#ff667a", "#ffc0bc"},
+      {"#ff425e", "#ff6874", "#ff9582"}, {"#0c0b10", "#221319", "#120e15"}},
+     "#0d0d11", "#19191f", "#28272d", "#66545f", "#40363e", "#ff8695", "#622236", "#ffbf88"},
+    {Theme::Synthesizer, "synthesizer", "Synthesizer",
+     {"#fff8e9", "#c4c7cb", "#fff58b", "#e0e2dd", "#ffcf63", "#404248", "#ab5137",
+      {"#28c6b7", "#80efc5", "#ffe967"}, {"#ffdb53", "#ff8648", "#ff474e"},
+      {"#ff7145", "#ffd650", "#53ead2"}, {"#17171e", "#262330", "#14252a"}},
+     "#1a1b21", "#282931", "#363740", "#81818a", "#4d4e58", "#58edd7", "#105c57", "#ffb196"},
+    {Theme::NorthernLights, "northern-lights", "Northern Lights",
+     {"#effffa", "#b1d4d1", "#c4ffda", "#bcecdf", "#adedd9", "#254650", "#497978",
+      {"#8f94ee", "#b9b3ff", "#ffe2fc"}, {"#53deac", "#73ffdc", "#62c4ff"},
+      {"#54f399", "#67ebde", "#bea6ff"}, {"#08162c", "#083842", "#20305a"}},
+     "#071b27", "#0c2935", "#143c47", "#518387", "#305a63", "#70ffcb", "#22544f", "#ffcc91"},
+    {Theme::DeepSpace, "deep-space", "Deep Space",
+     {"#f4f6ff", "#b5c0e6", "#c6efff", "#cbd8fa", "#a6dfff", "#233259", "#315ea0",
+      {"#8496da", "#c0c9ff", "#ecf5ff"}, {"#6f70ff", "#49bbff", "#cbffff"},
+      {"#8999ff", "#6ac6ff", "#ceefff"}, {"#080d22", "#191d53", "#102856"}},
+     "#080f23", "#111c38", "#1b2a50", "#5874b1", "#314367", "#87dfff", "#31498a", "#ffbf92"},
 };
 
 const ThemeSpec &specFor(Theme theme) {
@@ -169,6 +205,80 @@ QString styleSheet(const ThemeSpec &spec) {
                 background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #302048,stop:.55 #251941,stop:1 #22213f); }
         )");
         break;
+    case Theme::Studio1978:
+        css += QStringLiteral(R"(
+            QFrame#card { border-radius: 5px; border-color: #ac8560;
+                background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #42332a,stop:.5 #332822,stop:1 #2a211d); }
+            QComboBox, QPushButton, QLabel#badge, QCheckBox::indicator { border-radius: 3px; }
+            QLabel#badge[active="true"] { color:#2a190f; background:#ffcb71; border-color:#fee4b5; }
+            QSlider::groove:horizontal { background:#140f0d; height:6px; }
+            QSlider::handle:horizontal { width:12px; border-radius:2px; border-color:#201510;
+                background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #a38c74,stop:.4 #fff5d4,stop:.6 #ffefd6,stop:1 #b1977d); }
+            QPushButton#primary { border-radius:4px; border-color:#f7deaa;
+                background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #ffe3a9,stop:.52 #efb561,stop:1 #d79040); }
+        )");
+        break;
+    case Theme::Sakura:
+        css += QStringLiteral(R"(
+            QFrame#card { border-radius:16px; border-color:#d89eb2; }
+            QComboBox, QPushButton { border-radius:11px; }
+            QPushButton#primary { color:white; border-radius:18px; }
+            QPushButton#primary:hover { background:#841747; }
+            QSlider::handle:horizontal { background:#fff7f8; border:2px solid @hot; }
+            QCheckBox::indicator:checked { background:#f9adc5; border-color:@hot; }
+            QCheckBox::indicator:disabled:checked { background:#d0bcc8; }
+            QLabel#badge[active="true"] { background:#ffe2e8; color:#862043; border-color:#c67290; }
+        )");
+        break;
+    case Theme::Obsidian:
+        css += QStringLiteral(R"(
+            QFrame#card { border-radius:4px; border-top:2px solid #ad3148;
+                background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #232228,stop:.62 #16151c,stop:1 #25151e); }
+            QComboBox, QPushButton, QLabel#badge, QCheckBox::indicator { border-radius:2px; }
+            QLabel#badge[active="true"] { color:#ffa5af; background:#421421; border-color:#ce2c4a; }
+            QSlider::handle:horizontal { border-radius:1px; width:7px; background:#ff929d; }
+            QPushButton#primary { border-color:#ff657b;
+                background:qlineargradient(x1:0,y1:0,x2:1,y2:.1,stop:0 #fb4762,stop:.56 #ff7581,stop:1 #ff4b55); }
+        )");
+        break;
+    case Theme::Synthesizer:
+        css += QStringLiteral(R"(
+            QFrame#card { border-radius:5px; border-top:3px solid #ff7944; }
+            QComboBox, QPushButton, QCheckBox::indicator, QLabel#badge { border-radius:3px; }
+            QLabel#badge[active="true"] { background:#10282b; border-color:#40cbbd; }
+            QLabel#percentage { color:#ffd650; }
+            QSlider::groove:horizontal, QSlider::sub-page:horizontal { height:4px; border-radius:0; }
+            QSlider::handle:horizontal { width:12px; border-radius:1px; margin:-8px 0; border-color:#17161b;
+                background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #ef7035,stop:.4 #ff8551,stop:.41 #fff9cf,stop:.59 #fff9cf,stop:.6 #ff8551,stop:1 #eb632e); }
+            QPushButton#primary { background:#ffcb4b; border-color:#ffe67e; }
+            QPushButton#primary:hover { background:#ffdf76; }
+        )");
+        break;
+    case Theme::NorthernLights:
+        css += QStringLiteral(R"(
+            QFrame#card { border-radius:14px;
+                background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #10353a,stop:.57 #102b3b,stop:1 #1d2341); }
+            QComboBox, QPushButton { border-radius:9px; }
+            QPushButton#primary { border-radius:17px; }
+            QLabel#badge[active="true"] { background:#0b4139; border-color:#51bc94; }
+        )");
+        break;
+    case Theme::DeepSpace:
+        css += QStringLiteral(R"(
+            QFrame#card { border-radius:9px;
+                background:qlineargradient(x1:0,y1:1,x2:1,y2:0,stop:0 #0c1833,stop:1 #1a2450); }
+            QComboBox, QPushButton { border-radius:6px; }
+            QLabel#badge[active="true"] { color:#b2e7ff; background:#16336a; border-color:#6193de; }
+            QSlider::handle:horizontal { background:#ddf9ff; border:2px solid #519bfa; }
+        )");
+        break;
+    }
+
+    if (hasHeaderScene(spec.id)) {
+        css += QStringLiteral(R"(
+            QComboBox::drop-down { border:none; width:26px; }
+            QComboBox::down-arrow { image:url(:/vocum/%1); width:10px; height:7px; }
+        )").arg(spec.id == Theme::Sakura ? "chevron-plum.svg" : "chevron.svg");
     }
 
     QString gradient = QStringLiteral("qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %1,stop:.5 %2,stop:1 %3)");
@@ -219,7 +329,8 @@ QIcon trayIcon(Theme theme, const QIcon &defaultIcon) {
     QLinearGradient fill(0, 128, 128, 0);
     fill.setColorAt(0, colors.header.front());
     fill.setColorAt(1, colors.header.back());
-    const qreal radius = theme == Theme::RetroTerminal ? 10 : 29;
+    const bool angular = theme == Theme::RetroTerminal || theme == Theme::Synthesizer || theme == Theme::Obsidian;
+    const qreal radius = angular ? 10 : 29;
     QIcon icon;
     for (int size : {16, 22, 24, 32, 48, 64, 128, 256}) {
         QPixmap tile(size, size);
@@ -240,6 +351,21 @@ QIcon trayIcon(Theme theme, const QIcon &defaultIcon) {
     return icon;
 }
 
+bool hasHeaderScene(Theme theme) {
+    return theme == Theme::Studio1978 || theme == Theme::Sakura || theme == Theme::Obsidian ||
+           theme == Theme::Synthesizer || theme == Theme::NorthernLights || theme == Theme::DeepSpace;
+}
+
+bool allowsMotion(const QWidget &widget) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    if (QApplication::styleHints()->accessibility()->motionPreference() == Qt::MotionPreference::ReducedMotion)
+        return false;
+#endif
+    if (!widget.style()->styleHint(QStyle::SH_Widget_Animate, nullptr, &widget)) return false;
+    const auto path = QStandardPaths::locate(QStandardPaths::GenericConfigLocation, "kdeglobals");
+    return path.isEmpty() || QSettings(path, QSettings::IniFormat).value("KDE/AnimationDurationFactor", 1.).toDouble() > 0.;
+}
+
 void applyTheme(Theme theme) {
     const auto &spec = specFor(theme);
     // Start from the original desktop font each time so switching away from
@@ -252,6 +378,18 @@ void applyTheme(Theme theme) {
         font.setStyleHint(QFont::Monospace);
     } else if (theme == Theme::Aero) {
         font.setFamilies({"Segoe UI", "Tahoma", desktopFont.family()});
+    } else if (theme == Theme::Studio1978) {
+        font.setFamilies({"Fira Sans", "Liberation Sans", desktopFont.family()});
+    } else if (theme == Theme::Sakura) {
+        font.setFamilies({"Cantarell", "Noto Sans", desktopFont.family()});
+    } else if (theme == Theme::Obsidian) {
+        font.setFamilies({"Inter", "Adwaita Sans", desktopFont.family()});
+    } else if (theme == Theme::Synthesizer) {
+        font.setFamilies({"IBM Plex Mono", "Adwaita Mono", "Liberation Mono", desktopFont.family()});
+    } else if (theme == Theme::NorthernLights) {
+        font.setFamilies({"Lato", "Noto Sans", desktopFont.family()});
+    } else if (theme == Theme::DeepSpace) {
+        font.setFamilies({"Space Grotesk", "Fira Sans", desktopFont.family()});
     }
     QApplication::setFont(font);
     QPalette palette = QApplication::style()->standardPalette();
@@ -273,6 +411,7 @@ void applyTheme(Theme theme) {
 }
 
 void paintThemeBackdrop(QPainter &p, const QRect &bounds, Theme theme) {
+    if (bounds.isEmpty()) return;
     if (theme == Theme::RetroTerminal) {
         static const QPixmap scanlines = [] {
             QPixmap tile(1, 4);
@@ -314,6 +453,26 @@ void paintThemeBackdrop(QPainter &p, const QRect &bounds, Theme theme) {
         for (int x = bounds.left() - bounds.width(); x <= bounds.right() + bounds.width(); x += 88)
             p.drawLine(QPointF(center + (x - center) * .35, horizon), QPointF(x, bottom));
         p.restore();
+    } else if (theme == Theme::Studio1978) {
+        // Brushed metal grain, tinted to match the walnut header.
+        for (int y = 0; y < bounds.height(); y+=2)
+            p.fillRect(0,y,bounds.width(),1,QColor(255,208,151,4+(y*73)%9));
+    } else if (theme == Theme::DeepSpace) {
+        p.save();
+        p.setPen(Qt::NoPen);
+        for (int i=0; i<bounds.width()*bounds.height()/2900; ++i) {
+            p.setBrush(QColor(157,204,255,35+(i*13)%44));
+            p.drawEllipse(QPointF((i*31+i*i)%bounds.width(), (i*113)%bounds.height()), .8, .8);
+        }
+        p.restore();
+    } else if (theme == Theme::NorthernLights || theme == Theme::Sakura || theme == Theme::Obsidian) {
+        const auto &stops = themeColors(theme).brand;
+        QRadialGradient light(bounds.bottomRight(), bounds.height()*.78);
+        QColor tint = stops[1];
+        tint.setAlpha(theme == Theme::Obsidian ? 18 : 26);
+        light.setColorAt(0, tint);
+        light.setColorAt(1, Qt::transparent);
+        p.fillRect(bounds, light);
     }
 }
 

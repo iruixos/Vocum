@@ -23,7 +23,7 @@ all: $(BUILD)/vocum $(BUILD)/vocum-engine
 $(BUILD):
 	mkdir -p "$@"
 
-$(gui_resources): resources/vocum.qrc resources/checkmark.svg resources/vocum.svg resources/brand-cube.svg resources/brand-wordmark.svg $(wildcard resources/vocum-ribbon*.png) | $(BUILD)
+$(gui_resources): resources/vocum.qrc $(wildcard resources/*.svg) $(wildcard resources/vocum-ribbon*.png) | $(BUILD)
 	"$(RCC)" --name vocum "$<" -o "$@"
 
 $(gui_moc): ui/loginportal.hpp | $(BUILD)
