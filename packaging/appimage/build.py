@@ -121,7 +121,7 @@ def build(args):
         payload = work / "payload.squashfs"
         subprocess.run(["mksquashfs", str(appdir), str(payload), "-noappend", "-no-xattrs", "-all-root",
                         "-no-progress", "-comp", "zstd", "-processors", "2"], check=True)
-        target = target_dir / f"Vocum-1.2.0-{architecture}.AppImage"
+        target = target_dir / f"Vocum-1.2.1-{architecture}.AppImage"
         with tempfile.NamedTemporaryFile(dir=target_dir, prefix=".vocum-", delete=False) as handle:
             staging = Path(handle.name)
         try:

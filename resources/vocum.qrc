@@ -5,5 +5,8 @@
         <file>brand-cube.svg</file>
         <file>brand-wordmark.svg</file>
         <file>vocum-ribbon.png</file>
+        <file>vocum-ribbon-retro-terminal.png</file>
+        <file>vocum-ribbon-aero.png</file>
+        <file>vocum-ribbon-vapourwave.png</file>
     </qresource>
 </RCC>

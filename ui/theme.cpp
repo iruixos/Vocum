@@ -1,11 +1,14 @@
 #include "theme.hpp"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QFontDatabase>
+#include <QIcon>
 #include <QPainter>
 #include <QPalette>
 #include <QPixmap>
 #include <QStyle>
+#include <QSvgRenderer>
 
 namespace vocum {
 namespace {
@@ -13,7 +16,7 @@ namespace {
 // The coloured themes use the iruixos site's page, control and cube palettes.
 struct ThemeSpec {
     Theme id;
-    const char *slug;
+    const char *slug;  // Persistent settings ID. Keep stable across renames and reordering.
     const char *name;
     ThemeColors colors;
     QColor page, surface, raised, line, softLine, hotInk, selection, warning;
@@ -23,22 +26,22 @@ const ThemeSpec themes[] = {
     {Theme::Dark, "dark", "Dark",
      {"#f9f3f8", "#c2b4bf", "#ffb37d", "#d9cfd9", "#cbbfca", "#392f39", "#843451",
       {"#a087a2", "#cfb9cf", "#f5e7f4"}, {"#f437a4", "#fb577e", "#ff9b4b"},
-      {"#f527a5", "#fb4a79", "#ff923e"}},
+      {"#f527a5", "#fb4a79", "#ff923e"}, {"#141116", "#21121c", "#331c26"}},
      "#171319", "#211b23", "#302730", "#514150", "#433642", "#ff9ccb", "#64334d", "#ffb78b"},
     {Theme::RetroTerminal, "retro-terminal", "Retro Terminal",
      {"#befbd3", "#80b896", "#b0ffd1", "#92e9b2", "#80b896", "#234b35", "#009146",
       {"#57856a", "#92b69e", "#d1eedc"}, {"#00c86d", "#00e882", "#8af9b5"},
-      {"#00c86d", "#00e882", "#8af9b5"}},
+      {"#00c86d", "#00e882", "#8af9b5"}, {"#01150e", "#03251b", "#084631"}},
      "#011a0f", "#06271a", "#103a28", "#57856a", "#234b35", "#00e882", "#264f37", "#ffdeb2"},
     {Theme::Aero, "aero", "Aero",
      {"#f6fcff", "#c9e0eb", "#ffefac", "#e2f3fb", "#c9e0eb", "#315b71", "#3585a9",
       {"#7399af", "#b4d4e5", "#eefaff"}, {"#79dbff", "#8be4dc", "#bff195"},
-      {"#79dbff", "#8be4dc", "#bff195"}},
+      {"#79dbff", "#8be4dc", "#bff195"}, {"#092e49", "#12587e", "#207d89"}},
      "#10364e", "#1a435a", "#285a73", "#7399af", "#50788c", "#abedff", "#24658c", "#ffe6a6"},
     {Theme::Vapourwave, "vapourwave", "Vapourwave",
      {"#faf4ff", "#bfb2db", "#56eee8", "#ddd2f5", "#bfb2db", "#44345f", "#8357bb",
       {"#82729f", "#bfb2db", "#eee7ff"}, {"#ff71d8", "#b398ff", "#56eee8"},
-      {"#ff71d8", "#b398ff", "#56eee8"}},
+      {"#ff71d8", "#b398ff", "#56eee8"}, {"#120c27", "#351749", "#1a3656"}},
      "#160f2c", "#251941", "#362553", "#82729f", "#44345f", "#ff9ce3", "#523575", "#ffd39f"},
 };
 
@@ -193,8 +196,49 @@ Theme themeFromSlug(const QString &slug) {
 }
 
 QString themeSlug(Theme theme) { return QString::fromLatin1(specFor(theme).slug); }
-QString themeName(Theme theme) { return QString::fromLatin1(specFor(theme).name); }
 const ThemeColors &themeColors(Theme theme) { return specFor(theme).colors; }
+
+void populateThemeSelector(QComboBox &selector, Theme current) {
+    for (const auto &spec : themes)
+        selector.addItem(QString::fromLatin1(spec.name), QString::fromLatin1(spec.slug));
+    selector.setCurrentIndex(selector.findData(themeSlug(current)));
+}
+
+QIcon trayIcon(Theme theme, const QIcon &defaultIcon) {
+    if (theme == Theme::Dark) return defaultIcon;
+
+    // The launcher's simple vector silhouette stays legible even on a 16 px tray.
+    QSvgRenderer logo(QStringLiteral(":/vocum/vocum.svg"));
+    const QString mark = QStringLiteral("mark");
+    if (!logo.elementExists(mark)) return defaultIcon;
+    const auto &colors = themeColors(theme);
+    QLinearGradient ink(18, 52, 106, 43);
+    ink.setColorAt(0, colors.brand[0]);
+    ink.setColorAt(.5, colors.brand[1]);
+    ink.setColorAt(1, colors.brand[2]);
+    QLinearGradient fill(0, 128, 128, 0);
+    fill.setColorAt(0, colors.header.front());
+    fill.setColorAt(1, colors.header.back());
+    const qreal radius = theme == Theme::RetroTerminal ? 10 : 29;
+    QIcon icon;
+    for (int size : {16, 22, 24, 32, 48, 64, 128, 256}) {
+        QPixmap tile(size, size);
+        tile.fill(Qt::transparent);
+        QPainter p(&tile);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(size / 128., size / 128.);
+        logo.render(&p, mark, logo.boundsOnElement(mark));
+        p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        p.fillRect(logo.viewBox(), ink);
+        p.setCompositionMode(QPainter::CompositionMode_DestinationOver);
+        p.setBrush(fill);
+        p.setPen(QPen(colors.brand.front().darker(180), 2));
+        p.drawRoundedRect(QRectF(2, 2, 124, 124), radius, radius);
+        p.end();
+        icon.addPixmap(tile);
+    }
+    return icon;
+}
 
 void applyTheme(Theme theme) {
     const auto &spec = specFor(theme);

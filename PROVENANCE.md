@@ -1,6 +1,6 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the model, artwork and software components used in Vocum 1.2.0.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the model, artwork and software components used in Vocum 1.2.1.
 
 ## Source comparison for Vocum 1.0.0
 
@@ -25,7 +25,7 @@ Retraining with the recorded seeds, tools and voice data reproduced the shipped 
 
 ## Vocum artwork
 
-We used OpenAI image generation to create the original Vocum header and, using that header as a reference, the standalone ribbon V introduced in the 1.0.2 control panel. We drew the launcher icon in SVG and exported it as a 512-pixel PNG.
+We used OpenAI image generation to create the original Vocum header and the standalone ribbon V introduced in the 1.0.2 control panel. That V served as the reference for the Retro Terminal, Aero and Vapourwave header artwork introduced in 1.2.1. The system tray uses the vector paths from the hand-drawn SVG launcher icon, which was also exported as a 512-pixel PNG.
 
 ## Software and distribution
 

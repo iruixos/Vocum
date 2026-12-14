@@ -14,7 +14,7 @@
     </linearGradient>
   </defs>
   <rect x="2" y="2" width="124" height="124" rx="29" fill="url(#enclosure)" stroke="#51354F" stroke-width="2"/>
-  <g fill="url(#ribbon)">
+  <g id="mark" fill="url(#ribbon)">
     <path d="M14 44 C24 43 30 48 35 57 L54 90 Q60 100 66 88 L92 39 C97 29 104 26 114 26
              L79 92 C75 100 70 108 63 109 C54 111 48 103 43 95 Z"/>
     <path d="M21 34 C32 32 39 37 45 48 L57 69 Q60 75 63 69 L80 36 C85 25 92 20 103 19

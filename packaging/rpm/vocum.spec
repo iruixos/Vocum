@@ -1,9 +1,9 @@
 Name:           vocum
-Version:        1.2.0
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        Native CUDA microphone noise suppression for PipeWire
 License:        MIT
-URL:            https://iruixos.com
+URL:            https://vocum.app/
 Source0:        %{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64
 

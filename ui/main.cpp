@@ -46,6 +46,8 @@
 
 namespace {
 
+constexpr auto themeKey = "theme";
+
 #ifndef VOCUM_ENGINE_RELATIVE_PATH
 #define VOCUM_ENGINE_RELATIVE_PATH "../lib/vocum/vocum-engine"
 #endif
@@ -134,10 +136,10 @@ enum class Mode { Idle, Starting, Running, Stopping };
 class VocumWindow : public QWidget {
 public:
     explicit VocumWindow(const QIcon &icon, bool loginFilter = false) : loginPending_(loginFilter) {
-        theme_ = vocum::themeFromSlug(settings_.value("theme").toString());
+        theme_ = vocum::themeFromSlug(settings_.value(themeKey).toString());
         setObjectName("vocumWindow");
         // Capture the desktop typeface for the shared brand title before theming the controls.
-        banner_ = new vocum::BrandHeader(this);
+        banner_ = new vocum::BrandHeader(theme_, this);
         vocum::applyTheme(theme_);
         setWindowTitle("Vocum");
         setWindowIcon(icon);
@@ -229,10 +231,7 @@ public:
         themeSelector->setAccessibleName("Theme");
         themeSelector->setObjectName("themeSelector");
         themeLabel->setBuddy(themeSelector);
-        for (auto theme : {vocum::Theme::Dark, vocum::Theme::RetroTerminal,
-                           vocum::Theme::Aero, vocum::Theme::Vapourwave})
-            themeSelector->addItem(vocum::themeName(theme), vocum::themeSlug(theme));
-        themeSelector->setCurrentIndex(themeSelector->findData(vocum::themeSlug(theme_)));
+        vocum::populateThemeSelector(*themeSelector, theme_);
         themeLine->addWidget(themeLabel);
         themeLine->addStretch();
         themeLine->addWidget(themeSelector);
@@ -280,10 +279,17 @@ public:
         footer->addWidget(versionLabel, 0, 2, Qt::AlignRight | Qt::AlignVCenter);
         page->addLayout(footer);
 
-        connect(themeSelector, &QComboBox::currentIndexChanged, this, [this, themeSelector, credit] {
-            theme_ = vocum::themeFromSlug(themeSelector->currentData().toString());
-            settings_.setValue("theme", vocum::themeSlug(theme_));
+        // Only a deliberate choice can replace an unknown theme saved by a newer release.
+        connect(themeSelector, &QComboBox::activated, this, [this, themeSelector, credit](int index) {
+            const auto slug = themeSelector->itemData(index).toString();
+            settings_.setValue(themeKey, slug);
+            settings_.sync();
+            const auto selected = vocum::themeFromSlug(slug);
+            if (selected == theme_) return;
+            theme_ = selected;
             vocum::applyTheme(theme_);
+            banner_->setTheme(theme_);
+            if (tray_) tray_->setIcon(vocum::trayIcon(theme_, windowIcon()));
             meters_->setTheme(theme_);
             credit->setTheme(theme_);
             update();
@@ -334,7 +340,7 @@ public:
             input_->setToolTip(input_->currentText());
         });
         configureProcesses();
-        configureTray(icon);
+        configureTray();
         updatePercentage();
         loginRetry_.setSingleShot(true);
         connect(&loginRetry_, &QTimer::timeout, this, [this] { discover(); });
@@ -385,9 +391,9 @@ protected:
         event->accept();
     }
 private:
-    void configureTray(const QIcon &icon) {
+    void configureTray() {
         if (!QSystemTrayIcon::isSystemTrayAvailable()) return;
-        tray_ = new QSystemTrayIcon(icon, this);
+        tray_ = new QSystemTrayIcon(vocum::trayIcon(theme_, windowIcon()), this);
         auto *menu = new QMenu(this);
         menu->addAction("Open Vocum", this, [this] { showPanel(); });
         trayStop_ = menu->addAction("Stop filtering", this, [this] { stopFilter(); });
@@ -626,7 +632,8 @@ private:
         widget->update();
     }
 
-    QSettings settings_;
+    // Keep the original user settings location independent of release or executable name.
+    QSettings settings_{QStringLiteral("Vocum"), QStringLiteral("Vocum")};
     vocum::BrandHeader *banner_;
     vocum::Theme theme_ = vocum::Theme::Dark;
     QComboBox *input_, *login_;

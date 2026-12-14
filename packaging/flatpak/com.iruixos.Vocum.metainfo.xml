@@ -11,9 +11,12 @@
     <p>Adjust the suppression strength, monitor your voice through headphones, and choose whether filtering starts when you log in.</p>
   </description>
   <launchable type="desktop-id">com.iruixos.Vocum.desktop</launchable>
-  <url type="homepage">https://iruixos.com</url>
+  <url type="homepage">https://vocum.app/</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.1" date="2026-12-13">
+      <description><p>Retro Terminal, Aero and Vapourwave have new header artwork and matching tray icons. Vocum remembers your theme across upgrades, even when the menu order changes.</p></description>
+    </release>
     <release version="1.2.0" date="2026-12-12">
       <description><p>Updated speech filtering reduces keyboard clacks, desk taps, and changing motor and airflow noise.</p></description>
     </release>

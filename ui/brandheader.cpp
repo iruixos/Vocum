@@ -1,5 +1,6 @@
 #include "brandheader.hpp"
 
+#include <QFile>
 #include <QFontInfo>
 #include <QLinearGradient>
 #include <QPainter>
@@ -7,15 +8,34 @@
 
 namespace vocum {
 
-BrandHeader::BrandHeader(QWidget *parent)
-    : QWidget(parent), titleFamily_(QFontInfo(font()).family()),
-      cube_(QStringLiteral(":/vocum/brand-cube.svg")),
-      wordmark_(QStringLiteral(":/vocum/brand-wordmark.svg")),
-      ribbon_(QStringLiteral(":/vocum/vocum-ribbon.png")) {
+BrandHeader::BrandHeader(Theme theme, QWidget *parent)
+    : QWidget(parent), titleFamily_(QFontInfo(font()).family()) {
+    setTheme(theme);
     setObjectName(QStringLiteral("brandHeader"));
     setAccessibleName(QStringLiteral("iruixos Vocum"));
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     fitWindowHeight(760);
+}
+
+void BrandHeader::setTheme(Theme theme) {
+    theme_ = theme;
+    const QString variant = QStringLiteral(":/vocum/vocum-ribbon-%1.png").arg(themeSlug(theme));
+    ribbon_ = QIcon(QFile::exists(variant) ? variant : QStringLiteral(":/vocum/vocum-ribbon.png"));
+
+    // Both SVGs use the Dark brand stops. Preserve their paths and face opacities.
+    const auto loadMark = [theme](QSvgRenderer &renderer, const QString &path) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) return;
+        auto svg = file.readAll();
+        const auto &original = themeColors(Theme::Dark).brand;
+        const auto &accent = themeColors(theme).brand;
+        for (size_t i = 0; i < original.size(); ++i)
+            svg.replace(original[i].name().toLatin1(), accent[i].name().toLatin1());
+        renderer.load(svg);
+    };
+    loadMark(cube_, QStringLiteral(":/vocum/brand-cube.svg"));
+    loadMark(wordmark_, QStringLiteral(":/vocum/brand-wordmark.svg"));
+    update();
 }
 
 void BrandHeader::fitWindowHeight(int height) {
@@ -27,15 +47,21 @@ void BrandHeader::paintEvent(QPaintEvent *) {
     p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     constexpr int ruleHeight = 3;
     const qreal w = width(), h = height() - ruleHeight;
+    const auto &colors = themeColors(theme_);
     QLinearGradient background(0, h, w, 0);
-    background.setColorAt(0, QColor("#141116"));
-    background.setColorAt(.62, QColor("#21121c"));
-    background.setColorAt(1, QColor("#331c26"));
+    background.setColorAt(0, colors.header[0]);
+    background.setColorAt(.62, colors.header[1]);
+    background.setColorAt(1, colors.header[2]);
     p.fillRect(rect(), background);
+    p.save();
+    if (theme_ == Theme::Aero) p.setOpacity(.6);
+    paintThemeBackdrop(p, rect().adjusted(0, 0, 0, -ruleHeight), theme_);
+    p.restore();
 
     // The mark's transparent margins let the same gradient show through its folds and around it.
     constexpr int lockupWidth = 185;
-    ribbon_.paint(&p, QRect(lockupWidth, 0, width() - lockupWidth, height() - ruleHeight),
+    const int inset = theme_ == Theme::Aero ? qRound(h * .09) : 0;
+    ribbon_.paint(&p, QRect(lockupWidth, 0, width() - lockupWidth - inset, height() - ruleHeight),
                   Qt::AlignRight | Qt::AlignVCenter);
 
     // Use the lockup's spacing and light title face from iruixos Theme Control and LinkWatch.
@@ -50,14 +76,14 @@ void BrandHeader::paintEvent(QPaintEvent *) {
     const qreal top = (h - 38 * scale - lineHeight) / 2;
     cube_.render(&p, QRectF(left, top, 38 * scale, 38 * scale));
     wordmark_.render(&p, QRectF(left + 44 * scale, top + 3 * scale, 100 * scale, 29 * scale));
-    p.setPen(Qt::white);
+    p.setPen(theme_ == Theme::Dark ? QColor(Qt::white) : colors.ink);
     p.drawText(QRectF(left, top + 38 * scale, w - left, lineHeight),
                Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Vocum"));
 
     QLinearGradient rule(0, 0, w, 0);
-    rule.setColorAt(0, QColor("#f527a5"));
-    rule.setColorAt(.5, QColor("#fb4a79"));
-    rule.setColorAt(1, QColor("#ff923e"));
+    rule.setColorAt(0, colors.brand[0]);
+    rule.setColorAt(.5, colors.brand[1]);
+    rule.setColorAt(1, colors.brand[2]);
     p.fillRect(QRectF(0, h, w, ruleHeight), rule);
 }
 
