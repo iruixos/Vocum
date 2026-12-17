@@ -2,6 +2,7 @@
 """Build a Type 2 AppImage using installed Arch/CachyOS packages and an upstream runtime."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import re
 import shutil
@@ -15,6 +16,31 @@ PROJECT = HERE.parent.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
 from portable import bundle_libraries, copy, output, write_notices
+from vocum_build import VERSION, changes
+sys.path.insert(0, str(HERE.parent / "updater"))
+from installation import identity
+from releases import EDITIONS, channel_for, order, suffix
+
+
+def stage_updates(prefix, edition, revision):
+    if edition not in EDITIONS:
+        raise ValueError(f"Unsupported Vocum update edition: {edition}")
+    order(VERSION, revision)
+    source = HERE.parent / "updater"
+    target = prefix / "updates"
+    key = source / "public.pem"
+    der = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", key, "-outform", "DER"])
+    if len(der) != 44 or der[:12] != bytes.fromhex("302a300506032b6570032100"):
+        raise ValueError("Expected an Ed25519 update public key")
+    for name in ("installation.py", "releases.py", "supervisor.py"):
+        copy(source / name, target / name)
+    # Re-export just the public portion, never an arbitrary PEM file.
+    (target / "public.pem").write_bytes(subprocess.check_output(
+        ["openssl", "pkey", "-pubin", "-in", key, "-pubout"]))
+    info = dict(app="Vocum", channel=channel_for(VERSION), edition=edition, version=VERSION,
+                revision=revision, key_sha256=hashlib.sha256(der).hexdigest())
+    (target / "build.json").write_text(json.dumps(info, sort_keys=True, separators=(",", ":")))
+    (target / "changes.md").write_bytes(changes())
 
 
 def write_runtime_notice(licenses, runtime, notice_dir):
@@ -64,8 +90,10 @@ def check_baseline_isa(binary):
 
 
 def build(args):
+    order(VERSION, args.revision)
+    changes()  # Fail early if the matching update notes are missing.
     runtime = args.runtime.resolve()
-    digest = digest_field(runtime)
+    digest_field(runtime)  # Reject invalid runtimes before executing them.
     if args.system_libs:
         check_baseline_isa(runtime)
     target_dir = args.output_dir.resolve()
@@ -80,6 +108,7 @@ def build(args):
                         "LIBEXECDIR=/usr/lib/vocum", f"DESTDIR={appdir}", "CXXFLAGS=-O2 -march=x86-64 -mtune=generic",
                         ldflags, "install"], check=True)
         copy(HERE / "AppRun", appdir / "AppRun")
+        (appdir / "AppRun").chmod(0o755)
         for name, target in {"vocum.desktop": "usr/share/applications/vocum.desktop",
                              "vocum.svg": "usr/share/icons/hicolor/scalable/apps/vocum.svg",
                              ".DirIcon": "vocum.svg"}.items():
@@ -118,10 +147,18 @@ def build(args):
                 f"Standalone runtime SHA-256: {hashlib.sha256(runtime.read_bytes()).hexdigest()}\n")
         (prefix / "share/doc/vocum/APPIMAGE-BUILD.txt").write_text(note)
         print(note, flush=True)
-        payload = work / "payload.squashfs"
+        stage_updates(prefix, architecture, args.revision)
+        pack_appdir(appdir, runtime, target_dir / f"Vocum-{VERSION}-{architecture}{suffix(args.revision)}.AppImage")
+
+
+def pack_appdir(appdir, runtime, target):
+    """Write and smoke-test the Type 2 image before publishing the filename."""
+    digest = digest_field(runtime)
+    target_dir = target.parent
+    with tempfile.TemporaryDirectory(prefix="vocum-payload-") as temp:
+        payload = Path(temp) / "payload.squashfs"
         subprocess.run(["mksquashfs", str(appdir), str(payload), "-noappend", "-no-xattrs", "-all-root",
                         "-no-progress", "-comp", "zstd", "-processors", "2"], check=True)
-        target = target_dir / f"Vocum-1.2.2-{architecture}.AppImage"
         with tempfile.NamedTemporaryFile(dir=target_dir, prefix=".vocum-", delete=False) as handle:
             staging = Path(handle.name)
         try:
@@ -129,12 +166,18 @@ def build(args):
                 for piece in [runtime, payload]:
                     with piece.open("rb") as source:
                         shutil.copyfileobj(source, handle)
+                # Bind the outer executable to the running edition even if renamed.
+                info = json.loads((appdir / "usr/updates/build.json").read_bytes())
+                handle.write(identity(info))
                 handle.seek(0)
                 md5 = hashlib.file_digest(handle, "md5").digest()
                 handle.seek(digest)
                 handle.write(md5)
             staging.chmod(0o755)
-            subprocess.run([str(staging), "--appimage-extract-and-run", "--help"], check=True)
+            probe = [str(staging), "--appimage-extract-and-run"]
+            if (subprocess.check_output([*probe, "--version"]).strip() != f"Vocum {info['version']}".encode()
+                    or json.loads(subprocess.check_output([*probe, "--update-info"])) != info):
+                raise ValueError("The built AppImage failed its version or identity check")
             staging.replace(target)
         finally:
             staging.unlink(missing_ok=True)
@@ -148,6 +191,7 @@ if __name__ == "__main__":
     parser.add_argument("--runtime-licenses", type=Path, default=HERE / "runtime-licenses",
                         help="runtime component notices (defaults to those for fedfad5)")
     parser.add_argument("--output-dir", type=Path, default=PROJECT)
+    parser.add_argument("--revision", type=int, default=1, help="packaging revision, starting at 1 per version")
     parser.add_argument("--system-libs", action="store_true",
                         help="package baseline x86-64 Vocum executables that use the host's Qt, KDE and audio libraries")
     build(parser.parse_args())

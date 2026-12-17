@@ -14,6 +14,7 @@ PROJECT = HERE.parent.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
 from portable import bundle_libraries, copy, write_notices
+from vocum_build import VERSION
 
 
 def run(*command):
@@ -86,7 +87,7 @@ def build(output_dir, icon_validator_flags):
         repo = work / "repo"
         run("flatpak", "build-export", "--arch=x86_64", *icon_validator_flags, repo, stage, "stable")
         arch = "x86_64" + (f"-v{tier}" if tier > 1 else "")
-        output = output_dir / f"Vocum-1.2.2-{arch}.flatpak"
+        output = output_dir / f"Vocum-{VERSION}-{arch}.flatpak"
         with tempfile.TemporaryDirectory(dir=output_dir, prefix=".vocum-bundle-") as staging:
             artifact = Path(staging) / output.name
             run("flatpak", "build-bundle", "--arch=x86_64",

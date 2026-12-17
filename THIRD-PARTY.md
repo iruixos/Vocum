@@ -16,7 +16,9 @@ Vocum uses shared libraries supplied by system packages. For the LGPL components
 
 ## Portable packages
 
-The AppImage and the Freedesktop-based Flatpak include shared Qt, KDE, PipeWire, GStreamer and supporting libraries. Each contains a package inventory with the exact versions, package bases, architectures, upstream sites and declared licenses at `share/doc/vocum/PORTABLE-PACKAGES.tsv`, alongside the dependency notices under `share/licenses/`. These paths are relative to `usr/` inside the AppImage and `/app/` inside the Flatpak. The Flatpak also carries a private glibc for its executables, while the AppImage uses the host glibc. The SDK-built Flatpak obtains libraries from the KDE runtime.
+The AppImage update supervisor uses the host Python standard library and the host OpenSSL executable. The update scripts are distributed under the Vocum MIT license.
+
+The system-libs AppImage uses the host’s Qt, KDE and audio libraries. The bundled AppImage and the Freedesktop-based Flatpak include shared Qt, KDE, PipeWire, GStreamer and supporting libraries. Each contains a package inventory with the exact versions, package bases, architectures, upstream sites and declared licenses at `share/doc/vocum/PORTABLE-PACKAGES.tsv`, alongside the dependency notices under `share/licenses/`. These paths are relative to `usr/` inside the bundled AppImage and `/app/` inside the Flatpak. The Flatpak also carries a private glibc for its executables, while both AppImages use the host glibc. The SDK-built Flatpak obtains libraries from the KDE runtime.
 
 For redistribution, use the inventory to identify the matching upstream sources, distribution patches and build instructions for bundled libraries and make the required corresponding source available with the binaries. The Vocum source archive contains Vocum’s code and packaging scripts. [Arch package sources](https://gitlab.archlinux.org/archlinux/packaging/packages) · [CachyOS package sources](https://github.com/CachyOS/CachyOS-PKGBUILDS)
 

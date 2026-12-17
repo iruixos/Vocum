@@ -35,11 +35,11 @@ staging=$(mktemp -d)
 trap 'rm -rf -- "$staging"' EXIT
 mkdir "$staging/input" "$staging/result"
 cd -- "$project"
-tar --create --gzip --file="$staging/input/$source_name" \
-    --sort=name --mtime="@${SOURCE_DATE_EPOCH:-0}" --owner=0 --group=0 --numeric-owner \
-    --exclude=__pycache__ --transform="flags=r;s,^,vocum-$version/," \
-    audio engine resources service ui packaging/rpm Makefile build.sh PKGBUILD \
-    README.md RELEASE_NOTES_*.md PROVENANCE.md LICENSE THIRD-PARTY.md COPYING.LGPL-3.0 COPYING.GPL-3.0
+if [[ "$(sed -n 's/^pkgver=//p' PKGBUILD)" != "$version" ]]; then
+    echo 'Version mismatch between PKGBUILD and the RPM spec' >&2
+    exit 1
+fi
+./packaging/source.sh --release "$staging/input/$source_name"
 cp -- "$staging/input/$source_name" "$output/"
 if [[ $source_only == true ]]; then
     printf 'Source archive: %s/%s\n' "$output" "$source_name"

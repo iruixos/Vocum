@@ -1,5 +1,5 @@
 pkgname=vocum
-pkgver=1.2.2
+pkgver=1.2.3
 pkgrel=1
 pkgdesc="Native CUDA microphone noise suppression for PipeWire"
 arch=('x86_64')

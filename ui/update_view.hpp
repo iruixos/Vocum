@@ -1,0 +1,58 @@
+#pragma once
+
+#include "theme.hpp"
+#include <QAbstractButton>
+#include <QDialog>
+#include <QVariantAnimation>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QProgressBar;
+class QPushButton;
+class QScrollArea;
+
+namespace vocum {
+
+class VersionButton final : public QAbstractButton {
+public:
+    explicit VersionButton(QWidget *parent);
+    QSize sizeHint() const override;
+    void setTheme(Theme theme);
+    void setRelease(const QString &installed, const QString &available);
+    void syncMotion();
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void showEvent(QShowEvent *) override;
+    void hideEvent(QHideEvent *) override;
+
+private:
+    Theme theme_ = Theme::Dark;
+    bool ready_ = false;
+    QVariantAnimation pulse_{this};
+};
+
+class UpdateDialog final : public QDialog {
+public:
+    explicit UpdateDialog(QWidget *parent);
+    void fit();
+    void reject() override;
+
+    QLabel *title, *detail, *preferenceError;
+    QCheckBox *automatic, *previews, *resume;
+    QComboBox *interval;
+    QProgressBar *progress;
+    QPushButton *dismiss, *check, *install, *releases;
+    QWidget *preferences;
+    bool installing = false;
+
+private:
+    QScrollArea *scroll_;
+};
+
+QDialog *updateResult(QWidget *parent, const QString &version, const QString &result);
+void fitResult(QDialog *dialog);
+
+}

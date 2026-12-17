@@ -106,6 +106,8 @@ QString styleSheet(const ThemeSpec &spec) {
         QLabel#status[issue="true"] { color: @warning; }
         QFrame#rule { background: @soft; }
         QFrame#card { background: @surface; border: 1px solid @line; border-radius: 10px; }
+        QProgressBar { border: none; background: @soft; border-radius: 3px; }
+        QProgressBar::chunk { background: @gradient; border-radius: 3px; }
         QComboBox, QPushButton { background: @raised; border: 1px solid @line; padding: 7px 13px; border-radius: 5px; }
         QComboBox { padding-right: 24px; }
         QComboBox QAbstractItemView, QMenu {

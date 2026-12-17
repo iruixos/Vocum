@@ -3,6 +3,7 @@
 #include "brandheader.hpp"
 #include "instance.hpp"
 #include "theme.hpp"
+#include "updates.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -298,10 +299,8 @@ public:
         footer->setColumnStretch(0, 1);
         footer->setColumnStretch(2, 1);
         footer->addWidget(credit, 0, 1);
-        const QString version = QCoreApplication::applicationVersion();
-        auto *versionLabel = label(QStringLiteral("v%1").arg(version), "muted");
-        versionLabel->setAccessibleName(QStringLiteral("Vocum version %1").arg(version));
-        footer->addWidget(versionLabel, 0, 2, Qt::AlignRight | Qt::AlignVCenter);
+        updates_ = new vocum::Updates(this, settings_, theme_, [this](bool resume) { quitForUpdate(resume); });
+        footer->addWidget(updates_->button(), 0, 2, Qt::AlignRight | Qt::AlignVCenter);
         page->addLayout(footer);
 
         // Only a deliberate choice can replace an unknown theme saved by a newer release.
@@ -317,6 +316,7 @@ public:
             if (tray_) tray_->setIcon(vocum::trayIcon(theme_, windowIcon()));
             meters_->setTheme(theme_);
             credit->setTheme(theme_);
+            updates_->setTheme(theme_);
             update();
         });
 
@@ -407,6 +407,10 @@ protected:
     }
 
     void closeEvent(QCloseEvent *event) override {
+        if (updateExit_) {
+            event->ignore();
+            return;
+        }
         if (mode_ != Mode::Idle) {
             quitAfterStop_ = true;
             stopFilter();
@@ -421,6 +425,7 @@ private:
         tray_ = new QSystemTrayIcon(vocum::trayIcon(theme_, windowIcon()), this);
         auto *menu = new QMenu(this);
         menu->addAction("Open Vocum", this, [this] { showPanel(); });
+        menu->addAction("Updates…", this, [this] { showPanel(); updates_->open(); });
         trayStop_ = menu->addAction("Stop filtering", this, [this] { stopFilter(); });
         menu->addSeparator();
         menu->addAction("Quit Vocum", this, [this] {
@@ -504,6 +509,28 @@ private:
     void cancelLoginStart() {
         loginPending_ = false;
         loginRetry_.stop();
+    }
+
+    void quitForUpdate(bool resume) {
+        if (quitAfterStop_ || updateExit_) return;
+        // Only the supervisor's final, digest-matched request can reach this
+        // path. Never restart the monitor output or change the login mode.
+        const bool active = mode_ == Mode::Running || mode_ == Mode::Starting;
+        const bool waiting = loginPending_ && !preferredInput_.isEmpty();
+        cancelLoginStart();
+        if (resume && active) settings_.setValue("input", input_->currentData());
+        settings_.sync();
+        updateExit_ = resume && (active || waiting) && settings_.status() == QSettings::NoError ? 43 : 42;
+        if (tray_) tray_->hide();
+        setEnabled(false);
+        searchTimer_.stop();
+        disconnect(&search_, nullptr, this, nullptr);
+        if (search_.state() != QProcess::NotRunning) {
+            search_.kill();
+            search_.waitForFinished(1000);
+        }
+        if (mode_ == Mode::Idle) QCoreApplication::exit(updateExit_);
+        else stopFilter();  // endSession exits only once the audio helper has finished.
     }
 
     void finishDiscovery(bool retryable = true) {
@@ -598,12 +625,14 @@ private:
         monitorMessage_.clear();
         meters_->setLevels(0., 0.);
         renderState();
-        if (quitAfterStop_) qApp->quit();
+        if (updateExit_) QCoreApplication::exit(updateExit_);
+        else if (quitAfterStop_) qApp->quit();
         else if (!isVisible() && !issue_.isEmpty()) showPanel();
     }
 
     void renderState() {
         const bool idle = mode_ == Mode::Idle;
+        updates_->setFiltering(loginPending_ || mode_ == Mode::Starting || mode_ == Mode::Running);
         login_->setEnabled(!scanning_ && !loginChangePending_);
         input_->setEnabled(idle && !scanning_ && input_->count() > 0);
         refresh_->setEnabled(idle && !scanning_);
@@ -660,6 +689,8 @@ private:
     // Keep the original user settings location independent of release or executable name.
     QSettings settings_{QStringLiteral("Vocum"), QStringLiteral("Vocum")};
     vocum::BrandHeader *banner_;
+    vocum::Updates *updates_;
+    int updateExit_ = 0;
     vocum::Theme theme_ = vocum::Theme::Dark;
     QComboBox *input_, *login_;
     QCheckBox *monitor_;

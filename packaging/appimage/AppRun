@@ -1,9 +1,73 @@
 #!/bin/sh
 set -eu
 appdir=${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)}
+program="$appdir/usr/bin/vocum"
+unset VOCUM_UPDATE_FD
+if [ "$#" -eq 1 ] && [ "$1" = --update-info ]; then
+    cat "$appdir/usr/updates/build.json"
+    printf '\n'
+    exit 0
+fi
+
+startup_error() {
+    # Only show dialogs for interactive desktop launches. Keep diagnostic
+    # commands scriptable and avoid blocking an unattended login.
+    printf '%s\n\n%s\n' "$message" "$diagnostic" >&2
+    [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ ! -t 2 ] || return 0
+    case "${1:-}" in
+        '')
+            if command -v kdialog >/dev/null 2>&1 &&
+                    kdialog --title "Vocum" --error "$message"; then return 0; fi
+            if command -v zenity >/dev/null 2>&1 &&
+                    zenity --error --no-markup --title="Vocum" --text="$message"; then return 0; fi
+            ;;
+        --login|--login-filter) ;;
+        *) return 0 ;;
+    esac
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send --app-name=Vocum --urgency=critical "Vocum could not start" "$message" || :
+    fi
+}
+
 # Only the bundle with its own Qt needs to isolate its plugins.
 if [ -f "$appdir/usr/bin/qt.conf" ]; then
     unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
+else
+    # --version exercises the real loader without starting a GUI, PipeWire
+    # or CUDA. A system Qt utility could report a different installation.
+    if diagnostic=$(LC_ALL=C "$program" --version 2>&1); then
+        if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
+            printf '%s\n' "$diagnostic"
+            exit 0
+        fi
+    else
+        status=$?
+        advice="Use the bundled AppImage with its own Qt and KDE.
+It needs an x86-64-v3 or newer CPU and glibc 2.43 or later.
+https://vocum.app/downloads/#bundled"
+        case "$diagnostic" in
+            *"version "?Qt_6.[0-9]*" not found"*)
+                minor=${diagnostic#*version ?Qt_6.}
+                minor=${minor%%[!0-9]*}
+                reason="Your system Qt is too old for this AppImage.
+Vocum needs Qt 6.$minor or later in the Qt 6 series." ;;
+            *libQt6*'cannot open shared object file'*)
+                reason="This AppImage could not find the required Qt 6 libraries." ;;
+            *"version "?GLIBC_[0-9]*" not found"*)
+                reason="Your system glibc is too old for this AppImage."
+                advice="Both AppImages need glibc 2.43 or later.
+On an x86-64-v3 or newer CPU, try Flatpak.
+https://vocum.app/downloads/#flatpak" ;;
+            *)
+                reason="Vocum could not load its system libraries.
+Run this AppImage with --version in a terminal for details." ;;
+        esac
+        message="$reason
+
+$advice"
+        startup_error "$@"
+        exit "$status"
+    fi
 fi
 unset VOCUM_APPIMAGE_EXTRACTED
 case "${appdir##*/}" in
@@ -12,4 +76,15 @@ esac
 if [ "${APPIMAGE_EXTRACT_AND_RUN+x}" = x ]; then
     export VOCUM_APPIMAGE_EXTRACTED=1
 fi
-exec "$appdir/usr/bin/vocum" "$@"
+# Only a normal GUI launch uses the supervisor. Diagnostic commands must
+# remain scriptable and never start an update check or open a microphone.
+case "$#:${1:-}" in
+    0:|1:--login|1:--login-filter)
+        if [ -n "${APPIMAGE:-}" ] && [ -n "${APPDIR:-}" ] && [ -x /usr/bin/python3 ] &&
+           [ -x /usr/bin/openssl ] && [ -f "$appdir/usr/updates/supervisor.py" ] &&
+           /usr/bin/python3 -IB -c 'import sys, ssl, ctypes; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
+            exec /usr/bin/python3 -IB "$appdir/usr/updates/supervisor.py" "$@"
+        fi ;;
+esac
+unset VOCUM_UPDATE_ACK VOCUM_UPDATE_RESULT
+exec "$program" "$@"
