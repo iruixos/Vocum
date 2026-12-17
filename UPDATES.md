@@ -1,37 +1,37 @@
 # Publishing Vocum AppImage updates
 
-[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.2.3.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
+[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.2.4.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
 
 **Vocum 1.2.3 is the first version with the updater.** Install it manually once. Both AppImages share one Vocum feed. Filtering and the **Listen** control belong to the audio session. The update process has no microphone input.
 
-## Upload checklist for release-1.2.3
+## Upload checklist for release-1.2.4
 
-Commit the contents of the source tree, including `sign_updates.py`, `packaging/updater/public.pem`, the tests, and release notes. If working from the export, extract `vocum-1.2.3.tar.gz` and copy the **contents** of its `vocum-1.2.3/` directory, including dotfiles, into the repository. The source archive contains all package recipes. The private key and its passphrase must stay off GitHub.
+Commit the contents of the source tree, including `sign_updates.py`, `packaging/updater/public.pem`, the tests, and release notes. If working from the export, extract `vocum-1.2.4.tar.gz` and copy the **contents** of its `vocum-1.2.4/` directory, including dotfiles, into the repository. The source archive contains all package recipes. The private key and its passphrase must stay off GitHub.
 
-Create a draft for the source commit with tag **release-1.2.3**. Paste the release notes and attach the following files individually, preserving names, case and bytes.
+Create a draft for the source commit with tag **release-1.2.4**. Paste the release notes and attach the following files individually, preserving names, case and bytes.
 
 | File | Purpose |
 | --- | --- |
-| `Vocum-1.2.3-x86_64-v3.AppImage` | Bundled Qt, KDE and audio libraries |
-| `Vocum-1.2.3-x86_64-system-libs.AppImage` | Baseline Vocum binaries with host libraries |
+| `Vocum-1.2.4-x86_64-v3.AppImage` | Bundled Qt, KDE and audio libraries |
+| `Vocum-1.2.4-x86_64-system-libs.AppImage` | Baseline Vocum binaries with host libraries |
 | `updates-v1.json` | Signed metadata for both editions |
 | `updates-v1.json.sig` | Raw 64-byte Ed25519 signature |
-| `vocum-1.2.3.tar.gz` | Source code, assets, tests and build recipes |
-| `Vocum-1.2.3-x86_64-v3.flatpak` | Manual Flatpak installation |
-| `Vocum-1.2.3-SHA256SUMS.txt` | Checksums of the preceding six files |
+| `vocum-1.2.4.tar.gz` | Source code, assets, tests and build recipes |
+| `Vocum-1.2.4-x86_64-v3.flatpak` | Manual Flatpak installation |
+| `Vocum-1.2.4-SHA256SUMS.txt` | Checksums of the preceding six files |
 
 Mark the stable release **Latest**. A tag by itself or a single ZIP containing the files cannot serve the updater. Once the assets are public, run the [public verification](#verify-the-published-release).
 
 ## Prepare a new version
 
 1. Keep the original Vocum signing key. Only the [public key](packaging/updater/public.pem) belongs in the project. Store protected backups of the encrypted private PEM and the passphrase separately. Losing the key requires a new trust path for existing users. Never put release secrets in a source tree, build logs, workflow files, or upload directories.
-2. Change `pkgver` in [PKGBUILD](PKGBUILD). The panel, AppImage builders, Flatpak builders and signer read this version. Update [the RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), README and release notes. For preview AppImages use a version such as `1.2.4rc1`.
+2. Change `pkgver` in [PKGBUILD](PKGBUILD). The panel, AppImage builders, Flatpak builders and signer read this version. Update [the RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), README and release notes. For preview AppImages use a version such as `1.2.5rc1`.
 3. Write `RELEASE_NOTES_<version>.md` **before building**. Put the user-facing changes under `## What’s new`. The builder takes the Markdown up to the next level-two heading, with a limit of 64 KiB, and embeds it in each AppImage. The confirmation works offline. Changes made later on GitHub do not alter installed notes.
 4. Keep each edition’s CPU and library requirements stable. Start each version at revision 1. For a packaging fix to an existing version, pass `--revision 2` to the affected build and include the original, byte-identical file for any unchanged edition. The filename gains `-r2` only for rebuilt editions. Never assign different bytes to a previously published version and revision.
 
 ### Build and test
 
-Run these Bash commands from a clean Vocum source tree with the [build dependencies](README.md#rebuild-the-portable-packages). Use a trusted executable standalone Type 2 runtime and matching notices. The x86-64 runtime used for 1.2.3 is revision `fedfad5`, SHA-256 `617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46`.
+Run these Bash commands from a clean Vocum source tree with the [build dependencies](README.md#rebuild-the-portable-packages). Use a trusted executable standalone Type 2 runtime and matching notices. The x86-64 runtime used for 1.2.4 is revision `fedfad5`, SHA-256 `617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46`.
 
 ```bash
 set -euo pipefail
@@ -85,7 +85,7 @@ The signature covers the exact metadata bytes, which bind the version, revision,
 Run this from the corresponding source tree with the same trusted local assets. Everything except `verify --github` in the signer runs offline.
 
 ```bash
-out=dist/release-1.2.3
+out=dist/release-1.2.4
 python3 -B sign_updates.py verify --github --out "$out" "$out"/*.AppImage
 ```
 

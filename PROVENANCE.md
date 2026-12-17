@@ -1,6 +1,6 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the model, artwork and software components used in Vocum 1.2.3.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the model, artwork and software components used in Vocum 1.2.4.
 
 ## Source comparison for Vocum 1.0.0
 
@@ -31,7 +31,7 @@ We used OpenAI image generation to create the original Vocum header and the stan
 
 Vocum’s source code, model weights and CUDA kernel are released under the [MIT license](LICENSE). The Arch and RPM packages use Qt, KDE, PipeWire, GStreamer and other libraries supplied by the operating system. Portable packages include additional libraries listed in their inventories. Vocum loads the separately installed NVIDIA driver or the matching Flatpak extension.
 
-Vocum 0.3.2 linked against FFTW, licensed under GPL-2.0-or-later. Vocum 1.2.3 uses GStreamer FFT for live audio and retains FFTW for offline model reproduction. Training and evaluation also use NumPy, eSpeak NG, Clang and FFmpeg.
+Vocum 0.3.2 linked against FFTW, licensed under GPL-2.0-or-later. Vocum 1.2.4 uses GStreamer FFT for live audio and retains FFTW for offline model reproduction. Training and evaluation also use NumPy, eSpeak NG, Clang and FFmpeg.
 
 The AppImage release verifier, installer and signer were adapted from [iruixos LinkWatch](https://github.com/iruixos/LinkWatch) under the same MIT license. Vocum has its own update feed, Ed25519 key and C++/Qt controls. The audio engine has no update responsibilities.
 

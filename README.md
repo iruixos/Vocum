@@ -2,9 +2,9 @@
 
 # Vocum
 
-Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording, and streaming on Linux. A small speech model runs on your NVIDIA GPU. Audio stays on your machine, and the model ships with the app. [Control panel screenshot](resources/preview.png) · [1.2.3 release notes](RELEASE_NOTES_1.2.3.md)
+Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording, and streaming on Linux. A small speech model runs on your NVIDIA GPU. Audio stays on your machine, and the model ships with the app. [Control panel screenshot](resources/preview.png) · [1.2.4 release notes](RELEASE_NOTES_1.2.4.md)
 
-**New in 1.2.3** · The two AppImage editions can check, download and install signed updates. [How updates work](#appimage-updates) · [Latest release on GitHub](https://github.com/iruixos/Vocum/releases/latest)
+**Vocum 1.2.4** tests the signed AppImage update from 1.2.3. Audio processing and settings are unchanged. [How updates work](#appimage-updates) · [Latest release on GitHub](https://github.com/iruixos/Vocum/releases/latest)
 
 ## Install
 
@@ -19,9 +19,9 @@ Check CPU support with `/lib64/ld-linux-x86-64.so.2 --help` and look for `x86-64
 In Desktop Mode, open a terminal in the download folder. The `--check` command tests the filter on your GPU.
 
 ```sh
-chmod +x ./Vocum-1.2.3-x86_64-v3.AppImage
-./Vocum-1.2.3-x86_64-v3.AppImage --check
-./Vocum-1.2.3-x86_64-v3.AppImage
+chmod +x ./Vocum-1.2.4-x86_64-v3.AppImage
+./Vocum-1.2.4-x86_64-v3.AppImage --check
+./Vocum-1.2.4-x86_64-v3.AppImage
 ```
 
 For microphone discovery, append `--list-inputs`. On a desktop without FUSE, add `--appimage-extract-and-run` before any Vocum arguments. **At login** saves the absolute AppImage path and remembers whether to use extraction. If you move the file, launch it from its new home and turn **At login** off and back on. When switching package formats, turn off **At login** in the previous copy before enabling it in the new one.
@@ -32,10 +32,10 @@ The smaller [system-libs AppImage](https://vocum.app/downloads/#appimage) uses t
 
 ```sh
 sudo pacman -S --needed qt6-base qt6-svg kdbusaddons kwindowsystem gst-plugins-base-libs pipewire-audio wireplumber
-chmod +x ./Vocum-1.2.3-x86_64-system-libs.AppImage
-./Vocum-1.2.3-x86_64-system-libs.AppImage --version
-./Vocum-1.2.3-x86_64-system-libs.AppImage --check
-./Vocum-1.2.3-x86_64-system-libs.AppImage
+chmod +x ./Vocum-1.2.4-x86_64-system-libs.AppImage
+./Vocum-1.2.4-x86_64-system-libs.AppImage --version
+./Vocum-1.2.4-x86_64-system-libs.AppImage --check
+./Vocum-1.2.4-x86_64-system-libs.AppImage
 ```
 
 `--version` checks that the application starts. `--check` runs the noise filter on the NVIDIA GPU. Once both work, you can add this file to Gear Lever.
@@ -43,6 +43,8 @@ chmod +x ./Vocum-1.2.3-x86_64-system-libs.AppImage
 If a terminal reports a missing `Qt_6.12` version, use the bundled AppImage on a compatible CPU. For older CPUs, consider building from source. The system-libs AppImage explains incompatible Qt versions at launch. On a desktop it tries KDialog, Zenity and then notify-send. These tools are optional. Login startup uses a notification only. Terminal diagnostics keep the original loader error.
 
 ### AppImage updates
+
+**From 1.2.3**, open your existing AppImage. Wait for the startup check or click the version and choose **Check for updates**. Once the update is ready, choose **Restart & install** after your call. Confirm that Vocum reopens as **1.2.4** and displays the update test notes.
 
 **From 1.2.2 or earlier**, quit Vocum, download the matching 1.2.3 or newer AppImage from [GitHub Releases](https://github.com/iruixos/Vocum/releases), and make it executable. Replace the old file at the same path to preserve **At login**. You can also use a fixed name like `~/Applications/Vocum.AppImage` and enable login again. Check the version inside the app even if the filename contains an earlier version.
 
@@ -63,7 +65,7 @@ Flatpak, pacman, RPM and source installs use their usual upgrade method. The ver
 On CachyOS or in Bazzite Desktop Mode, install the downloaded bundle from a terminal. Then open **Vocum** from the application menu.
 
 ```sh
-flatpak install --user ./Vocum-1.2.3-x86_64-v3.flatpak
+flatpak install --user ./Vocum-1.2.4-x86_64-v3.flatpak
 flatpak run com.iruixos.Vocum --check
 ```
 
@@ -77,18 +79,18 @@ To make your own pacman package, build from the release source on CachyOS. Insta
 
 ```sh
 ./build.sh
-sudo pacman -U ./vocum-1.2.3-1-x86_64.pkg.tar.zst
+sudo pacman -U ./vocum-1.2.4-1-x86_64.pkg.tar.zst
 ```
 
 ### Build an RPM for Bazzite
 
-In Desktop Mode on a Bazzite NVIDIA image, download the release asset named `vocum-1.2.3.tar.gz`. Build and install the RPM from a host terminal in the download directory.
+In Desktop Mode on a Bazzite NVIDIA image, download the release asset named `vocum-1.2.4.tar.gz`. Build and install the RPM from a host terminal in the download directory.
 
 ```sh
-tar -xzf vocum-1.2.3.tar.gz
-cd vocum-1.2.3
+tar -xzf vocum-1.2.4.tar.gz
+cd vocum-1.2.4
 ./packaging/rpm/build.sh
-rpm-ostree install ./vocum-1.2.3-1.fc*.x86_64.rpm
+rpm-ostree install ./vocum-1.2.4-1.fc*.x86_64.rpm
 ```
 
 The builder uses Podman to download a Fedora environment matching your host release and build a native RPM. Reboot after installation, then open Vocum from the desktop application menu. Physical Bazzite hardware validation is still pending. Local RPM upgrades are manual. To remove it, run `rpm-ostree uninstall vocum` and reboot. [Bazzite package layering guide](https://docs.bazzite.gg/Installing_and_Managing_Software/rpm-ostree/)
@@ -141,7 +143,7 @@ Run `./build.sh` as a regular user to create a CachyOS binary package and matchi
 
 ### Rebuild the portable packages
 
-From the repository, use the command for your target. The `vocum-1.2.3.tar.gz` archive includes all packaging recipes and the update tests.
+From the repository, use the command for your target. The `vocum-1.2.4.tar.gz` archive includes all packaging recipes and the update tests.
 
 | Target | Build command | Build environment |
 | --- | --- | --- |
@@ -150,7 +152,7 @@ From the repository, use the command for your target. The `vocum-1.2.3.tar.gz` a
 | AppImage | `./packaging/appimage/build.py --runtime /path/to/runtime-x86_64` | Arch or CachyOS with the native build dependencies, Python 3.11+, OpenSSL 3, squashfs-tools and an executable standalone x86-64 Type 2 AppImage runtime. [Upstream runtime](https://github.com/AppImage/type2-runtime/releases) |
 | AppImage using system libraries | `./packaging/appimage/build.py --system-libs --runtime /path/to/runtime-x86_64` | Same dependencies, plus GNU binutils. The builder checks the CPU requirements of both Vocum executables. |
 
-The system-libraries 1.2.3 release was built with `CXX='g++ -fuse-ld=lld -Wa,-march=generic64+ibt'` and the upstream x86-64 Type 2 runtime at revision `fedfad5`. The builder checks the linked machine code in the control panel and audio engine before creating the image.
+The system-libraries 1.2.4 release was built with `CXX='g++ -fuse-ld=lld -Wa,-march=generic64+ibt'` and the upstream x86-64 Type 2 runtime at revision `fedfad5`. The builder checks the linked machine code in the control panel and audio engine before creating the image.
 
 The local-library builders derive the artifact’s CPU label from the packages they include. Building on a system with a lower CPU baseline and older glibc can widen AppImage compatibility.
 

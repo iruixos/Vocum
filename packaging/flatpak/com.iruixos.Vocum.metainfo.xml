@@ -14,6 +14,9 @@
   <url type="homepage">https://vocum.app/</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.4" date="2026-12-16">
+      <description><p>Version-only release to test AppImage updates. The Flatpak works exactly as in 1.2.3.</p></description>
+    </release>
     <release version="1.2.3" date="2026-12-16">
       <description><p>Open the installed version in the footer to see how to update Vocum. Flatpak installations continue to use Flatpak for upgrades.</p></description>
     </release>
