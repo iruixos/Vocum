@@ -1,10 +1,27 @@
-![Vocum](resources/vocum-header.png)
+<p align="center">
+  <img src="resources/vocum-icon.png" alt="Vocum icon" width="180" height="180" />
+</p>
 
-# Vocum
+<h1 align="center">Vocum</h1>
 
-Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording, and streaming on Linux. A small speech model runs on your NVIDIA GPU. Audio stays on your machine, and the model ships with the app. [Control panel screenshot](resources/preview.png) · [1.2.4 release notes](RELEASE_NOTES_1.2.4.md)
+<p align="center">
+  <strong>Filter microphone noise in real time on Linux with your NVIDIA GPU.</strong>
+</p>
 
-**Vocum 1.2.4** tests the signed AppImage update from 1.2.3. Audio processing and settings are unchanged. [How updates work](#appimage-updates) · [Latest release on GitHub](https://github.com/iruixos/Vocum/releases/latest)
+<p align="center">
+  <a href="https://vocum.app/"><img src="https://img.shields.io/badge/website-vocum.app-00a884?style=flat-square" alt="Visit vocum.app" /></a>
+  <a href="https://github.com/iruixos/Vocum/releases/latest"><img src="https://img.shields.io/github/v/release/iruixos/Vocum?style=flat-square&amp;color=00a884&amp;display_name=release" alt="Latest Vocum release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/iruixos/Vocum?style=flat-square&amp;color=f07832" alt="MIT license" /></a>
+  <a href="https://github.com/iruixos/Vocum/releases"><img src="https://img.shields.io/github/downloads/iruixos/Vocum/total?style=flat-square&amp;color=00a884" alt="Total downloads of GitHub release assets" /></a>
+</p>
+
+<p align="center">
+  <img src="resources/preview.png" alt="Vocum control panel with noise suppression set to 85% and separate input and filtered audio meters." width="550" />
+</p>
+
+Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording, and streaming on Linux. A small speech model runs on your NVIDIA GPU. Audio stays on your machine, and the model ships with the app.
+
+**Vocum 1.2.4** tests the signed AppImage update from 1.2.3. Audio processing and settings are unchanged. [Release notes](https://github.com/iruixos/Vocum/releases/tag/release-1.2.4) · [How updates work](#appimage-updates) · [Latest release on GitHub](https://github.com/iruixos/Vocum/releases/latest)
 
 ## Install
 
