@@ -243,6 +243,12 @@ def exercise(work, screenshots):
             'includePrereleases=true' in settings.read_text(), 'settings persistence')
     network, _ = scenario('disabled', 'disabled')
     require(not network, 'disabled update made requests')
+    settings.write_text(settings.read_text().replace(
+        '[General]', '[General]\nlayout=dock\ndockCompact=true\nminimiseToTray=true\ndeveloperHighlight=#9b1b30'
+    ).replace('theme=dark', 'theme=the-developer'))
+    network, _ = scenario('settings', 'Dock preferences')
+    require(not network and 'intervalHours=12' in settings.read_text()
+            and 'includePrereleases=false' in settings.read_text(), 'Settings channel or timer')
     profile()
     published = publish(NEXT)
     published.unlink()

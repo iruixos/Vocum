@@ -2,6 +2,11 @@
 
 The MIT License covers the Vocum project’s own application code, training code, released model weights, CUDA kernel, documentation and project artwork. Keep the copyright and permission notice when redistributing copies or substantial portions of the project. The iruixos name and logo identify the project. Trademark rights remain with their respective owners. [Vocum license](LICENSE)
 
+## Interface
+
+- The Developer adapts colour tokens, swatches and visual rules from [Axi design](https://github.com/darkharasho/axi-design), © 2026 darkharasho. [MIT notice](resources/AXI-COPYING).
+- The Skyline waterfront, palette values, Settings conventions and additional highlights come from iruixos LinkWatch and DiskLens, © 2026 iruixos, under the [MIT licence](LICENSE). The controls and line artwork are implemented locally in Qt.
+
 ## Libraries used by the native Linux packages
 
 Vocum uses shared libraries supplied by system packages. For the LGPL components, users can substitute compatible modified versions and reverse engineer Vocum to debug those changes. The package includes the LGPLv3 and GPLv3 texts. [LGPLv3](COPYING.LGPL-3.0) · [GPLv3](COPYING.GPL-3.0)

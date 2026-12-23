@@ -1,0 +1,880 @@
+#include "panel.hpp"
+#include "art.hpp"
+#include "brandcredit.hpp"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFontDatabase>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QPainterPath>
+#include <QPushButton>
+#include <QSlider>
+#include <QStyleHints>
+#include <QVBoxLayout>
+#include <QtMath>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+#include <QAccessibilityHints>
+#endif
+#include <algorithm>
+#include <cmath>
+
+namespace vocum {
+namespace {
+
+QFont sized(QFont font, int pixels, QFont::Weight weight = QFont::Normal) {
+    font.setPixelSize(pixels);
+    font.setWeight(weight);
+    return font;
+}
+
+QPointF radial(qreal angle, qreal radius) {
+    const auto a = qDegreesToRadians(angle);
+    return {radius * std::sin(a), -radius * std::cos(a)};
+}
+
+// Keep native slider accessibility, keyboard, focus and wheel behaviour in
+// both layouts. The knob and straight slider share the same value and signals.
+class Suppression final : public QSlider {
+  public:
+    Suppression() : QSlider(Qt::Horizontal) {
+        setObjectName("suppression");
+        setAccessibleName("Noise suppression percentage");
+        setRange(0, 100);
+        setPageStep(10);
+        setFocusPolicy(Qt::StrongFocus);
+    }
+
+    void setDock(bool dock) {
+        dock_ = dock;
+        setCursor(dock ? Qt::ArrowCursor : Qt::OpenHandCursor);
+        setToolTip(dock ? "Adjust suppression. Double-click to reset to 85%."
+                        : "Turn the ring or drag up and down. Double-click to reset to 85%.");
+        setSizePolicy(QSizePolicy::Expanding, dock ? QSizePolicy::Fixed : QSizePolicy::Expanding);
+        updateGeometry();
+        update();
+    }
+
+    void setEnvelope(double value) {
+        if (qAbs(envelope_ - value) < .01) return;
+        envelope_ = value;
+        if (!dock_) update();
+    }
+    QSize sizeHint() const override { return dock_ ? QSize(190, 22) : QSize(438, 254); }
+    QSize minimumSizeHint() const override { return dock_ ? QSize(110, 22) : QSize(260, 191); }
+
+  protected:
+    void paintEvent(QPaintEvent *event) override {
+        if (dock_) return QSlider::paintEvent(event);
+        QPainter p(this);
+        const auto &s = currentStyle();
+        const auto &c = s.colors;
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto size = scale();
+        const auto midpoint = center();
+        const auto angle = -136. + 2.72 * value();
+        const auto cap = s.developer() ? Qt::FlatCap : Qt::RoundCap;
+        paintSound(p, QRectF(0, midpoint.y() - 116 * size, width(), 232 * size), s, true, envelope_);
+        p.translate(midpoint);
+        p.scale(size, size);
+
+        if (s.developer() || s.id == Theme::Skyline) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(s.page);
+            p.drawEllipse(QPointF(), 125, 125);
+        } else {
+            QRadialGradient shield(0, 0, 149);
+            shield.setColorAt(.67, s.page);
+            shield.setColorAt(1, Qt::transparent);
+            p.setPen(Qt::NoPen);
+            p.setBrush(shield);
+            p.drawEllipse(QPointF(), 149, 149);
+        }
+        // The front plate masks the centre of the wave, including the 0–100 gap.
+        if (s.developer()) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(s.line);
+            p.drawEllipse(QPointF(4, 4), 92, 92);
+            p.setBrush(s.surface);
+        } else {
+            QRadialGradient disc(-7, -91, 193);
+            disc.setColorAt(0, s.raised);
+            disc.setColorAt(1, s.page);
+            p.setBrush(disc);
+        }
+        p.setPen(QPen(hasFocus() ? c.focus : s.line, hasFocus() ? 2. : s.developer() ? 4. : .8));
+        p.drawEllipse(QPointF(), 90, 90);
+        for (int i = 0; i <= 60; ++i) {
+            const double a = -136. + i * 272. / 60.;
+            QColor ink = a <= angle ? c.meterLabel : s.softLine;
+            if (i % 5 && !s.developer()) ink.setAlphaF(.62);
+            p.setPen(QPen(ink, i % 5 ? 1.3 : 1.9, Qt::SolidLine, cap));
+            p.drawLine(radial(a, 111), radial(a, i % 5 ? 116 : 121));
+        }
+        const QRectF track(-100, -100, 200, 200);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(c.meterEmpty, 7, Qt::SolidLine, cap));
+        p.drawArc(track, 226 * 16, -272 * 16);
+        if (value()) {
+            p.setPen(QPen(ramp(track, c.filteredMeter), 7, Qt::SolidLine, cap));
+            p.drawArc(track, 226 * 16, qRound(-2.72 * value() * 16));
+        }
+        const auto handle = radial(angle, 100);
+        p.setBrush(c.ink);
+        p.setPen(QPen(s.developer() ? s.line : s.page, 2.7));
+        if (s.developer())
+            diamond(p, handle, 10);
+        else
+            p.drawEllipse(handle, 7.5, 7.5);
+        glyph(Glyph::Waveform, s.hotInk, 24).paint(&p, QRect(-12, -56, 24, 24));
+        p.setPen(c.ink);
+        const QString number = QString::number(value());
+        QFont digits = sized(font(), value() == 100 ? 49 : 56, QFont::Medium);
+        digits.setLetterSpacing(QFont::AbsoluteSpacing, -2.);
+        const auto unit = sized(font(), 24);
+        const auto n = QFontMetricsF(digits).horizontalAdvance(number) + 2;
+        const auto left = -(n + QFontMetricsF(unit).horizontalAdvance("%")) * .5;
+        p.setFont(digits);
+        p.drawText(QPointF(left, 23), number);
+        p.setFont(unit);
+        p.drawText(QPointF(left + n, 23), "%");
+        p.setPen(c.muted);
+        p.setFont(sized(font(), 13));
+        p.drawText(QRectF(-82, 36, 164, 22), Qt::AlignCenter, "Suppression");
+        p.setFont(sized(font(), 11));
+        p.drawText(QRectF(-80, 83, 32, 18), Qt::AlignCenter, "0");
+        p.drawText(QRectF(48, 83, 32, 18), Qt::AlignCenter, "100");
+    }
+
+    void mousePressEvent(QMouseEvent *e) override {
+        if (dock_) return QSlider::mousePressEvent(e);
+        if (e->button() != Qt::LeftButton) return e->ignore();
+        anchor_ = e->position();
+        const auto r = QLineF(anchor_, center()).length() / scale();
+        if (r > 130) return e->ignore();
+        relative_ = r < 87;
+        initial_ = value();
+        setSliderDown(true);
+        setCursor(Qt::ClosedHandCursor);
+        turn(anchor_);
+    }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        if (dock_) return QSlider::mouseMoveEvent(e);
+        if (isSliderDown()) turn(e->position());
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        if (dock_) return QSlider::mouseReleaseEvent(e);
+        if (e->button() == Qt::LeftButton) {
+            setSliderDown(false);
+            setCursor(Qt::OpenHandCursor);
+        }
+    }
+    void mouseDoubleClickEvent(QMouseEvent *e) override {
+        if (e->button() == Qt::LeftButton) setValue(85);
+    }
+    void keyPressEvent(QKeyEvent *e) override {
+        if (e->modifiers() == Qt::ShiftModifier) {
+            if (e->key() == Qt::Key_Right || e->key() == Qt::Key_Up) return setValue(value() + 5);
+            if (e->key() == Qt::Key_Left || e->key() == Qt::Key_Down) return setValue(value() - 5);
+        }
+        QSlider::keyPressEvent(e);
+    }
+
+  private:
+    qreal scale() const { return std::min({width() / 270., height() / 244., 1.55}); }
+    QPointF center() const { return {width() * .5, height() * .5 + 11 * scale()}; }
+    void turn(QPointF pos) {
+        if (relative_) {
+            const auto delta = pos - anchor_;
+            setValue(qRound(initial_ + (delta.x() * .5 - delta.y()) * .55));
+        } else {
+            const auto v = pos - center();
+            const auto angle = qRadiansToDegrees(std::atan2(v.x(), -v.y()));
+            if (std::abs(angle) < 165) setValue(qRound((std::clamp(angle, -136., 136.) + 136.) / 2.72));
+        }
+    }
+    QPointF anchor_;
+    int initial_ = 0;
+    double envelope_ = 0;
+    bool dock_ = false, relative_ = false;
+};
+
+void controlBox(QPainter &p, QRectF r, bool hovered, bool focus, bool selected = false) {
+    const auto &s = currentStyle();
+    const auto radius = s.radius();
+    if (s.developer()) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(s.line);
+        p.drawRect(r.translated(3, 3));
+    }
+    p.setBrush(selected ? s.selection : hovered ? s.raised : s.surface);
+    p.setPen(QPen(focus                        ? s.colors.focus
+                  : selected && !s.developer() ? s.hotInk
+                                               : s.line,
+                  s.developer() ? 3.
+                  : focus       ? 2.
+                                : 1.));
+    p.drawRoundedRect(r, radius, radius);
+}
+
+class DeviceChoice final : public QComboBox {
+  public:
+    explicit DeviceChoice(bool mic) : mic_(mic) {
+        setObjectName(mic ? "inputMicrophone" : "noiseFilter");
+        setAccessibleName(mic ? "Input microphone" : "Noise filter");
+        setProperty("painted", true);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        setSizeAdjustPolicy(AdjustToMinimumContentsLengthWithIcon);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
+    }
+    void setDock(bool dock) {
+        dock_ = dock;
+        updateGeometry();
+        update();
+    }
+    QSize sizeHint() const override { return {145, qMax(dock_ ? 34 : 42, fontMetrics().height() + 20)}; }
+    QSize minimumSizeHint() const override { return {94, sizeHint().height()}; }
+
+  protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto &s = currentStyle();
+        const bool locked = !isEnabled() && currentIndex() >= 0;
+        const bool compact = dock_ && !s.developer();
+        const int pad = s.developer() ? 6 : 2;
+        const QRect face = rect().adjusted(2, 2, -pad, -pad);
+        const auto y = face.center().y();
+        if (!compact || (isEnabled() && (underMouse() || hasFocus())))
+            controlBox(p, face, isEnabled() && underMouse(), hasFocus());
+        auto text = currentIndex() < 0 ? placeholderText() : currentText();
+        auto f = font();
+        if (dock_ && mic_) f = sized(f, qMax(16, fontMetrics().height() - 3), QFont::Medium);
+        p.setFont(f);
+        const QFontMetrics fm(f);
+        int x = compact ? 3 : 11;
+        const int edge = compact ? 3 : 11;
+        if (!compact && (mic_ || fm.horizontalAdvance(text) + 62 <= width())) {
+            glyph(mic_ ? Glyph::Mic : Glyph::Waveform, s.hotInk).paint(&p, QRect(x, y - 9, 18, 18));
+            x += 26;
+        }
+        const auto ink = currentIndex() < 0 ? s.colors.muted : s.colors.ink;
+        p.setPen(ink);
+        const auto box = QRect(x, 0, face.right() - edge - 20 - x, face.height() + 4);
+        p.drawText(box, Qt::AlignVCenter | (compact && !mic_ ? Qt::AlignHCenter : Qt::AlignLeft),
+                   fm.elidedText(text, Qt::ElideRight, box.width()));
+        glyph(locked ? Glyph::Lock : Glyph::Down, s.colors.muted, 16)
+            .paint(&p, QRect(face.right() - edge - 14, y - 7, 15, 15));
+    }
+
+  private:
+    const bool mic_;
+    bool dock_ = false;
+};
+
+class AudioToggle final : public QCheckBox {
+  public:
+    explicit AudioToggle(bool echo) : echo_(echo) {
+        setObjectName(echo ? "echoCancellation" : "monitorOutput");
+        setAccessibleName(echo ? "Cancel speaker echo" : "Listen to filtered microphone");
+        setToolTip(echo ? "Cancel sound from computer speakers. Pauses while listening. Stop filtering to change."
+                        : "Listen to the filtered microphone. Use headphones to avoid feedback.");
+        setFocusPolicy(Qt::StrongFocus);
+        setCursor(Qt::PointingHandCursor);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    }
+    void setDock(bool dock) {
+        dock_ = dock;
+        updateGeometry();
+        update();
+    }
+    QSize sizeHint() const override {
+        const auto fm = fontMetrics();
+        const auto w = echo_   ? qMax(fm.horizontalAdvance("Speaker echo  Off") + 67,
+                                      fm.horizontalAdvance("Paused while listening") + 37)
+                       : dock_ ? 43
+                               : fm.horizontalAdvance("Listening") + 55;
+        return {w, qMax(43, fm.height() * 2 + 7)};
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+  protected:
+    bool hitButton(const QPoint &pos) const override { return rect().contains(pos); }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto &s = currentStyle();
+        const auto &c = s.colors;
+        const bool checked = isChecked(), dev = s.developer();
+        const int y = height() / 2;
+        if (!echo_) {
+            const int pad = dev ? 6 : 2;
+            controlBox(p, rect().adjusted(2, 2, -pad, -pad), underMouse() && isEnabled(), hasFocus(), checked);
+            const auto ink = checked && dev ? s.buttonInk() : isEnabled() ? c.ink : c.muted;
+            p.setPen(ink);
+            const auto x = dock_ ? (width() - 20) / 2 : 13;
+            glyph(Glyph::Listen, ink).paint(&p, QRect(x, y - 10, 20, 20));
+            if (!dock_)
+                p.drawText(rect().adjusted(37, 0, -6, 0), Qt::AlignCenter, checked ? "Listening" : "Listen");
+            return;
+        }
+        const int center = !isEnabled() && checked ? y - 9 : y;
+        const auto ink = checked ? s.hotInk : c.meterLabel;
+        glyph(Glyph::Echo, ink).paint(&p, QRect(2, center - 10, 19, 20));
+        p.setPen(ink);
+        const auto label = QStringLiteral("Speaker echo");
+        p.drawText(QRect(27, center - 14, width() - 27, 28), Qt::AlignVCenter, label);
+        int x = 36 + fontMetrics().horizontalAdvance(label);
+        const QString state = checked ? "On" : "Off";
+        if (isEnabled() || !checked) {
+            p.setPen(checked ? s.hotInk : c.muted);
+            p.drawText(QRect(x, center - 14, 35, 28), Qt::AlignVCenter, state);
+            x += fontMetrics().horizontalAdvance(state) + 8;
+        }
+        if (!isEnabled()) {
+            glyph(Glyph::Lock, c.muted, 15).paint(&p, QRect(x, center - 7, 15, 15));
+            if (checked) {
+                p.setPen(c.muted);
+                p.setFont(sized(font(), qMax(11, fontMetrics().height() - 5)));
+                p.drawText(QRect(27, center + 8, width() - 27, 22), Qt::AlignVCenter, accessibleDescription());
+            }
+        } else {
+            p.setPen(QPen(underMouse() ? c.focus : s.line, 1));
+            p.setBrush(checked ? s.selection : s.raised);
+            p.drawRoundedRect(QRectF(x, center - 8, 30, 16), s.radius(8), s.radius(8));
+            p.setPen(Qt::NoPen);
+            p.setBrush(checked && dev ? s.buttonInk() : c.ink);
+            p.drawRoundedRect(QRectF(x + (checked ? 16 : 2), center - 6, 12, 12), s.radius(6), s.radius(6));
+        }
+        if (hasFocus()) {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(c.focus, 1.5));
+            p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), s.radius(), s.radius());
+        }
+    }
+
+  private:
+    const bool echo_;
+    bool dock_ = false;
+};
+
+QPushButton *tool(const char *id, const QString &title) {
+    auto *button = new QPushButton;
+    button->setObjectName(id);
+    button->setAccessibleName(title);
+    button->setToolTip(title);
+    button->setProperty("flatTool", true);
+    button->setFixedSize(35, 35);
+    button->setIconSize(QSize(21, 21));
+    button->setCursor(Qt::PointingHandCursor);
+    return button;
+}
+
+class RouteLabel final : public QLabel {
+  public:
+    RouteLabel(const QString &name, Glyph icon) : QLabel(name), icon_(icon) {
+        setObjectName("muted");
+        setContentsMargins(25, 0, 0, 0);
+        setMinimumHeight(23);
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *e) override {
+        QLabel::paintEvent(e);
+        QPainter p(this);
+        const auto &s = currentStyle();
+        glyph(icon_, icon_ == Glyph::Mic ? s.hotInk : s.colors.focus)
+            .paint(&p, QRect(0, (height() - 19) / 2, 19, 19));
+    }
+
+  private:
+    const Glyph icon_;
+};
+
+QLabel *caption(const QString &name) {
+    auto *label = new QLabel(name);
+    label->setObjectName("muted");
+    label->setTextFormat(Qt::PlainText);
+    return label;
+}
+
+QFrame *rule() {
+    auto *frame = new QFrame;
+    frame->setObjectName("rule");
+    frame->setFixedHeight(1);
+    return frame;
+}
+} // namespace
+
+class Identity final : public QWidget {
+  public:
+    Identity() { setAccessibleName("Vocum Beta"); }
+    void setDock(bool dock) {
+        dock_ = dock;
+        setSizePolicy(dock ? QSizePolicy::Fixed : QSizePolicy::Expanding, QSizePolicy::Fixed);
+        updateGeometry();
+        update();
+    }
+    void setState(const QString &text, bool running, const QString &info) {
+        text_ = text;
+        running_ = running;
+        setAccessibleDescription(text + ". " + info);
+        setToolTip(info);
+        update();
+    }
+    QSize sizeHint() const override {
+        const QFontMetrics fm(sized(font(), dock_ ? 19 : 22, QFont::Bold));
+        return {qMax(fm.horizontalAdvance("Vocum") + (dock_ ? 69 : 175), dock_ ? 149 : 235), dock_ ? 52 : 39};
+    }
+    QSize minimumSizeHint() const override { return {dock_ ? sizeHint().width() : 218, sizeHint().height()}; }
+
+  protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto &s = currentStyle();
+        const auto &c = s.colors;
+        const auto y = dock_ ? 16 : height() / 2;
+        const auto w = dock_ ? 38 : 43;
+        paintMark(p, QRectF(0, y - 15, w, 30), s);
+        QFont heading = sized(font(), dock_ ? 19 : 22, QFont::Bold);
+        heading.setLetterSpacing(QFont::AbsoluteSpacing, -.6);
+        p.setFont(heading);
+        p.setPen(c.ink);
+        p.drawText(QRect(w + 8, y - 17, width() - w - 8, 34), Qt::AlignVCenter, "Vocum");
+        const int edge = w + 8 + p.fontMetrics().horizontalAdvance("Vocum") + 15;
+        p.setPen(QPen(s.softLine, s.developer() ? 2 : 1));
+        if (dock_)
+            p.drawLine(width() - 1, 10, width() - 1, height() - 10);
+        else
+            p.drawLine(edge, y - 10, edge, y + 10);
+        const auto left = dock_ ? w + 11 : edge + 18;
+        const auto cy = dock_ ? 41 : y;
+        const auto ink = running_ ? s.good() : text_ == "Attention" ? s.warning : c.muted;
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        if (s.developer())
+            diamond(p, QPointF(left, cy), 4.5);
+        else
+            p.drawEllipse(QPointF(left, cy), 3.5, 3.5);
+        p.setFont(sized(font(), dock_ ? 12 : 13, QFont::Medium));
+        p.setPen(ink);
+        p.drawText(QRect(left + 10, cy - 13, width() - left - 10, 26), Qt::AlignVCenter, text_);
+    }
+
+  private:
+    QString text_;
+    bool dock_ = false, running_ = false;
+};
+
+class SignalArt final : public QWidget {
+  public:
+    SignalArt() { setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding); }
+    QSize minimumSizeHint() const override { return {110, 78}; }
+    void setEnvelope(double level) {
+        envelope_ = level;
+        update();
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        const auto &s = currentStyle();
+        paintSound(p, rect(), s, false, envelope_);
+        const qreal w = std::min({width() * .49, height() * 1.3, 136.});
+        paintMark(p, QRectF((width() - w) * .5, (height() - w * .66) * .5, w, w * .66), s);
+    }
+
+  private:
+    double envelope_ = 0;
+};
+
+class Level final : public QWidget {
+  public:
+    Level(bool filtered, bool mini = false) : filtered_(filtered), mini_(mini) {
+        setAccessibleName(QString(filtered ? "Filtered" : "Input") + " peak in dBFS");
+        setToolTip(accessibleName());
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    void setAppearance(const Appearance &look) {
+        dock_ = look.dock;
+        continuous_ = look.continuous;
+        update();
+    }
+    void setPeak(double peak) {
+        db_ = peak > 0 && std::isfinite(peak) ? std::clamp(20. * std::log10(peak), -60., 0.) : -60.;
+        value_ = db_ <= -60 ? QStringLiteral("−∞") : QString::number(db_, 'f', 1);
+        setAccessibleDescription(value_ + " dBFS");
+        update();
+    }
+    double fraction() const { return (db_ + 60.) / 60.; }
+    QSize sizeHint() const override { return {130, qMax(26, fontMetrics().height() + 4)}; }
+    QSize minimumSizeHint() const override { return {mini_ ? 54 : 106, sizeHint().height()}; }
+
+  protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto &s = currentStyle();
+        const auto &c = s.colors;
+        const int left = dock_ ? 0 : fontMetrics().horizontalAdvance("Filtered") + 14;
+        if (!dock_) {
+            p.setPen(c.meterLabel);
+            p.drawText(rect(), Qt::AlignVCenter, filtered_ ? "Filtered" : "Input");
+        }
+        QFont digits = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        digits.setPixelSize(qMax(12, fontMetrics().height() - 4));
+        p.setFont(digits);
+        const int right = mini_ ? width() : width() - p.fontMetrics().horizontalAdvance("−60.0") - 13;
+        const qreal h = mini_ ? 24 : 9;
+        paintMeter(p, QRectF(left, (height() - h) * .5, right - left, h), filtered_, fraction(), continuous_);
+        if (!mini_) {
+            p.setPen(filtered_ ? c.focus : c.meterValue);
+            p.drawText(rect(), Qt::AlignVCenter | Qt::AlignRight, value_);
+        }
+    }
+
+  private:
+    const bool filtered_, mini_;
+    bool dock_ = false, continuous_ = false;
+    double db_ = -60.;
+    QString value_ = QStringLiteral("−∞");
+};
+
+Panel::Panel(QWidget *parent) : QWidget(parent) {
+    setObjectName("controlPanel");
+    identity_ = new Identity;
+    signal_ = new SignalArt;
+    raw_ = new Level(false);
+    filtered_ = new Level(true);
+    mini_ = new Level(true, true);
+    input = new DeviceChoice(true);
+    input->setPlaceholderText("Select microphone");
+    model = new DeviceChoice(false);
+    model->addItem("Temporal", "temporal");
+    model->addItem("Classic", "classic");
+    model->setToolTip("Temporal uses recent audio. Classic uses the 1.2.4 filter. Stop filtering to switch.");
+    strength = new Suppression;
+    percentage_ = caption("85%");
+    percentage_->setObjectName("percentage");
+    amount_ = caption("Suppression");
+    connect(strength, &QSlider::valueChanged, this,
+            [this](int v) { percentage_->setText(QString::number(v) + "%"); });
+    echo = new AudioToggle(true);
+    monitor = new AudioToggle(false);
+    start = new QPushButton;
+    start->setObjectName("primary");
+    start->setCursor(Qt::PointingHandCursor);
+    start->setIconSize(QSize(16, 16));
+    start->setDefault(true);
+    hideButton = tool("hideToTray", "Hide to tray");
+    collapse = tool("toggleDock", "Collapse controls");
+    settings = tool("openSettings", "Settings");
+    refresh = tool("refreshMicrophones", "Refresh microphones");
+    vocum_ = new BrandCredit(BrandCredit::Site::Vocum);
+    iruixos_ = new BrandCredit(BrandCredit::Site::Iruixos);
+    source_ = new RouteLabel("Input microphone", Glyph::Mic);
+    destination_ = new RouteLabel("Virtual microphone", Glyph::Output);
+    output_ = caption("Vocum Microphone");
+    output_->setAccessibleName("Virtual microphone");
+    output_->setToolTip("Choose Vocum Microphone in your calling or recording app.");
+    status_ = caption({});
+    status_->setObjectName("audioIssue");
+    status_->setWordWrap(true);
+    status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    line_ = rule();
+    divider_ = rule();
+    separator_ = rule();
+    separator_->setFixedSize(1, 19);
+    // Every control has one owner, even when absent from the compact strip.
+    for (QWidget *w : std::initializer_list<QWidget *>{
+             identity_, signal_, raw_,         filtered_, mini_,      input,    model,    strength,  percentage_,
+             amount_,   echo,    monitor,      start,     hideButton, collapse, settings, refresh,   vocum_,
+             iruixos_,  source_, destination_, output_,   status_,    line_,    divider_, separator_})
+        w->setParent(this);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    connect(QApplication::styleHints()->accessibility(), &QAccessibilityHints::motionPreferenceChanged, this,
+            [this] { updateMotion(); });
+#endif
+}
+
+void Panel::setAppearance(const Appearance &look, QWidget *version) {
+    const bool rearrange = !version_ || look_.dock != look.dock || look_.compact != look.compact;
+    look_ = look;
+    version_ = version;
+    const auto &s = currentStyle();
+    const auto &c = s.colors;
+    identity_->setDock(look.dock);
+    output_->setFont(look.dock ? sized(font(), qMax(16, fontMetrics().height() - 3), QFont::Medium) : font());
+    static_cast<Suppression *>(strength)->setDock(look.dock);
+    for (auto *combo : {input, model})
+        static_cast<DeviceChoice *>(combo)->setDock(look.dock);
+    output_->setFixedHeight(look.dock ? input->sizeHint().height() : 23);
+    for (auto *toggle : {monitor, echo})
+        static_cast<AudioToggle *>(toggle)->setDock(look.dock);
+    for (auto *meter : {raw_, filtered_, mini_})
+        meter->setAppearance(look);
+    settings->setIcon(glyph(Glyph::Gear, c.meterLabel, 21));
+    hideButton->setIcon(glyph(Glyph::Tray, c.meterLabel, 21));
+    refresh->setIcon(glyph(Glyph::Refresh, s.hotInk, 19));
+    collapse->setIcon(glyph(look.compact ? Glyph::Down : Glyph::Up, c.meterLabel));
+    collapse->setAccessibleName(look.compact ? "Expand controls" : "Collapse controls");
+    collapse->setToolTip(collapse->accessibleName());
+    for (auto *link : {vocum_, iruixos_})
+        link->setTheme(look.theme);
+    line_->setFixedHeight(s.developer() || s.id == Theme::Skyline ? 2 : 1);
+    divider_->setFixedHeight(line_->height());
+    updateAction();
+    updateMotion();
+    if (rearrange) arrange();
+    applyBlocks(window());
+    update();
+}
+
+void Panel::arrange() {
+    // Rebuild only the layout. Reusing the widgets preserves playback,
+    // connections and temporary locks when switching with a live filter.
+    delete layout();
+    for (auto *child : findChildren<QWidget *>(Qt::FindDirectChildrenOnly))
+        child->hide();
+    auto *page = new QVBoxLayout(this);
+    page->setSpacing(0);
+    page->setContentsMargins(0, 0, 0, 0);
+    header(page);
+    if (look_.dock)
+        dock(page);
+    else
+        orbit(page);
+    page->addWidget(status_);
+    status_->setContentsMargins(22, 6, 22, 6);
+    if (!look_.dock || !look_.compact) footer(page);
+
+    // Qt does not show a previously hidden widget when re-adding it.
+    QWidget *previous = nullptr;
+    const auto showItems = [&previous](auto &visit, QLayout *group) -> void {
+        for (int i = 0; i < group->count(); ++i) {
+            auto *item = group->itemAt(i);
+            if (auto *w = item->widget()) {
+                w->show();
+                if (w->focusPolicy() & Qt::TabFocus) {
+                    if (previous) QWidget::setTabOrder(previous, w);
+                    previous = w;
+                }
+            } else if (auto *nested = item->layout())
+                visit(visit, nested);
+        }
+    };
+    showItems(showItems, page);
+    status_->setVisible(!status_->text().isEmpty());
+    refresh->setVisible(!status_->text().isEmpty() && refresh->isEnabled());
+    hideButton->setEnabled(trayAvailable_);
+    page->activate();
+}
+
+void Panel::header(QVBoxLayout *page) {
+    auto *row = new QHBoxLayout;
+    const bool dock = look_.dock;
+    row->setContentsMargins(dock ? 18 : 22, dock ? 15 : 12, dock ? 15 : 17, dock ? 15 : 2);
+    row->setSpacing(dock ? 10 : 3);
+    row->addWidget(identity_, dock ? 0 : 1);
+    if (dock) {
+        auto *amount = new QVBoxLayout;
+        amount->setSpacing(1);
+        auto *caption = new QHBoxLayout;
+        caption->addWidget(amount_);
+        caption->addStretch();
+        caption->addWidget(percentage_);
+        amount->addStretch();
+        amount->addLayout(caption);
+        amount->addWidget(strength);
+        amount->addStretch();
+        row->addLayout(amount, 2);
+        row->addSpacing(7);
+        row->addWidget(mini_, 1);
+        row->addSpacing(6);
+        row->addWidget(monitor);
+        row->addWidget(start);
+        row->addWidget(separator_);
+        row->addWidget(collapse);
+    } else
+        row->addWidget(hideButton);
+    row->addWidget(refresh);
+    row->addWidget(settings);
+    page->addLayout(row);
+}
+
+void Panel::orbit(QVBoxLayout *page) {
+    page->addWidget(strength, 1);
+    auto *body = new QVBoxLayout;
+    body->setContentsMargins(20, 3, 20, 0);
+    body->setSpacing(2);
+    auto *selectors = new QHBoxLayout;
+    selectors->setSpacing(7);
+    selectors->addWidget(input, 8);
+    selectors->addWidget(model, 5);
+    body->addLayout(selectors);
+    body->addSpacing(9);
+    body->addWidget(raw_);
+    body->addWidget(filtered_);
+    body->addSpacing(9);
+    body->addWidget(line_);
+    body->addSpacing(7);
+    auto *controls = new QHBoxLayout;
+    controls->addWidget(echo);
+    controls->addStretch();
+    controls->addWidget(monitor);
+    body->addLayout(controls);
+    body->addSpacing(8);
+    body->addWidget(start);
+    page->addLayout(body);
+}
+
+void Panel::dock(QVBoxLayout *page) {
+    if (look_.compact) return;
+    page->addWidget(divider_);
+    auto *route = new QHBoxLayout;
+    route->setContentsMargins(24, 15, 24, 14);
+    route->setSpacing(10);
+    const auto device = [&](QLabel *title, QWidget *name, Level *meter) {
+        auto *col = new QVBoxLayout;
+        col->setSpacing(7);
+        col->addStretch();
+        col->addWidget(title);
+        col->addWidget(name);
+        col->addWidget(meter);
+        col->addStretch();
+        route->addLayout(col, 1);
+    };
+    device(source_, input, raw_);
+    auto *middle = new QVBoxLayout;
+    middle->setSpacing(0);
+    middle->addWidget(signal_, 1);
+    auto *selector = new QHBoxLayout;
+    selector->addStretch(1);
+    selector->addWidget(model, 4);
+    selector->addStretch(1);
+    middle->addLayout(selector);
+    route->addLayout(middle, 1);
+    device(destination_, output_, filtered_);
+    page->addLayout(route, 1);
+}
+
+void Panel::footer(QVBoxLayout *page) {
+    auto *foot = new QVBoxLayout;
+    foot->setSpacing(0);
+    foot->setContentsMargins(20, look_.dock ? 0 : 7, 20, look_.dock ? 7 : 9);
+    auto *row = new QHBoxLayout;
+    row->setSpacing(look_.dock ? 16 : 6);
+    if (look_.dock) {
+        foot->addWidget(line_);
+        foot->addSpacing(6);
+        row->addWidget(echo);
+        row->addStretch();
+        row->addWidget(hideButton);
+        row->addSpacing(1);
+    } else {
+        auto *route = new QHBoxLayout;
+        route->addWidget(output_);
+        route->addStretch();
+        route->addWidget(version_);
+        foot->addLayout(route);
+        foot->addSpacing(6);
+        foot->addWidget(divider_);
+        foot->addSpacing(5);
+        row->addStretch();
+    }
+    row->addWidget(vocum_);
+    if (!look_.dock) row->addWidget(separator_);
+    row->addWidget(iruixos_);
+    if (look_.dock)
+        row->addWidget(version_);
+    else
+        row->addStretch();
+    foot->addLayout(row);
+    page->addLayout(foot);
+}
+
+void Panel::updateMotion() {
+    motion_ = allowsMotion(*this);
+    if (!motion_) {
+        static_cast<Suppression *>(strength)->setEnvelope(0);
+        signal_->setEnvelope(0);
+    }
+}
+
+void Panel::setLevels(double inputPeak, double filteredPeak) {
+    raw_->setPeak(inputPeak);
+    filtered_->setPeak(filteredPeak);
+    mini_->setPeak(filteredPeak);
+    if (!motion_ || !isVisible() || window()->isMinimized()) return;
+    const auto level = filtered_->fraction();
+    if (!look_.dock)
+        static_cast<Suppression *>(strength)->setEnvelope(level);
+    else if (!look_.compact)
+        signal_->setEnvelope(level);
+}
+
+void Panel::setEchoState(const QString &detail) {
+    echo->setAccessibleDescription(detail);
+    echo->update();
+}
+
+void Panel::setState(const QString &state, const QString &action, const QString &info, const QString &issue,
+                     bool filtering, bool trayAvailable) {
+    identity_->setState(state, filtering, info);
+    action_ = action;
+    trayAvailable_ = trayAvailable;
+    hideButton->setEnabled(trayAvailable);
+    hideButton->setToolTip(trayAvailable ? "Hide to tray" : "No system tray available");
+    refresh->setVisible(!issue.isEmpty() && refresh->isEnabled());
+    status_->setText(issue);
+    status_->setVisible(!issue.isEmpty());
+    start->setToolTip(info);
+    input->setToolTip(input->currentText() +
+                      (input->isEnabled() ? "" : "\nStop filtering to change the microphone."));
+    updateAction();
+}
+
+void Panel::updateAction() {
+    const auto &s = currentStyle();
+    const bool go = action_ == "Start filtering";
+    const auto ink = start->isEnabled() ? s.buttonInk() : s.colors.muted;
+    start->setText(look_.dock ? action_.section(' ', 0, 0) : action_);
+    start->setAccessibleName(action_);
+    start->setIcon(glyph(go ? Glyph::Play : Glyph::Stop, ink, 16));
+    start->setMinimumHeight(look_.dock ? 39 : 45);
+}
+
+QSize Panel::preferredSize() const {
+    QSize base = !look_.dock ? QSize(438, 650) : QSize(808, look_.compact ? 82 : 301);
+    if (look_.dock && look_.compact && !status_->text().isEmpty())
+        base.rheight() += qBound(38, status_->heightForWidth(qMax(260, width() - 18)) + 6, 180);
+    return base.expandedTo(minimumSizeHint() + QSize(6, 0));
+}
+
+void Panel::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    const auto &s = currentStyle();
+    p.fillRect(rect(), s.page);
+    paintThemeBackdrop(p, rect(), s.id);
+    if (look_.dock) {
+        const QRectF head(0, 0, width(), look_.compact ? height() : divider_->y());
+        p.fillRect(head, s.id == Theme::Skyline ? QBrush(s.surface) : ramp(head, s.colors.header));
+    } else if (!s.developer() && s.id != Theme::Skyline) {
+        QLinearGradient wash(0, 0, 0, strength->geometry().bottom());
+        QColor hot = s.colors.filteredMeter.front();
+        hot.setAlpha(16);
+        wash.setColorAt(0, Qt::transparent);
+        wash.setColorAt(.55, hot);
+        wash.setColorAt(1, Qt::transparent);
+        p.fillRect(rect(), wash);
+    }
+    if (s.id == Theme::Skyline) p.fillRect(QRect(0, 0, width(), 2), s.colors.brand[0]);
+}
+} // namespace vocum

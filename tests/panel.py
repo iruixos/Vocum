@@ -1,6 +1,7 @@
 """Check the real controls offscreen in a disposable profile, without audio hardware."""
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -11,7 +12,12 @@ ENGINE = """#!/usr/bin/python3 -u
 import sys, json
 from pathlib import Path
 if sys.argv[1:] == ['--list']:
-    print(json.dumps(dict(sources=[dict(id='sample',name='USB microphone')])))
+    if (Path.home()/'missing').exists():
+        print(json.dumps(dict(sources=[])))
+        sys.exit()
+    other = 'USB audio interface with an unusually long port description ' * 4
+    print(json.dumps(dict(default='sample', sources=[dict(id='sample',name='USB microphone'),
+                                                    dict(id='other',name=other)])))
     sys.exit()
 with (Path.home()/'invocations').open('a') as log:
     print(*sys.argv[1:],file=log)
@@ -19,6 +25,8 @@ print(json.dumps(dict(event='ready',gpu='NVIDIA GeForce RTX 5080')))
 print(json.dumps(dict(event='levels',input=.38,output=.21,playback='--echo' in sys.argv)))
 for request in sys.stdin:
     obj=json.loads(request)
+    with (Path.home()/'commands').open('a') as log:
+        print(request.strip(),file=log)
     if obj.get('stop'):
         break
     if 'monitor' in obj:
@@ -30,6 +38,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--scale", type=float, choices=(1., 1.25, 1.5, 2.), default=1.)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as name:
         root = Path(name)
@@ -55,19 +64,42 @@ def main():
             "DBUS_SESSION_BUS_ADDRESS": "disabled:",
             "TEST_VOCUM_ENGINE": str(engine),
         }
-        for options in ([], ["--return"]):
-            subprocess.run([image, *options], env=env, check=True, timeout=18)
+        if args.screenshots:
+            env["TEST_VOCUM_SCREENSHOTS"] = "1"
+        if args.scale != 1.:
+            display = root / "display.json"
+            display.write_text(json.dumps({"screens": [{"name": "Vocum tests", "x": 0, "y": 0,
+                                                        "width": 2560, "height": 1600, "logicalDpi": 96}]}))
+            env["QT_QPA_PLATFORM"] = f"offscreen:configfile={display}"
+            env["QT_SCALE_FACTOR"] = str(args.scale)
+        for options in ([], ["--no-tray"], ["--quit"], ["--return"]):
+            subprocess.run([image, *options], env=env, check=True, timeout=45)
         assert (root / "invocations").read_text().splitlines() == [
             "--input sample --strength 85 --model temporal",
             "--input sample --strength 85 --model classic --echo",
+            "--input sample --strength 85 --model classic --echo",
+            "--input sample --strength 85 --model classic --echo",
         ]
+        commands = [json.loads(s) for s in (root / "commands").read_text().splitlines()]
+        assert commands == [
+            {"strength": 76}, {"strength": 85}, {"stop": True},
+            {"monitor": True}, {"stop": True}, {"stop": True}, {"stop": True},
+        ], commands
+        beta = config / "Vocum/VocumBeta.conf"
+        (root / "missing").touch()
+        beta.write_text("[General]\nlayout=dock\ndockCompact=true\n")
+        subprocess.run([image, "--recovery"], env=env, check=True, timeout=15)
+        for slug in ("studio-1978", "studio-1976", "sakura", "obsidian", "deep-space", "deepspace", "future"):
+            beta.write_text(f"[General]\ntheme={slug}\nlayout=studio\ndeveloperHighlight=oops\n")
+            subprocess.run([image, "--migration", slug], env=env, check=True, timeout=15)
         assert all(p.read_text() == text for p, text in old.items())
         if args.screenshots:
             args.screenshots.mkdir(exist_ok=True, parents=True)
             for file in root.glob("*.png"):
                 shutil.copy2(file, args.screenshots / file.name)
     print(
-        "PASS isolated preferences, initial settings, model selection, echo, monitoring and restart"
+        "PASS Orbit and Dock, 8 themes, 16 highlights, links, settings, tray close/recovery, "
+        "audio controls, preference migration and restart"
     )
 
 

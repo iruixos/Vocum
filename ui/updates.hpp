@@ -15,6 +15,12 @@ namespace vocum {
 class UpdateDialog;
 class VersionButton;
 
+struct UpdatePreferences {
+    bool automatic = false, previews = false;
+    int interval = 6;
+    bool operator==(const UpdatePreferences &) const = default;
+};
+
 // The GUI can request a check or approve one specific, verified download.
 // The AppImage's supervisor owns the network, staging and replacement.
 class Updates final : public QObject {
@@ -25,6 +31,10 @@ public:
     void setTheme(Theme theme);
     void setFiltering(bool active);
     void open();
+    UpdatePreferences preferences() const;
+    bool preferencesAvailable() const;
+    bool channelAvailable() const;
+    bool setPreferences(const UpdatePreferences &choices);
 
 protected:
     bool eventFilter(QObject *obj, QEvent *event) override;

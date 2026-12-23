@@ -8,7 +8,8 @@ namespace vocum {
 
 class BrandCredit : public QAbstractButton {
 public:
-    explicit BrandCredit(QWidget *parent = nullptr);
+    enum class Site { Iruixos, Vocum };
+    explicit BrandCredit(Site site, QWidget *parent = nullptr);
     QSize sizeHint() const override;
     void setTheme(Theme theme);
 
@@ -21,6 +22,7 @@ private:
     void animateLid();
 
     QVariantAnimation lid_, inside_;
+    const Site site_;
     Theme theme_ = Theme::Dark;
     bool hovered_ = false;
 };

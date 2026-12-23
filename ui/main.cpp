@@ -1,6 +1,6 @@
 #include "autostart.hpp"
-#include "brandcredit.hpp"
-#include "brandheader.hpp"
+#include "panel.hpp"
+#include "preferences.hpp"
 #include "instance.hpp"
 #include "theme.hpp"
 #include "updates.hpp"
@@ -15,24 +15,17 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFrame>
-#include <QGridLayout>
-#include <QHBoxLayout>
 #include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLabel>
-#include <QLinearGradient>
 #include <QMenu>
 #include <QMessageBox>
-#include <QPainter>
 #include <QProcess>
 #include <QPushButton>
-#include <QResizeEvent>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
-#include <QSignalBlocker>
 #include <QSlider>
 #include <QStyle>
 #include <QSystemTrayIcon>
@@ -40,14 +33,11 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cerrno>
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>
 
 namespace {
-
-constexpr auto themeKey = "theme";
 
 #ifndef VOCUM_ENGINE_RELATIVE_PATH
 #define VOCUM_ENGINE_RELATIVE_PATH "../lib/vocum/vocum-engine"
@@ -56,21 +46,8 @@ constexpr auto themeKey = "theme";
 QString enginePath() {
     const auto adjacent = QCoreApplication::applicationDirPath() + "/vocum-engine";
     if (QFileInfo(adjacent).isExecutable()) return adjacent;
-    return QDir::cleanPath(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral(VOCUM_ENGINE_RELATIVE_PATH)));
-}
-
-QLabel *label(const QString &text, const char *style) {
-    auto *widget = new QLabel(text);
-    widget->setTextFormat(Qt::PlainText);
-    widget->setObjectName(style);
-    return widget;
-}
-
-QFrame *rule() {
-    auto *frame = new QFrame;
-    frame->setObjectName("rule");
-    frame->setFixedHeight(1);
-    return frame;
+    return QDir::cleanPath(
+        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral(VOCUM_ENGINE_RELATIVE_PATH)));
 }
 
 QString errorDetail(const QByteArray &log, const QString &fallback) {
@@ -78,336 +55,100 @@ QString errorDetail(const QByteArray &log, const QString &fallback) {
     return detail.isEmpty() ? fallback : detail;
 }
 
-class SignalMeters : public QWidget {
-public:
-    SignalMeters() {
-        setMinimumHeight(64);
-        setAccessibleName("Input and filtered peak levels in dBFS");
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    }
-    void setTheme(vocum::Theme theme) {
-        theme_ = theme;
-        update();
-    }
-    void setLevels(double input, double output) {
-        input_ = decibels(input);
-        output_ = decibels(output);
-        update();
-    }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        drawMeter(p, 14, "Input", input_, false);
-        drawMeter(p, 44, "Filtered", output_, true);
-    }
-private:
-    static double decibels(double value) {
-        return value > 0 && std::isfinite(value) ? std::clamp(20. * std::log10(value), -60., 0.) : -60.;
-    }
-    void drawMeter(QPainter &p, int y, const QString &name, double db, bool filtered) const {
-        const int left = fontMetrics().horizontalAdvance("Filtered") + 16;
-        const int right = width() - fontMetrics().horizontalAdvance("−60.0") - 16;
-        using vocum::Theme;
-        const int pitch = theme_ == Theme::Studio1978 ? 6 : theme_ == Theme::Synthesizer ? 8 : 10;
-        const int segments = std::max(8, (right - left) / pitch);
-        const qreal step = qreal(right - left) / segments;
-        const qreal fraction = (db + 60.) / 60.;
-        QLinearGradient gradient(left, 0, right, 0);
-        const auto &colors = vocum::themeColors(theme_);
-        const auto &stops = filtered ? colors.filteredMeter : colors.inputMeter;
-        gradient.setColorAt(0., stops[0]);
-        gradient.setColorAt(.55, stops[1]);
-        gradient.setColorAt(1., stops[2]);
-        p.setPen(colors.meterLabel);
-        p.drawText(QRect(0, y-10, left, 20), Qt::AlignVCenter, name);
-        p.setPen(Qt::NoPen);
-        for (int i = 0; i < segments; ++i) {
-            p.setBrush(i + .5 < fraction * segments ? QBrush(gradient) : QBrush(colors.meterEmpty));
-            const qreal x = left + i*step;
-            switch (theme_) {
-            case Theme::Studio1978:
-                p.drawRect(QRectF(x, y-5, step-1.5, 10));
-                if (i % 5 == 0) p.fillRect(QRectF(x,y-10,1,3), colors.meterLabel);
-                break;
-            case Theme::Sakura:
-                p.drawEllipse(QPointF(x+step/2, y), 3.7, 3.7);
-                break;
-            case Theme::Obsidian:
-                p.drawPolygon(QPolygonF{{x,y+5.}, {x+3,y-5.}, {x+step+1,y-5.}, {x+step-2,y+5.}});
-                break;
-            case Theme::Synthesizer:
-                for (int row : {-6,-1,4}) p.drawRect(QRectF(x,y+row,step-2,3));
-                break;
-            case Theme::NorthernLights:
-                p.drawRoundedRect(QRectF(x, y-6, step-3, 12), 3.5, 3.5);
-                break;
-            case Theme::DeepSpace:
-                p.drawRoundedRect(QRectF(x, y-3, step-1, 6), 1, 1);
-                break;
-            default:
-                p.drawRoundedRect(QRectF(x, y-5, step-2, 10), 2, 2);
-            }
-        }
-        p.setPen(colors.meterValue);
-        const QString value = db <= -60. ? QStringLiteral("−∞") : QString::number(db, 'f', 1);
-        p.drawText(QRect(right + 3, y - 10, width() - right - 3, 20), Qt::AlignRight | Qt::AlignVCenter, value);
-    }
-    vocum::Theme theme_ = vocum::Theme::Dark;
-    double input_ = -60., output_ = -60.;
-};
-
 enum class Mode { Idle, Starting, Running, Stopping };
 
 class VocumWindow : public QWidget {
-public:
-    explicit VocumWindow(const QIcon &icon, bool loginFilter = false) : loginPending_(loginFilter) {
-        theme_ = vocum::themeFromSlug(settings_.value(themeKey).toString());
+  public:
+    explicit VocumWindow(const QIcon &icon, bool loginFilter = false,
+                         bool (*trayAvailable)() = QSystemTrayIcon::isSystemTrayAvailable)
+        : defaultIcon_(icon), trayAvailable_(trayAvailable), loginPending_(loginFilter) {
+        look_.theme = vocum::themeFromSlug(settings_.value("theme").toString());
+        const auto highlight = vocum::parseHighlight(settings_.value("developerHighlight").toString());
+        if (highlight.isValid()) look_.highlight = highlight;
+        look_.dock = settings_.value("layout").toString() == "dock";
+        look_.compact = settings_.value("dockCompact").toBool();
+        look_.continuous = settings_.value("meters").toString() == "continuous";
+        look_.reduceMotion = settings_.value("reduceMotion").toBool();
+        closeToTray_ = settings_.value("minimiseToTray").toString() == "true";
+        vocum::applyTheme(look_);
         setObjectName("vocumWindow");
-        // Capture the desktop typeface for the shared brand title before theming the controls.
-        banner_ = new vocum::BrandHeader(theme_, this);
-        vocum::applyTheme(theme_);
         setWindowTitle("Vocum Beta");
-        setWindowIcon(icon);
+        setWindowIcon(vocum::trayIcon(look_.theme, defaultIcon_));
+
         auto *shell = new QVBoxLayout(this);
         shell->setContentsMargins(0, 0, 0, 0);
-        shell->setSpacing(0);
-        shell->addWidget(banner_);
-
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        auto *body = new QWidget;
-        auto *page = new QVBoxLayout(body);
-        page->setContentsMargins(24, 9, 24, 10);
-        page->setSpacing(9);
-        scroll->setWidget(body);
-        body->setAutoFillBackground(false);
-        scroll->viewport()->setAutoFillBackground(false);
-        shell->addWidget(scroll, 1);
+        panel_ = new vocum::Panel;
+        scroll->setWidget(panel_);
+        shell->addWidget(scroll);
+        panel_->model->setCurrentIndex(settings_.value("model").toString() == "classic" ? 1 : 0);
+        panel_->strength->setValue(settings_.value("strength", 85).toInt());
+        panel_->echo->setChecked(settings_.value("cancelEcho").toString() == "true");
+        updates_ = new vocum::Updates(this, settings_, look_.theme, [this](bool resume) { quitForUpdate(resume); });
+        updates_->button()->setParent(panel_);
+        panel_->setAppearance(look_, updates_->button());
 
-        auto *filterState = new QHBoxLayout;
-        filterState->addWidget(label("CUDA microphone filter · Beta 1", "subtitle"));
-        filterState->addStretch();
-        badge_ = label("Standby", "badge");
-        filterState->addWidget(badge_, 0, Qt::AlignVCenter);
-        page->addLayout(filterState);
-
-        auto *controls = new QFrame;
-        controls->setObjectName("card");
-        auto *settingsLayout = new QVBoxLayout(controls);
-        settingsLayout->setContentsMargins(18, 13, 18, 14);
-        settingsLayout->setSpacing(8);
-        auto *sourceLabel = label("Input microphone", "field");
-        settingsLayout->addWidget(sourceLabel);
-        auto *inputs = new QHBoxLayout;
-        input_ = new QComboBox;
-        input_->setPlaceholderText("Select a microphone");
-        input_->setAccessibleName("Input microphone");
-        input_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        input_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        sourceLabel->setBuddy(input_);
-        inputs->addWidget(input_, 1);
-        refresh_ = new QPushButton("Refresh");
-        refresh_->setAccessibleName("Refresh microphone list");
-        inputs->addWidget(refresh_);
-        settingsLayout->addLayout(inputs);
-        settingsLayout->addSpacing(3);
-        settingsLayout->addWidget(rule());
-        auto *modelLine = new QHBoxLayout;
-        auto *modelLabel = label("Noise filter", "field");
-        model_ = new QComboBox;
-        model_->setAccessibleName("Noise filter");
-        model_->setObjectName("noiseFilter");
-        model_->addItem("Temporal", "temporal");
-        model_->addItem("Classic · 1.2.4", "classic");
-        model_->setToolTip("Temporal learns from recent sound. Classic uses the 1.2.4 model. "
-                           "Stop filtering to change models.");
-        model_->setCurrentIndex(settings_.value("model").toString() == "classic" ? 1 : 0);
-        modelLabel->setBuddy(model_);
-        modelLine->addWidget(modelLabel);
-        modelLine->addStretch();
-        modelLine->addWidget(model_);
-        settingsLayout->addLayout(modelLine);
-        auto *strengthLine = new QHBoxLayout;
-        auto *strengthLabel = label("Noise suppression", "field");
-        strengthLine->addWidget(strengthLabel);
-        strengthLine->addStretch();
-        percentage_ = label({}, "percentage");
-        strengthLine->addWidget(percentage_);
-        settingsLayout->addLayout(strengthLine);
-        strength_ = new QSlider(Qt::Horizontal);
-        strength_->setAccessibleName("Noise suppression percentage");
-        strength_->setRange(0, 100);
-        strength_->setPageStep(10);
-        strength_->setValue(settings_.value("strength", 85).toInt());
-        strengthLabel->setBuddy(strength_);
-        settingsLayout->addWidget(strength_);
-        auto *echoLine = new QHBoxLayout;
-        echo_ = new QCheckBox("Cancel speaker echo");
-        echo_->setObjectName("echoCancellation");
-        echo_->setChecked(settings_.value("cancelEcho", false).toString() == "true");
-        echo_->setToolTip("Use desktop playback locally to remove speaker sound picked up by the "
-                          "microphone. Pauses while listening. Stop filtering to change this option.");
-        echoLine->addWidget(echo_);
-        echoLine->addStretch();
-        echoState_ = label("Uses desktop playback", "muted");
-        echoLine->addWidget(echoState_);
-        settingsLayout->addLayout(echoLine);
-        auto *listenLine = new QHBoxLayout;
-        monitor_ = new QCheckBox("Listen to filtered microphone");
-        monitor_->setObjectName("monitorOutput");
-        monitor_->setToolTip("Hear the filtered microphone through your default playback device.");
-        listenLine->addWidget(monitor_);
-        listenLine->addStretch();
-        listenLine->addWidget(label("Use headphones", "muted"));
-        settingsLayout->addLayout(listenLine);
-        auto *loginLine = new QHBoxLayout;
-        auto *loginLabel = label("At login", "field");
-        login_ = new QComboBox;
-        login_->setAccessibleName("At login");
-        login_->setObjectName("loginMode");
-        loginLabel->setBuddy(login_);
-        login_->addItem("Don’t start", int(vocum::LoginMode::Off));
-        login_->addItem("Open Vocum", int(vocum::LoginMode::Open));
-        login_->addItem("Start filtering", int(vocum::LoginMode::Filter));
-        login_->setCurrentIndex(login_->findData(int(vocum::loginMode())));
-        loginLine->addWidget(loginLabel);
-        loginLine->addStretch();
-        loginLine->addWidget(login_);
-        settingsLayout->addLayout(loginLine);
-        auto *themeLine = new QHBoxLayout;
-        auto *themeLabel = label("Theme", "field");
-        auto *themeSelector = new QComboBox;
-        themeSelector->setAccessibleName("Theme");
-        themeSelector->setObjectName("themeSelector");
-        themeLabel->setBuddy(themeSelector);
-        vocum::populateThemeSelector(*themeSelector, theme_);
-        themeLine->addWidget(themeLabel);
-        themeLine->addStretch();
-        themeLine->addWidget(themeSelector);
-        settingsLayout->addLayout(themeLine);
-        page->addWidget(controls);
-
-        auto *meterTitle = new QHBoxLayout;
-        meterTitle->addWidget(label("Signal levels", "field"));
-        meterTitle->addStretch();
-        meterTitle->addWidget(label("Peak · dBFS", "muted"));
-        page->addLayout(meterTitle);
-        meters_ = new SignalMeters;
-        meters_->setTheme(theme_);
-        page->addWidget(meters_);
-        page->addWidget(rule());
-        auto *output = new QHBoxLayout;
-        output->addWidget(label("Virtual microphone", "muted"));
-        output->addStretch();
-        output->addWidget(label("Vocum Microphone", "field"));
-        page->addLayout(output);
-        status_ = label({}, "status");
-        status_->setWordWrap(true);
-        status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        page->addWidget(status_);
-        page->addStretch();
-        auto *actions = new QHBoxLayout;
-        start_ = new QPushButton;
-        start_->setObjectName("primary");
-        start_->setDefault(true);
-        actions->addWidget(start_, 1);
-        hide_ = new QPushButton("Hide to tray");
-        hide_->hide();
-        actions->addWidget(hide_);
-        page->addLayout(actions);
-        auto *credit = new vocum::BrandCredit(body);
-        credit->setTheme(theme_);
-        auto *footer = new QGridLayout;
-        footer->setHorizontalSpacing(0);
-        footer->setColumnStretch(0, 1);
-        footer->setColumnStretch(2, 1);
-        footer->addWidget(credit, 0, 1);
-        updates_ = new vocum::Updates(this, settings_, theme_, [this](bool resume) { quitForUpdate(resume); });
-        footer->addWidget(updates_->button(), 0, 2, Qt::AlignRight | Qt::AlignVCenter);
-        page->addLayout(footer);
-
-        // Only a deliberate choice can replace an unknown theme saved by a newer release.
-        connect(themeSelector, &QComboBox::activated, this, [this, themeSelector, credit](int index) {
-            const auto slug = themeSelector->itemData(index).toString();
-            settings_.setValue(themeKey, slug);
-            settings_.sync();
-            const auto selected = vocum::themeFromSlug(slug);
-            if (selected == theme_) return;
-            theme_ = selected;
-            vocum::applyTheme(theme_);
-            banner_->setTheme(theme_);
-            if (tray_) tray_->setIcon(vocum::trayIcon(theme_, windowIcon()));
-            meters_->setTheme(theme_);
-            credit->setTheme(theme_);
-            updates_->setTheme(theme_);
-            update();
+        connect(panel_->settings, &QPushButton::clicked, this, [this] { openSettings(); });
+        connect(panel_->collapse, &QPushButton::clicked, this, [this] {
+            if (!look_.dock) return;
+            if (!look_.compact) expandedHeight_ = height();
+            look_.compact = !look_.compact;
+            settings_.setValue("dockCompact", look_.compact);
+            panel_->setAppearance(look_, updates_->button());
+            fitLayout(true);
+            panel_->collapse->setFocus(Qt::OtherFocusReason);
         });
-
-        connect(login_, &QComboBox::currentIndexChanged, this, [this] {
-            auto mode = static_cast<vocum::LoginMode>(login_->currentData().toInt());
-            loginChangePending_ = true;
-            login_->setEnabled(false);
-            vocum::requestLoginMode(mode, this, [this, mode](const QString &error) {
-                loginChangePending_ = false;
-                if (!error.isEmpty()) {
-                    QSignalBlocker blocker(login_);
-                    login_->setCurrentIndex(login_->findData(int(vocum::loginMode())));
-                    QMessageBox::warning(this, "At login", error);
-                } else {
-                    cancelLoginStart();
-                    if (mode == vocum::LoginMode::Filter && input_->currentIndex() >= 0)
-                        settings_.setValue("input", input_->currentData());
-                }
-                renderState();
-            });
-        });
-        connect(input_, &QComboBox::activated, this, [this] {
+        connect(panel_->input, &QComboBox::activated, this, [this] { selectInput(); });
+        connect(panel_->refresh, &QPushButton::clicked, this, [this] {
             cancelLoginStart();
-            settings_.setValue("input", input_->currentData());
-            issue_.clear();
-            renderState();
+            discover();
         });
-        connect(refresh_, &QPushButton::clicked, this, [this] { cancelLoginStart(); discover(); });
-        connect(start_, &QPushButton::clicked, this, [this] {
+        connect(panel_->start, &QPushButton::clicked, this, [this] {
             cancelLoginStart();
-            if (mode_ == Mode::Idle) startFilter(); else stopFilter();
+            if (mode_ == Mode::Idle)
+                startFilter();
+            else
+                stopFilter();
         });
-        connect(model_, &QComboBox::currentIndexChanged, this, [this] {
-            settings_.setValue("model", model_->currentData());
-        });
-        connect(echo_, &QCheckBox::toggled, this, [this](bool enabled) {
+        connect(panel_->model, &QComboBox::currentIndexChanged, this,
+                [this] { settings_.setValue("model", panel_->model->currentData()); });
+        connect(panel_->echo, &QCheckBox::toggled, this, [this](bool enabled) {
             settings_.setValue("cancelEcho", enabled);
+            updateEchoState();
         });
-        connect(strength_, &QSlider::valueChanged, this, [this](int value) {
-            updatePercentage();
+        connect(panel_->strength, &QSlider::valueChanged, this, [this](int value) {
             settings_.setValue("strength", value);
             if (mode_ == Mode::Running) command({{"strength", value}});
         });
-        connect(monitor_, &QCheckBox::clicked, this, [this](bool enabled) {
+        connect(panel_->monitor, &QCheckBox::clicked, this, [this](bool enabled) {
             monitorPending_ = true;
             monitorMessage_.clear();
             command({{"monitor", enabled}});
             renderState();
         });
-        connect(hide_, &QPushButton::clicked, this, &QWidget::hide);
-        connect(input_, &QComboBox::currentIndexChanged, this, [this] {
-            input_->setToolTip(input_->currentText());
+        connect(panel_->hideButton, &QPushButton::clicked, this, [this] {
+            if (hasTray())
+                hide();
+            else
+                syncTray();
         });
         configureProcesses();
-        configureTray();
-        updatePercentage();
+        syncTray();
+        // A tray host can appear after login or vanish during a desktop restart.
+        trayCheck_.setObjectName("checkTray");
+        trayCheck_.setParent(this);
+        connect(&trayCheck_, &QTimer::timeout, this, [this] { syncTray(); });
+        trayCheck_.start(3000);
         loginRetry_.setSingleShot(true);
         connect(&loginRetry_, &QTimer::timeout, this, [this] { discover(); });
         if (loginPending_) loginWait_.start();
         discover();
-        setMinimumSize(body->minimumSizeHint().width() + style()->pixelMetric(QStyle::PM_ScrollBarExtent), 350);
-        resize(550, std::min(840, screen()->availableGeometry().height() - 48));
+        fitLayout();
     }
 
-    bool hasTray() const { return tray_ != nullptr; }
+    bool hasTray() const { return tray_ && tray_->isVisible() && trayAvailable_(); }
 
     ~VocumWindow() override {
         // The helper also tears down its PipeWire objects when stdin closes.
@@ -426,53 +167,199 @@ public:
             }
         }
     }
-protected:
-    void resizeEvent(QResizeEvent *event) override {
-        QWidget::resizeEvent(event);
-        banner_->fitWindowHeight(event->size().height());
-    }
 
-    void paintEvent(QPaintEvent *event) override {
-        QWidget::paintEvent(event);
-        QPainter painter(this);
-        vocum::paintThemeBackdrop(painter, rect(), theme_);
-    }
-
+  protected:
     void closeEvent(QCloseEvent *event) override {
-        if (updateExit_) {
+        if (updateExit_ || quitAfterStop_) return event->ignore();
+        // Never strand a running microphone in an unreachable window. An
+        // explicit Quit or a verified updater restart bypasses this option.
+        if (closeToTray_ && hasTray() && !qApp->isSavingSession()) {
             event->ignore();
+            hide();
             return;
         }
         if (mode_ != Mode::Idle) {
-            quitAfterStop_ = true;
-            stopFilter();
             event->ignore();
+            quitApplication();
             return;
         }
+        cancelLoginStart();
         event->accept();
     }
-private:
-    void configureTray() {
-        if (!QSystemTrayIcon::isSystemTrayAvailable()) return;
-        tray_ = new QSystemTrayIcon(vocum::trayIcon(theme_, windowIcon()), this);
-        auto *menu = new QMenu(this);
-        menu->addAction("Open Vocum Beta", this, [this] { showPanel(); });
-        menu->addAction("Updates…", this, [this] { showPanel(); updates_->open(); });
-        trayStop_ = menu->addAction("Stop filtering", this, [this] { stopFilter(); });
-        menu->addSeparator();
-        menu->addAction("Quit Vocum Beta", this, [this] {
-            if (mode_ == Mode::Idle) qApp->quit();
-            else { quitAfterStop_ = true; stopFilter(); }
-        });
-        tray_->setContextMenu(menu);
-        connect(tray_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
-            if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) showPanel();
-        });
-        tray_->show();
+
+  private:
+    void fitLayout(bool keepWidth = false) {
+        const auto space = screen()->availableGeometry().size() - QSize(16, 48);
+        const auto preferred = panel_->preferredSize();
+        const bool compact = look_.dock && look_.compact;
+        const auto minWidth = panel_->minimumSizeHint().width() + style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+        setMinimumSize(QSize(minWidth, compact ? 82 : look_.dock ? 215 : 350).boundedTo(space));
+        auto target = preferred;
+        if (keepWidth) {
+            target.setWidth(width());
+            if (!compact) target.setHeight(qMax(preferred.height(), expandedHeight_));
+        }
+        resize(target.boundedTo(space));
     }
 
-    void showPanel() { showNormal(); raise(); activateWindow(); }
-    void updatePercentage() { percentage_->setText(QString::number(strength_->value()) + "%"); }
+    void selectInput() {
+        cancelLoginStart();
+        settings_.setValue("input", panel_->input->currentData());
+        issue_.clear();
+        renderState();
+    }
+
+    void applyLook(const vocum::Appearance &look) {
+        vocum::applyTheme(look);
+        const auto icon = vocum::trayIcon(look.theme, defaultIcon_);
+        setWindowIcon(icon);
+        if (tray_) tray_->setIcon(icon);
+        updates_->setTheme(look.theme);
+        panel_->setAppearance(look, updates_->button());
+    }
+
+    void openSettings() {
+        if (updateExit_ || quitAfterStop_) return;
+        if (auto *modal = QApplication::activeModalWidget()) {
+            modal->raise();
+            modal->activateWindow();
+            return;
+        }
+        if (dialog_) return;
+        vocum::Preferences saved;
+        saved.look = look_;
+        saved.closeToTray = closeToTray_;
+        saved.input = panel_->input->currentData().toString();
+        saved.model = panel_->model->currentData().toString();
+        saved.strength = panel_->strength->value();
+        saved.echo = panel_->echo->isChecked();
+        saved.login = vocum::loginMode();
+        saved.updates = updates_->preferences();
+        dialog_ = new vocum::SettingsDialog(
+            this, saved, *updates_,
+            [this](vocum::Appearance look) {
+                // Preview colours and motion live. Leave geometry and audio alone until Save.
+                look.dock = look_.dock;
+                look.compact = look_.compact;
+                applyLook(look);
+            },
+            [this] {
+                cancelLoginStart();
+                discover();
+            });
+        syncDialog();
+        dialog_->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dialog_, &QDialog::finished, this, [this, saved](int result) {
+            auto *closed = dialog_;
+            dialog_ = nullptr;
+            if (result != QDialog::Accepted) return applyLook(look_);
+            saveSettings(saved, closed->choices(), closed->themeChosen());
+            if (closed->openUpdates()) QTimer::singleShot(0, updates_, &vocum::Updates::open);
+        });
+        dialog_->open();
+    }
+
+    void syncDialog() {
+        if (dialog_) dialog_->syncSession(*panel_, scanning_, loginChangePending_, hasTray(), gpu_);
+    }
+
+    void saveSettings(const vocum::Preferences &old, const vocum::Preferences &value, bool themeChosen) {
+        const bool resizePanel =
+            value.look.dock != look_.dock || (look_.dock && value.look.compact != look_.compact);
+        look_ = value.look;
+        closeToTray_ = value.closeToTray;
+        // Preserve future theme IDs until the user explicitly chooses another theme.
+        if (themeChosen) settings_.setValue("theme", vocum::themeSlug(look_.theme));
+        settings_.setValue("developerHighlight", look_.highlight.name());
+        settings_.setValue("layout", look_.dock ? "dock" : "orbit");
+        settings_.setValue("dockCompact", look_.compact);
+        settings_.setValue("meters", look_.continuous ? "continuous" : "segments");
+        settings_.setValue("reduceMotion", look_.reduceMotion);
+        settings_.setValue("minimiseToTray", closeToTray_);
+        applyLook(look_);
+        if (resizePanel) fitLayout();
+        if (mode_ == Mode::Idle) {
+            const int input = panel_->input->findData(value.input);
+            if (!scanning_ && input >= 0 && value.input != old.input) {
+                panel_->input->setCurrentIndex(input);
+                selectInput();
+            }
+            const int model = panel_->model->findData(value.model);
+            if (model >= 0) panel_->model->setCurrentIndex(model);
+            panel_->echo->setChecked(value.echo);
+        }
+        if (panel_->strength->isEnabled()) panel_->strength->setValue(value.strength);
+        if (old.login != value.login && !loginChangePending_ && !scanning_) changeLogin(value.login);
+        if (old.updates != value.updates && !updates_->setPreferences(value.updates))
+            QMessageBox::information(
+                this, "Updates",
+                "Update preferences could not be changed during this check. Open Updates to try again.");
+        settings_.sync();
+        if (settings_.status() != QSettings::NoError)
+            QMessageBox::warning(this, "Settings",
+                                 "Vocum could not save these settings. They apply to this session only.");
+        renderState();
+    }
+
+    void changeLogin(vocum::LoginMode mode) {
+        loginChangePending_ = true;
+        vocum::requestLoginMode(mode, this, [this, mode](const QString &error) {
+            loginChangePending_ = false;
+            if (!error.isEmpty())
+                QMessageBox::warning(this, "At login", error);
+            else {
+                cancelLoginStart();
+                if (mode == vocum::LoginMode::Filter && panel_->input->currentIndex() >= 0)
+                    settings_.setValue("input", panel_->input->currentData());
+            }
+            renderState();
+        });
+    }
+
+    void quitApplication() {
+        if (updateExit_ || quitAfterStop_) return;
+        quitAfterStop_ = true;
+        cancelLoginStart();
+        if (mode_ == Mode::Idle)
+            QCoreApplication::exit(0);
+        else
+            stopFilter();
+    }
+
+    void syncTray() {
+        if (updateExit_ || quitAfterStop_) return;
+        const bool available = trayAvailable_();
+        if (available && !tray_) {
+            tray_ = new QSystemTrayIcon(windowIcon(), this);
+            auto *menu = new QMenu(this);
+            menu->addAction("Open Vocum Beta", this, [this] { showPanel(); });
+            menu->addAction("Settings…", this, [this] {
+                showPanel();
+                openSettings();
+            });
+            menu->addAction("Updates…", this, [this] {
+                showPanel();
+                if (!QApplication::activeModalWidget()) updates_->open();
+            });
+            trayStop_ = menu->addAction("Stop filtering", this, [this] { stopFilter(); });
+            menu->addSeparator();
+            menu->addAction("Quit Vocum Beta", this, [this] { quitApplication(); });
+            tray_->setContextMenu(menu);
+            connect(tray_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+                if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) showPanel();
+            });
+        }
+        if (!tray_ || tray_->isVisible() == available) return;
+        tray_->setVisible(available);
+        if (!available && !isVisible()) showPanel();
+        renderState();
+    }
+
+    void showPanel() {
+        showNormal();
+        raise();
+        activateWindow();
+    }
 
     void configureProcesses() {
         searchTimer_.setSingleShot(true);
@@ -494,21 +381,22 @@ private:
                 issue_ = "PipeWire took too long to respond. Check your audio session and refresh.";
             } else if (exitStatus != QProcess::NormalExit || code || !body.value("sources").isArray()) {
                 issue_ = body.value("message").toString();
-                if (issue_.isEmpty()) issue_ = errorDetail(search_.readAllStandardError(),
-                    "Microphones could not be listed. Check that PipeWire and WirePlumber are running, then refresh.");
+                if (issue_.isEmpty())
+                    issue_ = errorDetail(search_.readAllStandardError(),
+                                         "Microphones could not be listed. Check that PipeWire and WirePlumber are "
+                                         "running, then refresh.");
             } else {
                 const auto devices = body.value("sources").toArray();
                 for (const auto device : devices) {
                     const auto fields = device.toObject();
                     const auto id = fields.value("id").toString();
-                    if (!id.isEmpty())
-                        input_->addItem(fields.value("name").toString(id), id);
+                    if (!id.isEmpty()) panel_->input->addItem(fields.value("name").toString(id), id);
                 }
-                if (input_->count()) {
-                    int index = input_->findData(preferredInput_);
+                if (panel_->input->count()) {
+                    int index = panel_->input->findData(preferredInput_);
                     if (index < 0 && !loginPending_)
-                        index = std::max(input_->findData(body.value("default").toString()), 0);
-                    input_->setCurrentIndex(index);
+                        index = std::max(panel_->input->findData(body.value("default").toString()), 0);
+                    panel_->input->setCurrentIndex(index);
                 } else {
                     issue_ = "No input microphones found. Connect or enable a microphone, then refresh.";
                 }
@@ -516,9 +404,8 @@ private:
             finishDiscovery();
         });
         connect(&worker_, &QProcess::readyReadStandardOutput, this, [this] { readEvents(); });
-        connect(&worker_, &QProcess::readyReadStandardError, this, [this] {
-            workerLog_ = (workerLog_ + worker_.readAllStandardError()).right(4096);
-        });
+        connect(&worker_, &QProcess::readyReadStandardError, this,
+                [this] { workerLog_ = (workerLog_ + worker_.readAllStandardError()).right(4096); });
         connect(&worker_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
             if (e == QProcess::FailedToStart) {
                 issue_ = "Vocum could not start its audio helper. Reinstall the Vocum package.";
@@ -529,8 +416,10 @@ private:
             readEvents();
             if (issue_.isEmpty() && mode_ != Mode::Stopping) {
                 issue_ = errorDetail(workerLog_ + worker_.readAllStandardError(),
-                    exitStatus == QProcess::NormalExit && !code ? "Filtering ended. Start again to reconnect." :
-                    "The filter stopped unexpectedly. Check the microphone and NVIDIA driver, then try again.");
+                                     exitStatus == QProcess::NormalExit && !code
+                                         ? "Filtering ended. Start again to reconnect."
+                                         : "The filter stopped unexpectedly. Check the microphone and NVIDIA "
+                                           "driver, then try again.");
             }
             endSession();
         });
@@ -550,7 +439,7 @@ private:
         const bool active = mode_ == Mode::Running || mode_ == Mode::Starting;
         const bool waiting = loginPending_ && !preferredInput_.isEmpty();
         cancelLoginStart();
-        if (resume && active) settings_.setValue("input", input_->currentData());
+        if (resume && active) settings_.setValue("input", panel_->input->currentData());
         settings_.sync();
         updateExit_ = resume && (active || waiting) && settings_.status() == QSettings::NoError ? 43 : 42;
         if (tray_) tray_->hide();
@@ -561,14 +450,16 @@ private:
             search_.kill();
             search_.waitForFinished(1000);
         }
-        if (mode_ == Mode::Idle) QCoreApplication::exit(updateExit_);
-        else stopFilter();  // endSession exits only once the audio helper has finished.
+        if (mode_ == Mode::Idle)
+            QCoreApplication::exit(updateExit_);
+        else
+            stopFilter(); // endSession exits only once the audio helper has finished.
     }
 
     void finishDiscovery(bool retryable = true) {
         scanning_ = false;
         if (loginPending_) {
-            if (!preferredInput_.isEmpty() && input_->currentData().toString() == preferredInput_) {
+            if (!preferredInput_.isEmpty() && panel_->input->currentData().toString() == preferredInput_) {
                 cancelLoginStart();
                 startFilter();
                 return;
@@ -581,8 +472,10 @@ private:
             }
             cancelLoginStart();
             if (issue_.isEmpty())
-                issue_ = preferredInput_.isEmpty() ? "Select a microphone to use for login filtering."
-                                                   : "The saved microphone is unavailable. Reconnect it and refresh, or select another input.";
+                issue_ =
+                    preferredInput_.isEmpty()
+                        ? "Select a microphone to use for login filtering."
+                        : "The saved microphone is unavailable. Reconnect it and refresh, or select another input.";
             showPanel();
         }
         renderState();
@@ -590,9 +483,10 @@ private:
 
     void discover() {
         if (mode_ != Mode::Idle || scanning_) return;
-        preferredInput_ = !loginPending_ && input_->currentIndex() >= 0
-            ? input_->currentData().toString() : settings_.value("input").toString();
-        input_->clear();
+        preferredInput_ = !loginPending_ && panel_->input->currentIndex() >= 0
+                              ? panel_->input->currentData().toString()
+                              : settings_.value("input").toString();
+        panel_->input->clear();
         issue_.clear();
         scanning_ = true;
         listTimeout_ = false;
@@ -602,16 +496,16 @@ private:
     }
 
     void startFilter() {
-        if (input_->currentIndex() < 0 || scanning_ || mode_ != Mode::Idle) return;
+        if (panel_->input->currentIndex() < 0 || scanning_ || mode_ != Mode::Idle) return;
         issue_.clear();
         workerLog_.clear();
         gpu_.clear();
         mode_ = Mode::Starting;
         renderState();
-        QStringList args{"--input", input_->currentData().toString(),
-                         "--strength", QString::number(strength_->value()),
-                         "--model", model_->currentData().toString()};
-        if (echo_->isChecked()) args.append("--echo");
+        QStringList args{"--input",    panel_->input->currentData().toString(),
+                         "--strength", QString::number(panel_->strength->value()),
+                         "--model",    panel_->model->currentData().toString()};
+        if (panel_->echo->isChecked()) args.append("--echo");
         worker_.start(enginePath(), args);
     }
 
@@ -639,11 +533,11 @@ private:
             } else if (type == "ready" && mode_ == Mode::Starting) {
                 mode_ = Mode::Running;
                 gpu_ = evt.value("gpu").toString();
-                settings_.setValue("input", input_->currentData());
+                settings_.setValue("input", panel_->input->currentData());
                 renderState();
             } else if (type == "monitor" && mode_ == Mode::Running && evt.value("enabled").isBool()) {
                 monitorPending_ = false;
-                monitor_->setChecked(evt.value("enabled").toBool());
+                panel_->monitor->setChecked(evt.value("enabled").toBool());
                 monitorMessage_ = evt.value("message").toString();
                 renderState();
             } else if (type == "levels" && mode_ == Mode::Running) {
@@ -652,53 +546,56 @@ private:
                     playbackConnected_ = playback;
                     updateEchoState();
                 }
-                meters_->setLevels(evt.value("input").toDouble(), evt.value("output").toDouble());
+                panel_->setLevels(evt.value("input").toDouble(), evt.value("output").toDouble());
             }
         }
     }
 
     void updateEchoState() {
-        if (mode_ != Mode::Running || !echo_->isChecked())
-            echoState_->setText("Uses desktop playback");
-        else if (monitor_->isChecked())
-            echoState_->setText("Paused while listening");
+        if (mode_ != Mode::Running || !panel_->echo->isChecked())
+            panel_->setEchoState("Uses desktop playback");
+        else if (panel_->monitor->isChecked())
+            panel_->setEchoState("Paused while listening");
         else
-            echoState_->setText(playbackConnected_ ? "Playback connected" : "Waiting for playback");
+            panel_->setEchoState(playbackConnected_ ? "Playback connected" : "Waiting for playback");
     }
 
     void endSession() {
         playbackConnected_ = false;
         stopTimer_.stop();
         mode_ = Mode::Idle;
-        monitor_->setChecked(false);
+        panel_->monitor->setChecked(false);
         monitorPending_ = false;
         monitorMessage_.clear();
-        meters_->setLevels(0., 0.);
+        panel_->setLevels(0., 0.);
         renderState();
-        if (updateExit_) QCoreApplication::exit(updateExit_);
-        else if (quitAfterStop_) qApp->quit();
-        else if (!isVisible() && !issue_.isEmpty()) showPanel();
+        if (updateExit_)
+            QCoreApplication::exit(updateExit_);
+        else if (quitAfterStop_)
+            QCoreApplication::exit(0);
+        else if (!isVisible() && !issue_.isEmpty())
+            showPanel();
     }
 
     void renderState() {
         const bool idle = mode_ == Mode::Idle;
         updates_->setFiltering(loginPending_ || mode_ == Mode::Starting || mode_ == Mode::Running);
-        login_->setEnabled(!scanning_ && !loginChangePending_);
-        input_->setEnabled(idle && !scanning_ && input_->count() > 0);
-        refresh_->setEnabled(idle && !scanning_);
-        model_->setEnabled(idle);
-        echo_->setEnabled(idle);
+        panel_->input->setEnabled(idle && !scanning_ && panel_->input->count() > 0);
+        panel_->refresh->setEnabled(idle && !scanning_);
+        panel_->model->setEnabled(idle);
+        panel_->echo->setEnabled(idle);
         updateEchoState();
-        strength_->setEnabled(idle || mode_ == Mode::Running);
-        monitor_->setEnabled(mode_ == Mode::Running && !monitorPending_);
-        start_->setEnabled(mode_ != Mode::Stopping && (!idle || (input_->currentIndex() >= 0 && !scanning_)));
-        hide_->setVisible(tray_ && mode_ == Mode::Running);
+        panel_->strength->setEnabled(idle || mode_ == Mode::Running);
+        panel_->monitor->setEnabled(mode_ == Mode::Running && !monitorPending_);
+        panel_->start->setEnabled(mode_ != Mode::Stopping &&
+                                  (!idle || (panel_->input->currentIndex() >= 0 && !scanning_)));
         QString state, button, info;
         switch (mode_) {
         case Mode::Idle:
             state = scanning_ ? "Scanning" : issue_.isEmpty() ? "Standby" : "Attention";
             button = "Start filtering";
-            info = scanning_ ? "Looking for microphones…" : "Start filtering, then select Vocum Microphone in your calling or recording app.";
+            info = scanning_ ? "Looking for microphones…"
+                             : "Start filtering, then select Vocum Microphone in your calling or recording app.";
             if (loginRetry_.isActive()) info = "Waiting for the saved microphone…";
             break;
         case Mode::Starting:
@@ -718,41 +615,30 @@ private:
             info = "Releasing the microphone…";
             break;
         }
-        badge_->setText(state);
         const bool active = mode_ == Mode::Running;
-        setStyleFlag(badge_, "active", active);
-        const QString &message = issue_.isEmpty() && active ? monitorMessage_ : issue_;
-        status_->setText(message.isEmpty() ? info : message);
-        setStyleFlag(status_, "issue", !message.isEmpty());
-        start_->setText(button);
+        const auto &message = issue_.isEmpty() && active ? monitorMessage_ : issue_;
+        panel_->setState(state, button, info, message, active, hasTray());
+        if (message != lastMessage_) {
+            lastMessage_ = message;
+            if (look_.dock && look_.compact) fitLayout(true);
+        }
+        syncDialog();
         if (tray_) {
             tray_->setToolTip("Vocum Beta · " + state);
             trayStop_->setEnabled(active || mode_ == Mode::Starting);
         }
     }
 
-    static void setStyleFlag(QWidget *widget, const char *property, bool value) {
-        if (widget->property(property) == value) return;
-        widget->setProperty(property, value);
-        widget->style()->unpolish(widget);
-        widget->style()->polish(widget);
-        widget->update();
-    }
-
-    // Keep the original user settings location independent of release or executable name.
     QSettings settings_{QStringLiteral("Vocum"), QStringLiteral("VocumBeta")};
-    vocum::BrandHeader *banner_;
+    const QIcon defaultIcon_;
+    bool (*trayAvailable_)();
+    vocum::Appearance look_;
+    vocum::Panel *panel_;
     vocum::Updates *updates_;
-    int updateExit_ = 0;
-    vocum::Theme theme_ = vocum::Theme::Dark;
-    QComboBox *input_, *login_, *model_;
-    QCheckBox *monitor_, *echo_;
-    QLabel *echoState_;
-    bool playbackConnected_ = false;
-    QSlider *strength_;
-    QLabel *percentage_, *badge_, *status_;
-    SignalMeters *meters_;
-    QPushButton *refresh_, *start_, *hide_;
+    vocum::SettingsDialog *dialog_ = nullptr;
+    bool playbackConnected_ = false, closeToTray_ = false;
+    int updateExit_ = 0, expandedHeight_ = 0;
+    QTimer trayCheck_;
     QSystemTrayIcon *tray_ = nullptr;
     QAction *trayStop_ = nullptr;
     QProcess search_, worker_;
@@ -764,7 +650,7 @@ private:
     bool monitorPending_ = false;
     Mode mode_ = Mode::Idle;
     bool scanning_ = false, listTimeout_ = false, quitAfterStop_ = false;
-    QString issue_, gpu_, preferredInput_, monitorMessage_;
+    QString issue_, gpu_, preferredInput_, monitorMessage_, lastMessage_;
     QByteArray workerLog_;
 };
 
@@ -778,14 +664,15 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (flag == "--help" || flag == "-h") {
-            std::puts("Usage: vocum [--version | --check | --check-classic | --list-inputs | --login | --login-filter]\n"
-                      "Run without arguments to open the microphone control panel.\n"
-                      "  --version      Print the Vocum version.\n"
-                      "  --check        Test Temporal on CUDA without using a microphone.\n"
-                      "  --check-classic Test the 1.2.4 noise filter on CUDA.\n"
-                      "  --list-inputs  List available microphone inputs as JSON.\n"
-                      "  --login        Open the control panel at login.\n"
-                      "  --login-filter Start filtering the saved microphone at login.");
+            std::puts(
+                "Usage: vocum [--version | --check | --check-classic | --list-inputs | --login | --login-filter]\n"
+                "Run without arguments to open the microphone control panel.\n"
+                "  --version      Print the Vocum version.\n"
+                "  --check        Test Temporal on CUDA without using a microphone.\n"
+                "  --check-classic Test the 1.2.4 noise filter on CUDA.\n"
+                "  --list-inputs  List available microphone inputs as JSON.\n"
+                "  --login        Open the control panel at login.\n"
+                "  --login-filter Start filtering the saved microphone at login.");
             return 0;
         }
         if (flag == "--check" || flag == "--check-classic" || flag == "--list-inputs") {

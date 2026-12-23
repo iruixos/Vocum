@@ -1,4 +1,5 @@
 #include "brandcredit.hpp"
+#include "art.hpp"
 
 #include <QApplication>
 #include <QAccessibleWidget>
@@ -17,10 +18,9 @@
 namespace vocum {
 namespace {
 
-constexpr int cubeSize = 28;
+constexpr int cubeSize = 22;
 constexpr int margin = 4;
 constexpr int gap = 6;
-const QString credit = QStringLiteral("by iruixos");
 
 class AccessibleCredit : public QAccessibleWidget {
 public:
@@ -53,7 +53,7 @@ void transition(QVariantAnimation &animation, qreal target, int duration) {
 }
 
 // Coordinates and colours from the iruixos site's cube-body, cube-top and cube-lid.
-void drawCube(QPainter &p, qreal lid, qreal inside, const ThemeColors &colors) {
+void drawCube(QPainter &p, qreal lid, qreal inside, const ThemeSpec &theme) {
     static const QPolygonF top{{4,16}, {32,2}, {60,16}, {32,30}};
     static const QPainterPath rightFace = [] {
         QPainterPath face;
@@ -64,6 +64,7 @@ void drawCube(QPainter &p, qreal lid, qreal inside, const ThemeColors &colors) {
         face.closeSubpath();
         return face;
     }();
+    const auto &colors = theme.colors;
     QLinearGradient ink(4, 18, 60, 41);
     ink.setColorAt(0, colors.brand[0]);
     ink.setColorAt(.5, colors.brand[1]);
@@ -73,7 +74,8 @@ void drawCube(QPainter &p, qreal lid, qreal inside, const ThemeColors &colors) {
     p.setOpacity(.82 * inside);
     p.drawPolygon(top);
 
-    p.setBrush(ink);
+    // Keep the small mark visible even with a nearly black custom highlight.
+    p.setBrush(theme.developer() ? QBrush(colors.focus) : QBrush(ink));
     p.setOpacity(.22);
     p.drawPolygon(QPolygonF{{4,25}, {32,39}, {32,62}, {4,48}});
     p.setOpacity(1);
@@ -94,17 +96,20 @@ void drawCube(QPainter &p, qreal lid, qreal inside, const ThemeColors &colors) {
 
 }
 
-BrandCredit::BrandCredit(QWidget *parent) : QAbstractButton(parent) {
+BrandCredit::BrandCredit(Site site, QWidget *parent) : QAbstractButton(parent), site_(site) {
     QAccessible::registerAccessibleInterface(new AccessibleCredit(this));
-    setObjectName("brandCredit");
-    setAccessibleName(credit);
-    setAccessibleDescription("Open iruixos.com in your default browser");
-    setToolTip("Visit iruixos.com");
+    const bool vocum = site == Site::Vocum;
+    const QUrl url(vocum ? "https://vocum.app/" : "https://iruixos.com");
+    setObjectName(vocum ? "vocumCredit" : "brandCredit");
+    setText(vocum ? "Vocum.app" : "by iruixos");
+    setAccessibleName(text());
+    setAccessibleDescription("Open " + url.host() + " in your default browser");
+    setToolTip("Visit " + url.host());
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::StrongFocus);
-    connect(this, &QAbstractButton::clicked, this, [this] {
-        if (!QDesktopServices::openUrl(QUrl(QStringLiteral("https://iruixos.com"))))
-            QMessageBox::warning(this, "Open website", "Could not open https://iruixos.com in your default browser.");
+    connect(this, &QAbstractButton::clicked, this, [this, url] {
+        if (!QDesktopServices::openUrl(url))
+            QMessageBox::warning(this, "Open website", "Could not open " + url.toString() + " in your default browser.");
     });
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     lid_.setEasingCurve(bezier({.22,.74}, {.28,1}));
@@ -122,6 +127,7 @@ BrandCredit::BrandCredit(QWidget *parent) : QAbstractButton(parent) {
 
 void BrandCredit::setTheme(Theme theme) {
     theme_ = theme;
+    animateLid();
     update();
 }
 
@@ -135,7 +141,7 @@ void BrandCredit::keyPressEvent(QKeyEvent *event) {
 }
 
 QSize BrandCredit::sizeHint() const {
-    return {2 * margin + cubeSize + gap + fontMetrics().horizontalAdvance(credit),
+    return {2 * margin + cubeSize + gap + fontMetrics().horizontalAdvance(text()),
             2 * margin + qMax(cubeSize, fontMetrics().height())};
 }
 
@@ -156,6 +162,7 @@ bool BrandCredit::event(QEvent *event) {
 }
 
 void BrandCredit::animateLid() {
+    if (site_ == Site::Vocum) return;
     const bool motion = allowsMotion(*this);
     const qreal target = isVisible() && (hovered_ || hasFocus()) && motion ? 1. : 0.;
     transition(lid_, target, motion ? 320 : 0);
@@ -167,16 +174,21 @@ void BrandCredit::paintEvent(QPaintEvent *) {
     painter.setRenderHint(QPainter::Antialiasing);
     painter.save();
     painter.translate(margin, (height() - cubeSize) / 2.);
-    painter.scale(cubeSize / 64., cubeSize / 64.);
-    const auto &colors = themeColors(theme_);
-    drawCube(painter, lid_.currentValue().toReal(), inside_.currentValue().toReal(), colors);
+    const auto &theme = themeSpec(theme_);
+    const auto &colors = theme.colors;
+    if (site_ == Site::Vocum) {
+        paintMark(painter, QRectF(-1, 0, cubeSize+2, cubeSize), theme);
+    } else {
+        painter.scale(cubeSize / 64., cubeSize / 64.);
+        drawCube(painter, lid_.currentValue().toReal(), inside_.currentValue().toReal(), theme);
+    }
     painter.restore();
     painter.setPen(colors.muted);
     QFont linkFont = painter.font();
     linkFont.setUnderline(hovered_ || hasFocus());
     painter.setFont(linkFont);
     painter.drawText(rect().adjusted(margin + cubeSize + gap, 0, -margin, 0),
-                     Qt::AlignLeft | Qt::AlignVCenter, credit);
+                     Qt::AlignLeft | Qt::AlignVCenter, text());
     if (hasFocus()) {
         painter.setPen(QPen(colors.focus, 1, Qt::DotLine));
         painter.setBrush(Qt::NoBrush);

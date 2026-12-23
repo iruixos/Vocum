@@ -1,20 +1,20 @@
-# Publishing Vocum 1.3.0 Beta 1
+# Publishing Vocum 1.3.0 Beta 2
 
-[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta1.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
+[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta2.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
 
-Use **`beta-1.3.0-1`** for the tag, **`1.3.0beta1`** for the application version and **1** for the packaging revision. Publish as a **pre-release**. Keep 1.2.4 as Latest. The AppImage update channel is `preview`. A new beta profile starts with automatic checks and **Include pre-releases** switched off. To look for the next beta, enable **Include pre-releases** and click **Check for updates**.
+Use **`beta-1.3.0-2`** for the tag, **`1.3.0beta2`** for the application version and **1** for the packaging revision. Publish as a **pre-release**. Keep 1.2.4 as Latest. The AppImage update channel is `preview`. A new beta profile starts with automatic checks and **Include pre-releases** switched off. To look for the next beta, enable **Include pre-releases** and click **Check for updates**.
 
 ## Beta assets
 
 | File | Purpose |
 | --- | --- |
-| `Vocum-1.3.0beta1-x86_64-v3.AppImage` | Recommended portable build with bundled libraries |
-| `Vocum-1.3.0beta1-x86_64-system-libs.AppImage` | Baseline executables with host libraries |
+| `Vocum-1.3.0beta2-x86_64-v3.AppImage` | Recommended portable build with bundled libraries |
+| `Vocum-1.3.0beta2-x86_64-system-libs.AppImage` | Baseline executables with host libraries |
 | Each corresponding `.AppImage.sha256` | Verify an individual download |
-| `vocum-1.3.0beta1.tar.gz` | Source, model, notices, tests and packaging recipes |
+| `vocum-1.3.0beta2.tar.gz` | Source, model, notices, tests and packaging recipes |
 | `updates-v1.json` and `updates-v1.json.sig` | Signed AppImage update channel |
 
-Attach files individually with names and case preserved. Without the signed pair, only manual downloads are available. A source ZIP for transferring the repository is optional. Keep private keys, training recordings, checkpoints and local verification material out of the release.
+Attach files individually with names and case preserved. Without the signed pair, only manual downloads are available. The optional transfer ZIP belongs in the maintainer workspace. Keep it out of the download checksums unless you also attach it. Keep private keys, training recordings, checkpoints and local verification material out of the release.
 
 ## Build and check
 
@@ -53,8 +53,8 @@ The pilot builds a temporary app and uses disposable signing keys, a simulated n
 Use the original Vocum signing key corresponding to [the embedded public key](packaging/updater/public.pem). Keep encrypted signing material and its passphrase separate, outside the checkout and all release folders. The signer asks for the passphrase. To use already built images, set `build` to the directory containing both original AppImages and the tarball. Use a fresh directory for signed staging.
 
 ```bash
-version=1.3.0beta1
-tag=beta-1.3.0-1
+version=1.3.0beta2
+tag=beta-1.3.0-2
 out="dist/signed/$tag"
 images=("$build/Vocum-$version-x86_64-v3.AppImage" "$build/Vocum-$version-x86_64-system-libs.AppImage")
 python3 -B sign_updates.py create --key /protected/path/to/private.pem --tag "$tag" --out "$out" "${images[@]}"
@@ -82,7 +82,7 @@ python3 -B sign_updates.py verify --github --out "$out" "$out"/*.AppImage
 
 ## Next beta
 
-1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README, panel label and these instructions. For Beta 2, `1.3.0beta2` produces `beta-1.3.0-2`. A stable version continues to produce `release-<version>`.
+1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README and these instructions. The UI uses the package version. For Beta 3, `1.3.0beta3` produces `beta-1.3.0-3`. A stable version continues to produce `release-<version>`.
 2. Write `RELEASE_NOTES_<version>.md` before building. The source package and installed documentation include only the note matching the build version. Keep older notes in the release history. The post-update confirmation embeds up to 64 KiB of the **What’s new** section, stopping at the next level-two heading. Reuse [the Beta header](resources/readme-header-beta.png) for the next beta and update the tag in the GitHub release description.
 3. Each version starts at packaging revision 1. A packaging-only rebuild of an existing version uses `--revision 2` and appends `-r2`. A new beta increments the beta number. Retain byte-identical original files for any unchanged editions. Never reuse an existing version and revision for different bytes.
 

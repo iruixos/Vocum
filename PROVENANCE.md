@@ -1,6 +1,6 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 1.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 2.
 
 ## Source comparison for Vocum 1.0.0
 
@@ -25,9 +25,15 @@ Retraining with the recorded seeds, tools and voice data reproduced the shipped 
 
 ## Vocum artwork
 
-We used OpenAI image generation to create the original Vocum header and the standalone ribbon V introduced in the 1.0.2 control panel. That V served as the reference for the Retro Terminal, Aero and Vapourwave header artwork introduced in 1.2.1. We used the same ribbon as a reference to generate six more variants for 1.2.2. Vocum draws the animated scenery in Qt. The system tray uses the vector paths from the hand-drawn SVG launcher icon, which was also exported as a 512-pixel PNG.
+We used OpenAI image generation to create the original Vocum header and the standalone ribbon V introduced in the 1.0.2 control panel. That V served as the reference for the Retro Terminal, Aero and Vapourwave header artwork introduced in 1.2.1. We used the same ribbon as a reference to generate six more variants for 1.2.2. Beta 2 retains six ribbon variants and draws the live panel in Qt. The system tray uses the vector paths from the hand-drawn SVG launcher icon, which was also exported as a 512-pixel PNG.
 
 The [GitHub Beta header](resources/readme-header-beta.png) uses the LinkWatch and DiskLens banner layout. OpenAI image generation produced the waveform and ribbon illustration. The Qt export uses Vocum’s original iruixos vector marks and the LinkWatch Beta badge.
+
+## Orbit, Dock and Settings
+
+The Folded V, suppression dial, signal artwork and controls are native Qt drawings based on the Vocum design studies. The two layouts share one audio session. The Settings navigation and colour picker follow iruixos LinkWatch and DiskLens. Skyline reuses their identical city panorama and palette. The Developer adapts [Axi design](https://github.com/darkharasho/axi-design), its [visual rules](https://github.com/darkharasho/axi-design/blob/main/docs/RULES.md) and [gallery](https://darkharasho.github.io/axi-design/). The 16 presets and contrast treatment match LinkWatch’s Trace interface. See the [MIT notice](resources/AXI-COPYING).
+
+The screenshots use the native controls and the [test microphone fixture](tests/panel.py). The waveform behind the dial is illustrative. The two peak meters use audio-helper events. The name explanation in About links to the [Latin entry for vōx](https://en.wiktionary.org/wiki/vox#Latin).
 
 ## Software and distribution
 

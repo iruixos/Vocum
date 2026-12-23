@@ -57,7 +57,7 @@ void VersionButton::setTheme(Theme theme) {
 }
 
 void VersionButton::syncMotion() {
-    const bool animate = ready_ && isVisible() && !window()->isMinimized() && allowsMotion(*this);
+    const bool animate = ready_ && isVisible() && !window()->isMinimized() && allowsMotion(*this) && theme_ != Theme::Developer;
     if (!animate) pulse_.stop();
     else if (pulse_.state() != QAbstractAnimation::Running) pulse_.start();
     update();
@@ -95,9 +95,14 @@ void VersionButton::paintEvent(QPaintEvent *) {
         auto fill = c.focus, outline = c.focus;
         fill.setAlphaF(ready_ ? .06 + .14 * t : .08);
         outline.setAlphaF(hover ? 1. : .35 + .6 * t);
+        if (theme_ == Theme::Developer) {
+            fill = currentStyle().raised;
+            outline = c.focus;
+        }
         p.setBrush(fill);
         p.setPen(QPen(outline, hasFocus() ? 2. : 1.));
-        p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), height()/2., height()/2.);
+        const auto radius = currentStyle().radius(height()/2);
+        p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), radius, radius);
     }
     if (ready_) {
         p.setPen(Qt::NoPen);
@@ -155,7 +160,10 @@ QLabel *heading(QVBoxLayout *layout, QWidget *owner, const QString &text) {
 }
 
 QSize dialogLimit(QWidget *owner) {
-    return owner->size().boundedTo(owner->screen()->availableGeometry().size()) - QSize(24, 48);
+    // Dock may be just one row high. Its modal dialogs need their own space.
+    auto size = owner->size().expandedTo(QSize(425,350));
+    if (owner->height() < 320) size.setHeight(600);
+    return size.boundedTo(owner->screen()->availableGeometry().size()) - QSize(24, 48);
 }
 
 class OfflineNotes final : public QTextBrowser {

@@ -1,5 +1,6 @@
 // Included only in the pilot's temporary source copy, never in a production binary.
 #include <QDialog>
+#include <QLabel>
 #include <QScrollBar>
 #include <QTextBrowser>
 #include <QVariantAnimation>
@@ -98,6 +99,17 @@ void start(QWidget &panel) {
             poll->stop();
             return;
         }
+        if (mode == "settings" && phase == 6) {
+            if (!dialog->isVisible()) return;
+            require(automatic->isChecked() && !previews->isChecked() && interval->currentData() == 12,
+                    "Settings changes applied to updater");
+            require(repeat->isActive() && repeat->interval() == 12 * 3600000, "repeat applied from Settings");
+            require(dialog->height() > 220 && panel.height() < 120, "dialog usable above compact Dock");
+            snapshot(dialog, "updates-from-dock");
+            record("Dock preferences");
+            qApp->quit();
+            return;
+        }
         if (phase == 0) {
             if (mode == "native" || mode == "flatpak" || mode == "manual") {
                 if (ticks < 8) return;
@@ -120,6 +132,29 @@ void start(QWidget &panel) {
                 return;
             }
             require(interval->count() == 5, "schedule options");
+            if (mode == "settings") {
+                auto *gear = panel.findChild<QPushButton *>("openSettings");
+                require(gear && gear->isVisible() && panel.height() < 120, "compact settings button");
+                for (bool commit : {false,true}) {
+                    gear->click();
+                    auto *settings = QApplication::activeModalWidget();
+                    require(settings && settings->objectName() == "vocumSettings", "Settings open");
+                    settings->findChild<QPushButton *>("navUpdates")->click();
+                    auto *autoBox = settings->findChild<QCheckBox *>("settingsAutomatic");
+                    auto *early = settings->findChild<QCheckBox *>("settingsPreviews");
+                    auto *hours = settings->findChild<QComboBox *>("settingsInterval");
+                    require(!autoBox->isChecked() && early->isChecked() && hours->currentData() == 24,
+                            "stored values on settings page");
+                    autoBox->click();
+                    early->click();
+                    hours->setCurrentIndex(hours->findData(12));
+                    snapshot(settings, "settings-updates");
+                    if (commit) settings->findChild<QPushButton *>("settingsUpdates")->click();
+                    else settings->findChild<QPushButton *>("cancelSettings")->click();
+                }
+                phase = 6;
+                return;
+            }
             if (mode == "preferences") {
                 versionButton->click();
                 require(interval->currentData().toInt() == 6, "schedule fallback");

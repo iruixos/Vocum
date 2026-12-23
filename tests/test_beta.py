@@ -44,6 +44,7 @@ class Beta(unittest.TestCase):
 
     def test_versions(self):
         self.assertEqual("beta-1.3.0-1", release_tag("1.3.0beta1"))
+        self.assertEqual("beta-1.3.0-2", release_tag("1.3.0beta2"))
         self.assertEqual("beta-1.3.0-10", release_tag("1.3.0beta10"))
         self.assertEqual("beta-1.3.0-1-r2", release_tag("1.3.0beta1", 2))
         self.assertEqual("release-1.2.4", release_tag("1.2.4"))
@@ -74,14 +75,29 @@ class Beta(unittest.TestCase):
             "engine/training/temporal/fit.py",
             "engine/training/speaker/study.py",
             "resources/KAD-COPYING",
+            "resources/AXI-COPYING",
+            "resources/skyline.png",
+            "ui/panel.cpp",
+            "ui/preferences.cpp",
             "tests/graph.py",
             "tests/panel.cpp",
             "resources/preview-beta.png",
+            "resources/preview-dock.png",
+            "resources/preview-appearance.png",
+            "resources/preview-themes.png",
+            "resources/preview-about.png",
+            "resources/preview-highlights.png",
             "resources/readme-header-beta.png",
             f"RELEASE_NOTES_{VERSION}.md",
         ):
             self.assertIn(path, files)
         self.assertEqual([p for p in files if p.endswith(".pem")], ["packaging/updater/public.pem"])
+        self.assertNotIn("ui/brandheader.cpp", files)
+        for old in ("studio-1978", "sakura", "deep-space", "obsidian"):
+            self.assertNotIn(f"resources/vocum-ribbon-{old}.png", files)
+        manifest = ET.parse(SOURCE / "resources/vocum.qrc")
+        for item in manifest.findall("./qresource/file"):
+            self.assertIn("resources/" + item.text, files)
         self.assertFalse(
             any(p.endswith((".wav", ".npy", ".npz", ".pt", ".flac", ".AppImage")) for p in files)
         )
@@ -107,6 +123,8 @@ class Beta(unittest.TestCase):
             if "beta" in VERSION:
                 banner = "resources/readme-header-beta.png"
                 self.assertEqual((docs / banner).read_bytes(), (SOURCE / banner).read_bytes())
+                for preview in (SOURCE / "resources").glob("preview-*.png"):
+                    self.assertEqual((docs / "resources" / preview.name).read_bytes(), preview.read_bytes())
                 for name in ("README.md", current):
                     self.assertIn(banner, (docs / name).read_text())
                 self.assertNotIn(banner.encode(), changes())

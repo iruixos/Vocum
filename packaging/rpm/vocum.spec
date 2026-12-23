@@ -1,5 +1,5 @@
 Name:           vocum
-Version:        1.3.0beta1
+Version:        1.3.0beta2
 Release:        1%{?dist}
 Summary:        Native CUDA microphone noise suppression for PipeWire
 License:        MIT
@@ -26,9 +26,9 @@ Requires:       wireplumber
 
 %description
 Vocum filters microphone noise on an NVIDIA GPU and publishes the result as a
-PipeWire microphone. The desktop control panel supports live monitoring, ten
-themes and per-user login startup. Filtering uses the CUDA driver provided by
-the host's NVIDIA installation.
+PipeWire microphone. Choose Orbit or Dock, customise the theme and monitor
+filtered audio through headphones. Vocum can start at login. Filtering uses
+the CUDA driver provided by the host's NVIDIA installation.
 
 %prep
 %autosetup

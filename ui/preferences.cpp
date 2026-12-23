@@ -1,0 +1,796 @@
+#include "preferences.hpp"
+#include "art.hpp"
+#include "brandcredit.hpp"
+#include "panel.hpp"
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPainterPath>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QStackedWidget>
+#include <QVBoxLayout>
+#include <QUrl>
+#include <algorithm>
+
+namespace vocum {
+namespace {
+
+struct Section {
+    const char *name;
+    Glyph icon;
+};
+constexpr Section sections[] = {{"Appearance", Glyph::Palette}, {"Themes", Glyph::Swatch},
+                                {"Microphone", Glyph::Mic},     {"Filter", Glyph::Waveform},
+                                {"Startup", Glyph::Power},      {"Updates", Glyph::Update},
+                                {"About", Glyph::Info}};
+
+QLabel *label(const QString &text, const char *name = "muted") {
+    auto *l = new QLabel(text);
+    l->setTextFormat(Qt::PlainText);
+    l->setObjectName(name);
+    l->setWordWrap(true);
+    l->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    return l;
+}
+
+QLabel *heading(const QString &text) {
+    auto *l = label(text, "heading");
+    QFont font = l->font();
+    font.setPixelSize(23);
+    font.setWeight(QFont::Bold);
+    l->setFont(font);
+    return l;
+}
+
+QPushButton *action(const QString &text, const QString &id) {
+    auto *b = new QPushButton(text);
+    b->setObjectName(id);
+    b->setCursor(Qt::PointingHandCursor);
+    b->setAutoDefault(false);
+    return b;
+}
+
+QComboBox *combo(const QString &name, const char *id) {
+    auto *b = new QComboBox;
+    b->setObjectName(id);
+    b->setAccessibleName(name);
+    b->setFocusPolicy(Qt::StrongFocus);
+    return b;
+}
+
+QCheckBox *check(const QString &text, const char *name) {
+    auto *c = new QCheckBox(text);
+    c->setObjectName(name);
+    c->setCursor(Qt::PointingHandCursor);
+    return c;
+}
+
+QVBoxLayout *card(QVBoxLayout *column) {
+    auto *frame = new QFrame;
+    frame->setObjectName("card");
+    auto *inner = new QVBoxLayout(frame);
+    inner->setContentsMargins(16, 14, 16, 14);
+    inner->setSpacing(10);
+    column->addWidget(frame);
+    return inner;
+}
+
+QHBoxLayout *row(QVBoxLayout *column) {
+    auto *line = new QHBoxLayout;
+    line->setSpacing(12);
+    column->addLayout(line);
+    return line;
+}
+
+QSize available(QWidget *parent, QSize preferred) {
+    const auto screen = parent->screen()->availableGeometry().size() - QSize(24, 60);
+    return preferred.boundedTo(screen);
+}
+
+// Use the same artwork as the live window. Each choice remains a native,
+// keyboard-focusable button with an accessible checked state.
+class Tile final : public QAbstractButton {
+  public:
+    Tile(const QString &caption, Theme theme, bool layout = false, bool dock = false)
+        : theme_(theme), layout_(layout), dock_(dock) {
+        setText(caption);
+        setAccessibleName(caption);
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    QSize sizeHint() const override { return {150, layout_ ? 143 : 100}; }
+    QSize minimumSizeHint() const override { return {96, sizeHint().height()}; }
+
+  protected:
+    void keyPressEvent(QKeyEvent *e) override {
+        if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)
+            click();
+        else
+            QAbstractButton::keyPressEvent(e);
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto &s = currentStyle();
+        const bool dev = s.developer(), selected = isChecked();
+        const int inset = dev ? 8 : 2;
+        const auto box = QRectF(rect()).adjusted(2, 2, -inset, -inset);
+        const auto radius = s.radius(10);
+        if (dev) p.fillRect(box.translated(underMouse() ? 6 : 3, underMouse() ? 6 : 3), s.line);
+        QPainterPath clip;
+        clip.addRoundedRect(box, radius, radius);
+        p.save();
+        p.setClipPath(clip);
+        const auto art = box.adjusted(0, 0, 0, -29);
+        p.fillRect(box, s.surface);
+        if (layout_)
+            paintLayout(p, art, dock_);
+        else
+            paintGallery(p, art, themeSpec(theme_));
+        const auto bar = box.adjusted(0, art.height(), 0, 0);
+        p.fillRect(bar, selected ? s.selection : s.raised);
+        p.setPen(selected && dev ? s.buttonInk() : s.colors.ink);
+        p.drawText(bar, Qt::AlignCenter, fontMetrics().elidedText(text(), Qt::ElideRight, qRound(bar.width() - 6)));
+        p.restore();
+        p.setPen(QPen(hasFocus()     ? s.colors.focus
+                      : selected     ? s.hotInk
+                      : underMouse() ? s.colors.muted
+                                     : s.line,
+                      dev ? 3 : (selected || hasFocus() ? 2 : 1)));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(clip);
+        if (selected) paintCheck(p, box.topLeft() + QPointF(17, 17));
+        if (hasFocus()) {
+            p.setPen(QPen(s.colors.ink, 1, Qt::DashLine));
+            p.drawRoundedRect(box.adjusted(4, 4, -4, -4), radius, radius);
+        }
+    }
+
+  private:
+    const Theme theme_;
+    const bool layout_, dock_;
+};
+
+class Sample final : public QWidget {
+  public:
+    enum Kind { ThemeArt, Meters, AboutArt };
+    explicit Sample(Kind kind) : kind_(kind) {
+        if (kind == AboutArt)
+            setFixedHeight(84);
+        else
+            setFixedSize(kind == Meters ? QSize(133, 29) : QSize(100, 51));
+    }
+    bool continuous = false;
+
+  protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        if (kind_ == Meters) {
+            paintMeter(p, QRect(0, 5, width(), 7), false, .88, continuous);
+            paintMeter(p, QRect(0, 18, width(), 7), true, .65, continuous);
+        } else {
+            QPainterPath shape;
+            shape.addRoundedRect(rect(), currentStyle().radius(), currentStyle().radius());
+            p.setClipPath(shape);
+            paintGallery(p, rect(), currentStyle());
+        }
+    }
+
+  private:
+    const Kind kind_;
+};
+
+QIcon colourChip(const QColor &color, bool selected) {
+    QPixmap pix(48, 48);
+    pix.fill(color);
+    QPainter p(&pix);
+    p.setPen(QPen(contrastInk(color), 3));
+    p.drawRect(QRect(1, 1, 46, 46));
+    if (selected) {
+        p.setPen(QPen(contrastInk(color), 5));
+        p.drawPolyline(QPolygonF{{9, 23}, {20, 34}, {39, 15}});
+    }
+    p.end();
+    pix.setDevicePixelRatio(2);
+    QIcon icon(pix);
+    icon.addPixmap(pix, QIcon::Normal, QIcon::On);
+    return icon;
+}
+
+class HighlightPicker final : public QDialog {
+  public:
+    HighlightPicker(QWidget *parent, const QColor &current, std::function<void(QColor)> preview)
+        : QDialog(parent), preview_(std::move(preview)) {
+        setObjectName("highlightPicker");
+        setWindowTitle("The Developer · Highlight colour");
+        auto *body = new QVBoxLayout(this);
+        body->setContentsMargins(22, 20, 22, 20);
+        body->setSpacing(14);
+        body->addWidget(heading("Highlight colour"));
+        body->addWidget(label("Choose a colour for The Developer or enter a custom hex value."));
+        auto *grid = new QGridLayout;
+        grid->setSpacing(11);
+        const int columns = screen()->availableGeometry().width() >= 840 ? 4 : 2;
+        auto *scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        auto *content = new QWidget;
+        grid->setContentsMargins(1, 1, 9, 9);
+        content->setLayout(grid);
+        for (int i = 0; i < int(std::size(highlights)); ++i) {
+            const auto &item = highlights[i];
+            auto *b = action(item.name, QString("swatch%1").arg(i));
+            b->setCheckable(true);
+            b->setIconSize(QSize(20, 20));
+            b->setToolTip(QString("%1 · %2").arg(item.name, item.hex));
+            buttons_[i] = b;
+            grid->addWidget(b, i / columns, i % columns);
+            connect(b, &QPushButton::clicked, this, [this, i] { choose(highlights[i].hex); });
+        }
+        scroll->setWidget(content);
+        body->addWidget(scroll, 1);
+        auto *custom = row(body);
+        auto *caption = new QLabel("Custom hex");
+        custom->addWidget(caption);
+        edit_ = new QLineEdit;
+        edit_->setObjectName("customHex");
+        edit_->setAccessibleName("Custom hex colour");
+        edit_->setPlaceholderText("#RRGGBB");
+        edit_->setMaximumWidth(154);
+        caption->setBuddy(edit_);
+        custom->addWidget(edit_);
+        custom->addStretch();
+        sample_ = label({});
+        sample_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        custom->addWidget(sample_);
+        auto *bottom = row(body);
+        auto *reset = action("Use default", "defaultColour");
+        auto *cancel = action("Cancel", "cancelColour");
+        apply_ = action("Use colour", "applyColour");
+        bottom->addWidget(reset);
+        bottom->addStretch();
+        bottom->addWidget(cancel);
+        bottom->addWidget(apply_);
+        connect(reset, &QPushButton::clicked, this, [this] { choose(highlights[0].hex); });
+        connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+        connect(apply_, &QPushButton::clicked, this, &QDialog::accept);
+        connect(edit_, &QLineEdit::textChanged, this, [this] { sync(); });
+        connect(edit_, &QLineEdit::returnPressed, this, [this] {
+            if (apply_->isEnabled()) accept();
+        });
+        choose(current.name());
+        applyBlocks(this);
+        resize(available(parent, {columns == 4 ? 822 : 528, columns == 4 ? 474 : 682}));
+    }
+
+  private:
+    void choose(const QString &hex) {
+        const QSignalBlocker guard(edit_);
+        edit_->setText(hex.toUpper());
+        sync();
+    }
+    void sync() {
+        const auto fill = parseHighlight(edit_->text());
+        apply_->setEnabled(fill.isValid());
+        QString name = fill.isValid() ? "Custom" : "Use #RRGGBB";
+        for (int i = 0; i < int(buttons_.size()); ++i) {
+            const bool selected = fill == QColor(highlights[i].hex);
+            buttons_[i]->setChecked(selected);
+            buttons_[i]->setIcon(colourChip(QColor(highlights[i].hex), selected));
+            if (selected) name = highlights[i].name;
+        }
+        sample_->setText(name);
+        if (fill.isValid()) preview_(fill);
+    }
+    std::array<QPushButton *, std::size(highlights)> buttons_;
+    QLineEdit *edit_;
+    QLabel *sample_;
+    QPushButton *apply_;
+    std::function<void(QColor)> preview_;
+};
+} // namespace
+
+SettingsDialog::SettingsDialog(QWidget *parent, Preferences saved, Updates &updates,
+                               std::function<void(const Appearance &)> preview, std::function<void()> refresh)
+    : QDialog(parent), saved_(std::move(saved)), look_(saved_.look), updates_(updates),
+      preview_(std::move(preview)), refresh_(std::move(refresh)) {
+    setObjectName("vocumSettings");
+    setWindowTitle("Vocum Beta settings");
+    setModal(true);
+    auto *shell = new QVBoxLayout(this);
+    shell->setContentsMargins(0, 0, 0, 0);
+    shell->setSpacing(0);
+    auto *body = row(shell);
+    body->setSpacing(0);
+    shell->setStretch(0, 1);
+    auto *side = new QFrame;
+    side->setObjectName("navigation");
+    auto *nav = new QVBoxLayout(side);
+    nav->setContentsMargins(14, 18, 14, 14);
+    nav->setSpacing(6);
+    auto *title = row(nav);
+    title->setContentsMargins(7, 0, 0, 11);
+    logo_ = new QLabel;
+    title->addWidget(logo_);
+    title->addWidget(heading("Settings"));
+    navigation_ = new QButtonGroup(this);
+    for (int i = 0; i < int(std::size(sections)); ++i) {
+        auto *button = action(sections[i].name, "nav" + QString(sections[i].name));
+        button->setCheckable(true);
+        button->setProperty("nav", true);
+        button->setIconSize({20, 20});
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        navigation_->addButton(button, i);
+        nav->addWidget(button);
+    }
+    nav->addStretch();
+    auto *version = label("Vocum " + qApp->applicationVersion());
+    version->setAlignment(Qt::AlignCenter);
+    nav->addWidget(version);
+    auto *sidebar = new QScrollArea;
+    sidebar->setFrameShape(QFrame::NoFrame);
+    sidebar->setWidgetResizable(true);
+    sidebar->setWidget(side);
+    sidebar->setFixedWidth(qMax(196, side->minimumSizeHint().width() + 10));
+    body->addWidget(sidebar);
+    stack_ = new QStackedWidget;
+    body->addWidget(stack_, 1);
+    connect(navigation_, &QButtonGroup::idClicked, this, [this](int i) { select(Page(i)); });
+
+    buildAppearance();
+    buildThemes();
+    buildMicrophone();
+    buildFilter();
+    buildStartup();
+    buildUpdates();
+    buildAbout();
+    auto *footer = new QFrame;
+    footer->setObjectName("footer");
+    auto *buttons = new QHBoxLayout(footer);
+    buttons->setContentsMargins(20, 13, 20, 15);
+    buttons->setSpacing(12);
+    auto *defaults = action("Restore defaults", "restoreDefaults");
+    auto *cancel = action("Cancel", "cancelSettings");
+    auto *save = action("Save settings", "saveSettings");
+    buttons->addWidget(defaults);
+    buttons->addStretch();
+    buttons->addWidget(cancel);
+    buttons->addWidget(save);
+    shell->addWidget(footer);
+    connect(defaults, &QPushButton::clicked, this, &SettingsDialog::reset);
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    connect(save, &QPushButton::clicked, this, &QDialog::accept);
+    this->preview();
+    select(AppearancePage);
+    resize(available(parent, QSize(828, 650)));
+}
+
+QVBoxLayout *SettingsDialog::page(Page index, const QString &summary) {
+    auto *area = new QScrollArea;
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    auto *content = new QWidget;
+    content->setObjectName("settingsPage");
+    auto *column = new QVBoxLayout(content);
+    column->setContentsMargins(24, 20, 24, 20);
+    column->setSpacing(14);
+    column->setAlignment(Qt::AlignTop);
+    column->addWidget(heading(sections[index].name));
+    if (!summary.isEmpty()) column->addWidget(label(summary, "description"));
+    area->setWidget(content);
+    stack_->insertWidget(index, area);
+    return column;
+}
+
+void SettingsDialog::buildAppearance() {
+    auto *column = page(AppearancePage, "Choose your window layout, theme and signal meters.");
+    column->addWidget(label("Window layout", "section"));
+    auto *choices = row(column);
+    layouts_ = new QButtonGroup(this);
+    for (int id : {0, 1}) {
+        auto *tile = new Tile(id ? "Dock" : "Orbit", look_.theme, true, id);
+        tile->setObjectName(id ? "layoutDock" : "layoutOrbit");
+        tile->setToolTip(id ? "A horizontal bar with collapsible microphone controls"
+                            : "A central suppression dial");
+        layouts_->addButton(tile, id);
+        choices->addWidget(tile);
+    }
+    layouts_->button(look_.dock)->setChecked(true);
+    auto *theme = row(card(column));
+    theme->addWidget(new Sample(Sample::ThemeArt));
+    auto *words = new QVBoxLayout;
+    words->setSpacing(3);
+    words->addWidget(label("Current theme"));
+    words->addWidget(name_ = label({}, "section"));
+    theme->addLayout(words, 1);
+    auto *browse = action("Browse themes…", "browseThemes");
+    connect(browse, &QPushButton::clicked, this, [this] { select(Themes); });
+    theme->addWidget(browse);
+    auto *signal = card(column);
+    auto *meter = row(signal);
+    meter->addWidget(label("Signal meters", "section"), 1);
+    auto *sample = new Sample(Sample::Meters);
+    meter->addWidget(sample);
+    meters_ = combo("Signal meters", "meterStyle");
+    meters_->addItems({"Segments", "Continuous"});
+    meters_->setMinimumWidth(164);
+    meters_->setCurrentIndex(look_.continuous);
+    sample->continuous = look_.continuous;
+    meter->addWidget(meters_);
+    reduced_ = check("Reduce motion", "reduceMotion");
+    reduced_->setChecked(look_.reduceMotion);
+    signal->addWidget(reduced_);
+    signal->addWidget(label("Keep artwork still while the microphone levels update."));
+    connect(meters_, &QComboBox::currentIndexChanged, this, [this, sample](int i) {
+        sample->continuous = look_.continuous = i;
+        sample->update();
+        preview_(look_);
+    });
+    connect(reduced_, &QCheckBox::toggled, this, [this](bool checked) {
+        look_.reduceMotion = checked;
+        preview_(look_);
+    });
+}
+
+void SettingsDialog::buildThemes() {
+    auto *column = page(Themes, "Preview a theme across Vocum. Cancel restores your previous colours.");
+    themes_ = new QButtonGroup(this);
+    auto *tiles = new QGridLayout;
+    tiles->setSpacing(9);
+    int i = 0;
+    for (const auto &s : themeList()) {
+        auto *item = new Tile(s.name, s.id);
+        item->setObjectName("theme-" + themeSlug(s.id));
+        themes_->addButton(item, int(s.id));
+        // Two wide choices share the last row.
+        const bool wide = i >= 6;
+        tiles->addWidget(item, i / 3, wide ? (i - 6) * 3 : (i % 3) * 2, 1, wide ? 3 : 2);
+        ++i;
+    }
+    for (int col = 0; col < 6; ++col)
+        tiles->setColumnStretch(col, 1);
+    column->addLayout(tiles);
+    auto *options = card(column);
+    highlightRow_ = options->parentWidget();
+    auto *picker = row(options);
+    picker->addWidget(label("Highlight colour", "section"), 1);
+    highlight_ = action({}, "chooseHighlight");
+    highlight_->setIconSize({20, 20});
+    picker->addWidget(highlight_);
+    connect(themes_, &QButtonGroup::idClicked, this, [this](int index) {
+        look_.theme = Theme(index);
+        themeChosen_ = true;
+        preview();
+    });
+    connect(highlight_, &QPushButton::clicked, this, &SettingsDialog::chooseColour);
+}
+
+void SettingsDialog::buildMicrophone() {
+    auto *column = page(Microphone, "Choose your microphone and see where to send the filtered audio.");
+    audioLock_ = label("Stop filtering in the main window to change your microphone.");
+    column->addWidget(audioLock_);
+    auto *source = card(column);
+    source->addWidget(label("Input microphone", "section"));
+    auto *inputs = row(source);
+    input_ = combo("Input microphone", "settingsInput");
+    input_->setPlaceholderText("Select a microphone");
+    input_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    input_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    inputs->addWidget(input_, 1);
+    refreshButton_ = action("Refresh", "refreshInputs");
+    inputs->addWidget(refreshButton_);
+    connect(refreshButton_, &QPushButton::clicked, this, [this] { refresh_(); });
+    source->addWidget(label("Select the physical microphone you speak into."));
+    auto *destination = card(column);
+    destination->addWidget(label("Vocum Microphone", "section"));
+    destination->addWidget(
+        label("Once filtering starts, select this virtual microphone in your call, game or recording app."));
+    auto *listen = card(column);
+    listen->addWidget(label("Listening", "section"));
+    listen->addWidget(label("Use headphones when listening to your filtered audio. Listening starts off each time "
+                            "you start filtering."));
+    connect(input_, &QComboBox::currentIndexChanged, this, [this] { describe(); });
+}
+
+void SettingsDialog::buildFilter() {
+    auto *column = page(Filter, "Adjust how much background noise Vocum removes.");
+    filterLock_ = label("Stop filtering to change the model or speaker echo cancellation.");
+    column->addWidget(filterLock_);
+    auto *filter = card(column);
+    auto *model = row(filter);
+    model->addWidget(label("Noise filter", "section"), 1);
+    model_ = combo("Noise filter", "settingsModel");
+    model_->addItem("Temporal", "temporal");
+    model_->addItem("Classic · 1.2.4", "classic");
+    model_->setCurrentIndex(model_->findData(saved_.model));
+    model->addWidget(model_);
+    filter->addWidget(filterHint_ = label({}));
+    auto *values = row(filter);
+    values->addWidget(label("Suppression", "section"), 1);
+    percentage_ = label({}, "percentage");
+    percentage_->setAlignment(Qt::AlignRight);
+    values->addWidget(percentage_);
+    strength_ = new QSlider(Qt::Horizontal);
+    strength_->setObjectName("settingsStrength");
+    strength_->setAccessibleName("Noise suppression percentage");
+    strength_->setRange(0, 100);
+    strength_->setValue(saved_.strength);
+    filter->addWidget(strength_);
+    filter->addWidget(label("Start at 85%. Lower it if quiet syllables disappear."));
+    auto *echo = card(column);
+    echo_ = check("Cancel speaker echo", "settingsEcho");
+    echo_->setChecked(saved_.echo);
+    echo->addWidget(echo_);
+    echo->addWidget(label("Use desktop playback to reduce speaker sound picked up by the microphone. Echo "
+                          "cancellation pauses while you listen."));
+    column->addWidget(label("Both filters can let nearby voices through."));
+    connect(model_, &QComboBox::currentIndexChanged, this, [this] { describe(); });
+    connect(strength_, &QSlider::valueChanged, this, [this] { describe(); });
+    connect(echo_, &QCheckBox::toggled, this, [this] { describe(); });
+}
+
+void SettingsDialog::buildStartup() {
+    auto *column = page(Startup, "Choose what Vocum does at login and when you close the window.");
+    auto *login = card(column);
+    login->addWidget(label("At login", "section"));
+    modes_ = new QButtonGroup(this);
+    const QStringList choices{"Don’t start", "Open Vocum", "Start filtering"};
+    const QStringList hints{"Launch Vocum yourself.", "Open the window with filtering off.",
+                            "Start with the saved microphone, filter and strength."};
+    for (int i = 0; i < choices.size(); ++i) {
+        auto *b = new QRadioButton(choices[i]);
+        b->setObjectName("loginMode" + QString::number(i));
+        b->setToolTip(hints[i]);
+        b->setAccessibleDescription(hints[i]);
+        b->setCursor(Qt::PointingHandCursor);
+        modes_->addButton(b, i);
+        login->addWidget(b);
+    }
+    modes_->button(int(saved_.login))->setChecked(true);
+    device_ = label({});
+    login->addWidget(device_);
+    connect(modes_, &QButtonGroup::idClicked, this, [this] { describe(); });
+    auto *close = card(column);
+    close->addWidget(label("When closing", "section"));
+    close_ = check("Minimise to tray when closing", "minimiseToTray");
+    close_->setChecked(saved_.closeToTray);
+    close->addWidget(close_);
+    trayHint_ = label({});
+    close->addWidget(trayHint_);
+    column->addWidget(label("Beta and stable releases use separate login entries. Listening always starts off."));
+}
+
+void SettingsDialog::buildUpdates() {
+    auto *column = page(UpdatePage, "Manage signed AppImage updates and preview releases.");
+    auto *details = card(column);
+    auto *version = row(details);
+    version->addWidget(label("Vocum " + qApp->applicationVersion(), "section"), 1);
+    auto *open = action("Save and open updates…", "settingsUpdates");
+    version->addWidget(open);
+    connect(open, &QPushButton::clicked, this, [this] {
+        openUpdates_ = true;
+        accept();
+    });
+    if (updates_.preferencesAvailable()) {
+        details->addWidget(label("Open Updates to check for a newer build or install a verified download."));
+    } else {
+        details->addWidget(label("Automatic checks need an AppImage with the update service available. Open "
+                                 "Updates for installation details."));
+    }
+    auto *options = card(column);
+    automatic_ = check("Check and download at startup", "settingsAutomatic");
+    automatic_->setChecked(saved_.updates.automatic);
+    automatic_->setEnabled(updates_.preferencesAvailable());
+    options->addWidget(automatic_);
+    auto *repeat = row(options);
+    repeat->addWidget(label("Repeat"), 1);
+    interval_ = combo("Repeat", "settingsInterval");
+    interval_->addItem("Never", 0);
+    for (int hours : {1, 6, 12, 24})
+        interval_->addItem(hours == 1 ? "Every hour" : QString("Every %1 hours").arg(hours), hours);
+    interval_->setCurrentIndex(interval_->findData(saved_.updates.interval));
+    interval_->setEnabled(automatic_->isEnabled() && automatic_->isChecked());
+    repeat->addWidget(interval_);
+    connect(automatic_, &QCheckBox::toggled, interval_, &QWidget::setEnabled);
+    options->addWidget(label("Choose Never for a single check at startup."));
+    previews_ = check("Include pre-releases", "settingsPreviews");
+    previews_->setEnabled(updates_.channelAvailable());
+    previews_->setChecked(saved_.updates.previews);
+    options->addWidget(previews_);
+    options->addWidget(label("Include signed previews such as the next Vocum beta."));
+    column->addWidget(label("Vocum verifies each download and waits for you to restart and install."));
+}
+
+void SettingsDialog::buildAbout() {
+    auto *column = page(About, {});
+    column->setContentsMargins(24, 16, 24, 12);
+    column->setSpacing(9);
+    column->addWidget(new Sample(Sample::AboutArt));
+    auto *origin = card(column);
+    auto *title = row(origin);
+    title->addWidget(label("What does Vocum mean?", "section"), 1);
+    auto *dictionary = action("vōx on Wiktionary ↗", "openWiktionary");
+    const QUrl entry("https://en.wiktionary.org/wiki/vox#Latin");
+    dictionary->setToolTip(entry.toString());
+    dictionary->setAccessibleName("Open the Latin entry for vōx on Wiktionary");
+    dictionary->setProperty("flatTool", true);
+    title->addWidget(dictionary);
+    connect(dictionary, &QPushButton::clicked, this, [this, entry] {
+        if (!QDesktopServices::openUrl(entry)) QMessageBox::information(this, "Wiktionary", entry.toString());
+    });
+    auto *definition =
+        label(QStringLiteral(
+                  "In Latin, vocum (vōcum) is the genitive plural form of vōx (\"voice,\" \"sound,\" or \"word\"), "
+                  "meaning \"of voices\" or \"of words\"."),
+              "vocumMeaning");
+    definition->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    origin->addWidget(definition);
+    auto *app = card(column);
+    auto *version = row(app);
+    version->addWidget(label("Vocum Beta · " + qApp->applicationVersion(), "section"), 1);
+    auto *updates = action("Updates…", "goUpdates");
+    connect(updates, &QPushButton::clicked, this, [this] { select(UpdatePage); });
+    version->addWidget(updates);
+    app->addWidget(gpu_ = label({}));
+    app->addWidget(label("Audio stays local. Vocum saves no recordings or voice profiles."));
+    auto *project = card(column);
+    project->addWidget(label("Project · MIT licence", "section"));
+    auto *links = row(project);
+    links->addWidget(new BrandCredit(BrandCredit::Site::Vocum));
+    links->addWidget(new BrandCredit(BrandCredit::Site::Iruixos));
+    links->addStretch();
+    auto *repo = action("GitHub", "openRepository");
+    links->addWidget(repo);
+    connect(repo, &QPushButton::clicked, this, [this] {
+        if (!QDesktopServices::openUrl(QUrl("https://github.com/iruixos/Vocum")))
+            QMessageBox::information(this, "Vocum on GitHub", "https://github.com/iruixos/Vocum");
+    });
+    project->addWidget(
+        label("Speaker echo cancellation builds on work by Zazen9. The Developer uses Axi design by darkharasho."));
+}
+
+void SettingsDialog::select(Page index) {
+    navigation_->button(index)->setChecked(true);
+    stack_->setCurrentIndex(index);
+    const auto &s = currentStyle();
+    for (int i = 0; i < int(std::size(sections)); ++i) {
+        const auto ink = i == index && (s.developer() || s.id == Theme::Skyline) ? s.buttonInk() : s.hotInk;
+        navigation_->button(i)->setIcon(glyph(sections[i].icon, ink));
+    }
+}
+
+void SettingsDialog::syncSession(const Panel &panel, bool scanning, bool loginBusy, bool trayAvailable,
+                                 const QString &gpu) {
+    const auto &source = *panel.input;
+    if (!scanning) {
+        const QSignalBlocker guard(input_);
+        const auto preferred = inputLoaded_ ? input_->currentData().toString() : saved_.input;
+        input_->clear();
+        for (int i = 0; i < source.count(); ++i)
+            input_->addItem(source.itemText(i), source.itemData(i));
+        const auto pos = input_->findData(preferred);
+        input_->setCurrentIndex(pos < 0 ? source.currentIndex() : pos);
+        inputLoaded_ = true;
+    }
+    input_->setEnabled(source.isEnabled());
+    refreshButton_->setEnabled(panel.refresh->isEnabled());
+    refreshButton_->setText(scanning ? "Scanning…" : "Refresh");
+    audioLock_->setVisible(!panel.model->isEnabled() || (!scanning && !source.count()));
+    audioLock_->setText(!source.count() ? "No microphones found. Connect a microphone and refresh."
+                                        : "Stop filtering to change your microphone.");
+    filterLock_->setVisible(!panel.model->isEnabled());
+    model_->setEnabled(panel.model->isEnabled());
+    strength_->setEnabled(panel.strength->isEnabled());
+    echo_->setEnabled(panel.echo->isEnabled());
+    for (auto *button : modes_->buttons())
+        button->setEnabled(!scanning && !loginBusy);
+    trayHint_->setText(trayAvailable ? "Click × to hide Vocum and keep filtering. Open it from the tray or choose "
+                                       "Quit Vocum Beta there to stop and exit."
+                                     : "No system tray is available. Closing exits Vocum. With a tray, × hides the "
+                                       "window and keeps filtering until you choose Quit Vocum Beta.");
+    gpu_->setText("Linux x86-64 · Qt 6 · PipeWire · " + (gpu.isEmpty() ? "NVIDIA CUDA" : gpu));
+    describe();
+}
+
+void SettingsDialog::describe() {
+    input_->setToolTip(input_->currentText());
+    percentage_->setText(QString::number(strength_->value()) + "%");
+    filterHint_->setText(model_->currentData() == "classic"
+                             ? "Classic uses the Vocum 1.2.4 model for comparison."
+                             : "Temporal uses recent audio to reduce keyboard clicks and fan noise.");
+    if (modes_->checkedId() == int(LoginMode::Filter)) {
+        const QString source =
+            input_->currentIndex() < 0 ? "Select a microphone before starting at login" : input_->currentText();
+        device_->setText(source + " · " + model_->currentText() + " at " + percentage_->text() +
+                         (echo_->isChecked() ? " · Speaker echo on" : " · Speaker echo off"));
+    } else
+        device_->setText(modes_->checkedId() == int(LoginMode::Open) ? "Open the window with filtering off."
+                                                                     : "Launch Vocum yourself when you need it.");
+}
+
+void SettingsDialog::preview() {
+    preview_(look_);
+    const auto &s = currentStyle();
+    name_->setText(s.name);
+    themes_->button(int(s.id))->setChecked(true);
+    highlightRow_->setVisible(s.developer());
+    QString caption = "Custom";
+    for (const auto &h : highlights)
+        if (look_.highlight == QColor(h.hex)) caption = h.name;
+    highlight_->setText(caption + " · " + look_.highlight.name().toUpper() + "…");
+    highlight_->setIcon(colourChip(look_.highlight, false));
+    refreshButton_->setIcon(glyph(Glyph::Refresh, s.hotInk));
+    for (auto *item : findChildren<QAbstractButton *>())
+        if (auto *credit = dynamic_cast<BrandCredit *>(item)) credit->setTheme(s.id);
+    logo_->setPixmap(windowIcon().pixmap(QSize(28, 28), devicePixelRatioF()));
+    select(Page(stack_->currentIndex()));
+    applyBlocks(this);
+    update();
+}
+
+void SettingsDialog::chooseColour() {
+    const auto original = look_.highlight;
+    HighlightPicker picker(this, original, [this](QColor fill) {
+        if (look_.highlight == fill) return;
+        look_.highlight = fill;
+        preview();
+    });
+    if (picker.exec() != QDialog::Accepted) {
+        look_.highlight = original;
+        preview();
+    }
+}
+
+void SettingsDialog::reset() {
+    themeChosen_ = true;
+    look_ = {};
+    layouts_->button(0)->setChecked(true);
+    meters_->setCurrentIndex(0);
+    reduced_->setChecked(false);
+    close_->setChecked(false);
+    if (model_->isEnabled()) model_->setCurrentIndex(0);
+    if (strength_->isEnabled()) strength_->setValue(85);
+    if (echo_->isEnabled()) echo_->setChecked(false);
+    if (modes_->button(0)->isEnabled()) modes_->button(0)->setChecked(true);
+    if (automatic_->isEnabled()) {
+        automatic_->setChecked(false);
+        interval_->setCurrentIndex(interval_->findData(6));
+    }
+    if (previews_->isEnabled()) previews_->setChecked(false);
+    describe();
+    preview();
+}
+
+Preferences SettingsDialog::choices() const {
+    Preferences value = saved_;
+    value.look = look_;
+    value.look.dock = layouts_->checkedId() == 1;
+    value.closeToTray = close_->isChecked();
+    if (input_->isEnabled() && input_->currentIndex() >= 0) value.input = input_->currentData().toString();
+    if (model_->isEnabled()) value.model = model_->currentData().toString();
+    if (strength_->isEnabled()) value.strength = strength_->value();
+    if (echo_->isEnabled()) value.echo = echo_->isChecked();
+    if (modes_->checkedButton()->isEnabled()) value.login = LoginMode(modes_->checkedId());
+    value.updates = {automatic_->isChecked(), previews_->isChecked(), interval_->currentData().toInt()};
+    return value;
+}
+} // namespace vocum

@@ -12,7 +12,7 @@ KF6_INCLUDEDIR ?= $(shell $(PKG_CONFIG) --variable=prefix KF6WindowSystem)/inclu
 engine_relative_path = $(shell realpath -ms --relative-to="$(PREFIX)/bin" "$(LIBEXECDIR)/vocum-engine")
 compile = $(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -I.
 gui_libs = Qt6Widgets Qt6DBus Qt6Svg KF6WindowSystem
-gui_sources = ui/main.cpp ui/autostart.cpp ui/loginportal.cpp ui/brandcredit.cpp ui/brandheader.cpp ui/instance.cpp ui/theme.cpp ui/updates.cpp ui/update_view.cpp
+gui_sources = ui/main.cpp ui/autostart.cpp ui/loginportal.cpp ui/brandcredit.cpp ui/art.cpp ui/panel.cpp ui/preferences.cpp ui/instance.cpp ui/theme.cpp ui/updates.cpp ui/update_view.cpp
 gui_resources = $(BUILD)/qrc_vocum.cpp
 gui_moc = $(BUILD)/moc_loginportal.cpp
 engine_libs = Qt6Core libpipewire-0.3 gstreamer-fft-1.0
@@ -24,7 +24,7 @@ all: $(BUILD)/vocum $(BUILD)/vocum-engine
 $(BUILD):
 	mkdir -p "$@"
 
-$(gui_resources): resources/vocum.qrc $(wildcard resources/*.svg) $(wildcard resources/vocum-ribbon*.png) | $(BUILD)
+$(gui_resources): resources/vocum.qrc resources/skyline.png $(wildcard resources/*.svg) $(wildcard resources/vocum-ribbon*.png) | $(BUILD)
 	"$(RCC)" --name vocum "$<" -o "$@"
 
 $(gui_moc): ui/loginportal.hpp | $(BUILD)
@@ -81,4 +81,4 @@ $(BUILD)/test-playout: tests/playout.cpp audio/routing.cpp audio/routing.hpp | $
 	$(compile) tests/playout.cpp $(shell $(PKG_CONFIG) --cflags --libs libpipewire-0.3) -o "$@"
 
 $(BUILD)/test-panel: Makefile PKGBUILD tests/panel.cpp $(gui_sources) $(gui_resources) $(gui_moc) $(wildcard ui/*.hpp) | $(BUILD)
-	$(compile) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' -DVOCUM_ENGINE_RELATIVE_PATH='"$(engine_relative_path)"' $(shell $(PKG_CONFIG) --cflags $(gui_libs)) -I"$(KF6_INCLUDEDIR)/KDBusAddons" tests/panel.cpp $(filter-out ui/main.cpp,$(gui_sources)) "$(gui_resources)" "$(gui_moc)" $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs)) -lKF6DBusAddons -o "$@"
+	$(compile) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' -DVOCUM_ENGINE_RELATIVE_PATH='"$(engine_relative_path)"' $(shell $(PKG_CONFIG) --cflags $(gui_libs) Qt6Test) -I"$(KF6_INCLUDEDIR)/KDBusAddons" tests/panel.cpp $(filter-out ui/main.cpp,$(gui_sources)) "$(gui_resources)" "$(gui_moc)" $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs) Qt6Test) -lKF6DBusAddons -o "$@"

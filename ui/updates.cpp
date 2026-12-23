@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSocketNotifier>
 #include <QUrl>
 #include <cerrno>
@@ -123,6 +124,29 @@ Updates::~Updates() {
 
 QWidget *Updates::button() const { return button_; }
 void Updates::setTheme(Theme theme) { button_->setTheme(theme); }
+
+UpdatePreferences Updates::preferences() const {
+    return {dialog_->automatic->isChecked(), dialog_->previews->isChecked(), dialog_->interval->currentData().toInt()};
+}
+
+bool Updates::preferencesAvailable() const { return supported_ && !dialog_->installing; }
+bool Updates::channelAvailable() const { return preferencesAvailable() && dialog_->previews->isEnabled(); }
+
+bool Updates::setPreferences(const UpdatePreferences &choices) {
+    const auto previous = preferences();
+    if (choices == previous) return true;
+    const bool channelChanged = choices.previews != previous.previews;
+    const int interval = dialog_->interval->findData(choices.interval);
+    // A scheduled check may have started while Settings was open. Do not
+    // discard its in-flight response or change channels underneath it.
+    if (!preferencesAvailable() || interval < 0 || (channelChanged && !channelAvailable())) return false;
+    const QSignalBlocker a(dialog_->automatic), b(dialog_->previews), c(dialog_->interval);
+    dialog_->automatic->setChecked(choices.automatic);
+    dialog_->previews->setChecked(choices.previews);
+    dialog_->interval->setCurrentIndex(interval);
+    savePreferences(channelChanged);
+    return true;
+}
 
 void Updates::setFiltering(bool active) {
     if (active == filtering_) return;
