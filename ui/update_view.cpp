@@ -1,4 +1,5 @@
 #include "update_view.hpp"
+#include "art.hpp"
 #include "theme.hpp"
 
 #include <QApplication>
@@ -143,12 +144,25 @@ QPushButton *action(const QString &text, const char *name) {
     return button;
 }
 
+// The update dialog lives as long as the panel. Draw the current theme
+// and Developer highlight even if they changed after this dialog was built.
+class UpdateMark final : public QWidget {
+public:
+    explicit UpdateMark(QWidget *owner) : QWidget(owner) {
+        setObjectName("updateMark");
+        setFixedSize(52, 40);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        paintMark(painter, QRectF(rect()).adjusted(1, 4, -1, -4), currentStyle());
+    }
+};
+
 QLabel *heading(QVBoxLayout *layout, QWidget *owner, const QString &text) {
     auto *row = new QHBoxLayout;
     row->setSpacing(12);
-    auto *icon = new QLabel;
-    icon->setPixmap(owner->windowIcon().pixmap(QSize(40, 40), owner->devicePixelRatioF()));
-    row->addWidget(icon, 0, Qt::AlignVCenter);
+    row->addWidget(new UpdateMark(owner), 0, Qt::AlignVCenter);
     auto *title = line(text, "updateTitle");
     auto font = title->font();
     font.setWeight(QFont::Bold);

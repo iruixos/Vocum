@@ -71,6 +71,7 @@ class Beta(unittest.TestCase):
         self.assertEqual("beta-1.3.0-4", release_tag("1.3.0beta4"))
         self.assertEqual("beta-1.3.0-5", release_tag("1.3.0beta5"))
         self.assertEqual("beta-1.3.0-6", release_tag("1.3.0beta6"))
+        self.assertEqual("beta-1.3.0-7", release_tag("1.3.0beta7"))
         self.assertEqual("beta-1.3.0-10", release_tag("1.3.0beta10"))
         self.assertEqual("beta-1.3.0-1-r2", release_tag("1.3.0beta1", 2))
         self.assertEqual("release-1.2.4", release_tag("1.2.4"))
@@ -109,6 +110,9 @@ class Beta(unittest.TestCase):
             "engine/training/temporal/echo_guard.py",
             "engine/VOICE.md",
             "resources/preview-voice.png",
+            "resources/preview-gpu.png",
+            "resources/preview-compatibility.png",
+            "resources/cachyos.svg",
             "resources/preview-aero.png",
             "resources/preview-aero-dock.png",
             "resources/preview-aero-settings.png",

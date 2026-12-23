@@ -309,7 +309,7 @@ class AudioToggle final : public QCheckBox {
         const auto w = echo_   ? qMax(fm.horizontalAdvance("Speaker echo  Off") + 67,
                                       fm.horizontalAdvance("Paused while listening") + 37)
                        : dock_ ? 43
-                               : fm.horizontalAdvance("Listening") + 55;
+                               : qMax(fm.horizontalAdvance("Raw input"), fm.horizontalAdvance("Listening")) + 55;
         return {w, qMax(43, fm.height() * 2 + 7)};
     }
     QSize minimumSizeHint() const override { return sizeHint(); }
@@ -331,7 +331,7 @@ class AudioToggle final : public QCheckBox {
             const auto x = dock_ ? (width() - 20) / 2 : 13;
             glyph(Glyph::Listen, ink).paint(&p, QRect(x, y - 10, 20, 20));
             if (!dock_)
-                p.drawText(rect().adjusted(37, 0, -6, 0), Qt::AlignCenter, checked ? "Listening" : "Listen");
+                p.drawText(rect().adjusted(37, 0, -6, 0), Qt::AlignCenter, checked ? accessibleDescription() : "Listen");
             return;
         }
         const int center = !isEnabled() && checked ? y - 9 : y;
@@ -892,7 +892,7 @@ void Panel::setState(const QString &state, const QString &action, const QString 
     input->setToolTip(input->currentIndex() < 0
                           ? input->placeholderText()
                           : Qt::convertFromPlainText(input->currentText() +
-                                                     (input->isEnabled() ? "" : "\nStop filtering to change the microphone.")));
+                                                     (input->isEnabled() ? "" : "\nStop filtering or listening to change the microphone.")));
     updateAction();
 }
 

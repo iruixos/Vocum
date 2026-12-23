@@ -180,6 +180,27 @@ struct AudioOutput {
     }
 };
 
+// The raw and filtered signals can differ in phase and by as much as
+// 24 dB of manual trim. Crossfade only on a live headphone source change,
+// using the current block. Neither input nor virtual-mic samples are edited.
+struct HeadphoneMix {
+    std::optional<bool> previous;
+    std::array<float, frame_size> fade{};
+
+    const float* select(const float* input, const float* filtered, bool raw) {
+        const float* next = raw ? input : filtered;
+        const bool switching = previous && *previous != raw;
+        previous = raw;
+        if (!switching) return next;
+        const float* from = raw ? filtered : input;
+        for (size_t i = 0; i < frame_size; ++i) {
+            const float t = float(i) / (frame_size - 1);
+            fade[i] = (1.f - t) * from[i] + t * next[i];
+        }
+        return fade.data();
+    }
+};
+
 struct MonitorUpdate {
     bool enabled;
     std::string error;
@@ -347,9 +368,9 @@ public:
         captured.pop(input, frame_size);
         return reference && pw_stream_get_state(reference, nullptr) == PW_STREAM_STATE_STREAMING;
     }
-    void submit(const float* samples) {
-        output.push(samples);
-        monitor.push(samples);
+    void submit(const float* filtered, const float* input, bool raw) {
+        output.push(filtered);
+        if (monitor.stream) monitor.push(headphones.select(input, filtered, raw));
     }
     Clock::time_point last_input = Clock::now();
 
@@ -386,7 +407,7 @@ public:
             }
         } else if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED ||
                    Clock::now() - monitor_wait_start >= std::chrono::seconds(5)) {
-            std::string message = "Could not play the filtered microphone. Check your audio output and try again.";
+            std::string message = "Could not play the microphone. Check your audio output and try again.";
             if (detail && *detail) message += std::string(" ") + detail;
             close_monitor();
             return MonitorUpdate{false, std::move(message)};
@@ -439,6 +460,7 @@ private:
         pw_stream_destroy(monitor.stream);
         monitor.stream = nullptr;
         monitor.reset();
+        headphones.previous.reset();
         monitor_announced = false;
     }
     void notify() { pw_thread_loop_signal(loop, false); }
@@ -587,6 +609,7 @@ private:
     Queue played;
     bool waiting_for_playback = false;
     AudioOutput output, monitor;
+    HeadphoneMix headphones;
     spa_hook core_hook{}, registry_hook{}, capture_hook{}, output_hook{}, monitor_hook{}, reference_hook{};
     int sync_seq = 0;
     bool started = false, synced = false, input_received = false, monitor_announced = false;
@@ -676,7 +699,7 @@ int run_audio(const std::string& input_id, const std::function<void(const float*
         guard.unlock();
         process(input.data(), echo ? playback.data() : nullptr, output.data());
         guard.lock();
-        session.submit(output.data());
+        session.submit(output.data(), input.data(), monitor.raw.load(std::memory_order_relaxed));
     }
     return session.underruns();
 }

@@ -92,7 +92,7 @@ void VoiceProcessor::limit(float* output) {
 }
 
 VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* output, VoiceSettings options,
-                                    float echoDominance) {
+                                    float echoDominance, int strength) {
     const float echo = previousEcho; // The previous hop is the one being emitted.
     previousEcho = echoDominance;
     if (!options.enabled() && !previous.enabled()) {
@@ -116,7 +116,7 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
     if (detect) {
         const auto input = activity.analyze(frame, classic);
         result.probability = silent ? 0.f : Activity::probability(input);
-        // Use the unblended mask, independent of the suppression slider.
+        // Keep speech detection and AGC decisions independent of the dry mix.
         // Non-impulsive onsets with strong mask support get a short lead-in.
         const float retained = input[24];
         onset =
@@ -158,12 +158,21 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
     const float from = previous.volumeDb ? amplitude(previous.volumeDb) : 1.f;
     const float to = options.volumeDb ? amplitude(options.volumeDb) : 1.f;
     const float volumeStep = (to - from) / hop;
+    // At lower suppression, let the user hear the room between words too.
+    // At the normal 85% and above Automatic still closes fully. Never
+    // weaken a manually set threshold or add dry audio around echo removal.
+    const float floor = options.sensitivity == Sensitivity::Automatic
+        ? std::clamp(1.f - float(strength) / VoiceSettings::fullGateStrength, 0.f, 1.f) : 0.f;
+    const float floorStep = (floor - previousFloor) / hop;
     for (int i = 0; i < hop; ++i) {
         if (i < ramp) gain += step;
         envelope = result.open ? std::min(1.f, envelope + 1.f / 72) : std::max(0.f, envelope - 1.f / 2880);
-        output[i] *= gain * envelope * envelope * (3.f - 2.f * envelope);
+        const float gated = gain * envelope * envelope * (3.f - 2.f * envelope);
+        const float minimum = previousFloor + (i + 1) * floorStep;
+        output[i] *= gated + minimum * (gain - gated);
         output[i] *= from + (i + 1) * volumeStep;
     }
+    previousFloor = floor;
     result.gain = appliedDb = nextGain;
     if (options.autoGain || options.volumeDb > 0 || previous.volumeDb > 0 || previous.autoGain) {
         limit(output);

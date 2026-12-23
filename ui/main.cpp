@@ -62,6 +62,7 @@ QString errorDetail(const QByteArray &log, const QString &fallback) {
 }
 
 enum class Mode { Idle, Starting, Running, Stopping };
+enum class FollowUp { None, FilterAndListen, PreviewFiltered };
 
 class VocumWindow : public QWidget {
   public:
@@ -127,6 +128,10 @@ class VocumWindow : public QWidget {
             cancelLoginStart();
             if (mode_ == Mode::Idle)
                 startFilter();
+            else if (listenOnly_ && mode_ == Mode::Running && !dialog_) {
+                followUp_ = FollowUp::FilterAndListen;
+                stopFilter();
+            }
             else
                 stopFilter();
         });
@@ -147,7 +152,15 @@ class VocumWindow : public QWidget {
             settings_.setValue("strength", value);
             if (mode_ == Mode::Running) command({{"strength", value}});
         });
-        connect(panel_->monitor, &QCheckBox::clicked, this, &VocumWindow::requestMonitor);
+        connect(panel_->monitor, &QCheckBox::clicked, this, [this](bool enabled) {
+            cancelLoginStart();
+            if (mode_ == Mode::Idle && enabled)
+                startFilter(true, true);
+            else if (listenOnly_ && !enabled)
+                stopFilter();
+            else
+                requestMonitor(enabled, false);
+        });
         connect(panel_->hideButton, &QPushButton::clicked, this, [this] {
             if (hasTray())
                 hide();
@@ -173,6 +186,11 @@ class VocumWindow : public QWidget {
     ~VocumWindow() override {
         // The helper also tears down its PipeWire objects when stdin closes.
         disconnect(&search_, nullptr, this, nullptr);
+        disconnect(&gpuSearch_, nullptr, this, nullptr);
+        if (gpuSearch_.state() != QProcess::NotRunning) {
+            gpuSearch_.kill();
+            gpuSearch_.waitForFinished(500);
+        }
         disconnect(&worker_, nullptr, this, nullptr);
         if (search_.state() != QProcess::NotRunning) {
             search_.kill();
@@ -320,7 +338,7 @@ class VocumWindow : public QWidget {
     }
 
     void sendAudioChanges(const vocum::AudioSettings &before, const vocum::AudioSettings &value) {
-        if (mode_ != Mode::Running) return;
+        if (mode_ != Mode::Running || inputOnly_) return;
         QJsonObject changed;
         if (before.model != value.model) changed.insert("model", value.model);
         if (before.strength != value.strength) changed.insert("strength", value.strength);
@@ -344,25 +362,34 @@ class VocumWindow : public QWidget {
         syncListening();
     }
 
-    void requestMonitor(bool enabled) {
+    void requestMonitor(bool enabled, bool raw) {
         if (mode_ != Mode::Running) return;
         panel_->monitor->setChecked(enabled);
+        QJsonObject request{{"monitor", enabled}};
+        if (monitorRaw_ != raw) request.insert("monitorRaw", raw);
+        monitorRaw_ = raw;
         monitorPending_ = true;
         monitorMessage_.clear();
         monitorTimer_.start(8000);
-        command({{"monitor", enabled}});
+        command(request);
         renderState();
     }
 
-    void listenInSettings(bool enabled) {
-        if (listenOnly_) {
-            if (!enabled) stopFilter();
-        } else if (mode_ == Mode::Idle && enabled) {
+    void listenInSettings(bool enabled, bool raw) {
+        if (mode_ == Mode::Idle && enabled) {
             cancelLoginStart();
-            startFilter(true);
+            startFilter(true, raw);
+        } else if (listenOnly_ && !enabled) {
+            followUp_ = FollowUp::None;
+            stopFilter();
+        } else if (inputOnly_ && !raw && mode_ == Mode::Running) {
+            // A cold raw preview has no CUDA context. Replace that private
+            // stream only after its lock and all of its nodes are gone.
+            followUp_ = FollowUp::PreviewFiltered;
+            stopFilter();
         } else if (mode_ == Mode::Running && !monitorPending_) {
             listeningEdited_ = true;
-            requestMonitor(enabled);
+            requestMonitor(enabled, raw);
         }
         syncListening();
     }
@@ -380,12 +407,15 @@ class VocumWindow : public QWidget {
         else if (mode_ == Mode::Starting) message = "Opening the microphone…";
         else if (mode_ == Mode::Stopping) message = "Releasing the microphone…";
         else if (monitorPending_) message = "Switching headphone playback…";
-        else if (listening) message = listenOnly_ ? "Headphone preview only. Closing settings stops listening."
+        else if (listening && monitorRaw_)
+            message = listenOnly_ ? "Raw microphone in headphones only. Choose Filtered to compare."
+                                  : "You hear raw input. Your call still receives Vocum’s filtered output.";
+        else if (listening) message = listenOnly_ ? "Filtered preview only. Closing settings stops listening."
                                                   : "Your call hears changes live. Echo cancellation pauses while listening.";
         else if (!available) message = scanning_ ? "Looking for microphones…" : "Choose a microphone to listen.";
         else message = running ? "Your call hears changes live. Save to keep them. Listen with headphones."
                                : "Use headphones to preview your voice. Save to keep your changes.";
-        dialog_->syncListen(listening, available, message);
+        dialog_->syncListen(listening, available, monitorRaw_, message);
     }
 
     void openSettings() {
@@ -400,8 +430,10 @@ class VocumWindow : public QWidget {
         saved.look = look_;
         saved.closeToTray = closeToTray_;
         saved.input = panel_->input->currentData().toString();
+        saved.gpu = settings_.value("processingGpu").toString();
         saved.audio = currentAudio();
         listeningBeforeSettings_ = panel_->monitor->isChecked();
+        rawBeforeSettings_ = monitorRaw_;
         listeningEdited_ = false;
         saved.login = vocum::loginMode();
         saved.updates = updates_->preferences();
@@ -418,18 +450,25 @@ class VocumWindow : public QWidget {
                 discover();
             },
             [this](const vocum::AudioSettings &value) { applyAudio(value); },
-            [this](bool enabled) { listenInSettings(enabled); });
+            [this](bool enabled, bool raw) { listenInSettings(enabled, raw); },
+            [this] {
+                if (gpuSearch_.state() == QProcess::NotRunning) {
+                    gpuTimer_.start(8000);
+                    gpuSearch_.start(enginePath(), {"--list-gpus"});
+                }
+            });
         syncDialog();
         dialog_->setAttribute(Qt::WA_DeleteOnClose);
         connect(dialog_, &QDialog::finished, this, [this, saved](int result) {
             auto *closed = dialog_;
             dialog_ = nullptr;
-            if (listenOnly_) stopFilter();
+            if (followUp_ == FollowUp::PreviewFiltered) followUp_ = FollowUp::None;
+            if (listenOnly_ && !panelPreview_) stopFilter();
             if (result != QDialog::Accepted) {
                 applyAudio(saved.audio);
                 if (listeningEdited_ && !listenOnly_ && mode_ == Mode::Running &&
-                    panel_->monitor->isChecked() != listeningBeforeSettings_)
-                    requestMonitor(listeningBeforeSettings_);
+                    (panel_->monitor->isChecked() != listeningBeforeSettings_ || monitorRaw_ != rawBeforeSettings_))
+                    requestMonitor(listeningBeforeSettings_, rawBeforeSettings_);
                 return applyLook(look_);
             }
             saveSettings(saved, closed->choices(), closed->themeChosen());
@@ -461,6 +500,7 @@ class VocumWindow : public QWidget {
         applyLook(look_);
         if (resizePanel) fitLayout();
         if (mode_ == Mode::Idle || listenOnly_) {
+            if (value.gpu != old.gpu) settings_.setValue("processingGpu", value.gpu);
             const int input = panel_->input->findData(value.input);
             if (!scanning_ && input >= 0 && value.input != old.input) {
                 panel_->input->setCurrentIndex(input);
@@ -567,6 +607,22 @@ class VocumWindow : public QWidget {
             // is on. Close the whole graph instead of showing a false state.
             if (mode_ == Mode::Running && monitorPending_)
                 failSession("Listening could not be confirmed. Filtering stopped. Check your audio output and try again.");
+        });
+        // A slow or missing driver must not hold up microphone discovery.
+        gpuTimer_.setSingleShot(true);
+        connect(&gpuTimer_, &QTimer::timeout, this, [this] { gpuSearch_.kill(); });
+        connect(&gpuSearch_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) {
+                gpuTimer_.stop();
+                if (dialog_) dialog_->setGpus({});
+            }
+        });
+        connect(&gpuSearch_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+            gpuTimer_.stop();
+            const auto data = QJsonDocument::fromJson(gpuSearch_.readAllStandardOutput()).object();
+            gpuSearch_.readAllStandardError();
+            if (dialog_) dialog_->setGpus(!code && status == QProcess::NormalExit
+                                          ? data.value("gpus").toArray() : QJsonArray{});
         });
         searchTimer_.setSingleShot(true);
         connect(&searchTimer_, &QTimer::timeout, this, [this] {
@@ -717,11 +773,15 @@ class VocumWindow : public QWidget {
         search_.start(enginePath(), {"--list"});
     }
 
-    void startFilter(bool listenOnly = false) {
-        if (scanning_ || mode_ != Mode::Idle || (listenOnly && !dialog_)) return;
-        const QString source = listenOnly ? dialog_->selectedInput() : panel_->input->currentData().toString();
+    void startFilter(bool listenOnly = false, bool raw = false, bool listenOnStart = false) {
+        if (scanning_ || mode_ != Mode::Idle || (listenOnly && !raw && !dialog_)) return;
+        const bool draft = listenOnly && dialog_;
+        const QString source = draft ? dialog_->selectedInput() : panel_->input->currentData().toString();
         if (source.isEmpty() || panel_->input->findData(source) < 0) return;
         listenOnly_ = listenOnly;
+        panelPreview_ = listenOnly && !draft;
+        inputOnly_ = monitorRaw_ = listenOnly && raw;
+        listenOnStart_ = listenOnly || listenOnStart;
         issue_.clear();
         workerLog_.clear();
         gpu_.clear();
@@ -735,6 +795,9 @@ class VocumWindow : public QWidget {
             args << "--voice" << QString::fromUtf8(QJsonDocument(vocum::voiceOptions(voice_)).toJson(QJsonDocument::Compact));
         if (listenOnly_) args.append("--listen-only");
         else if (panel_->echo->isChecked()) args.append("--echo");
+        const auto gpu = draft ? dialog_->selectedGpu() : settings_.value("processingGpu").toString();
+        if (!gpu.isEmpty()) args << "--gpu" << gpu;
+        if (inputOnly_) args = {"--input", source, "--listen-input"};
         workerTimer_.start(30000);
         worker_.start(enginePath(), args);
     }
@@ -782,8 +845,8 @@ class VocumWindow : public QWidget {
                 sendAudioChanges(startingAudio_, currentAudio());
                 workerTimer_.start(12000);
                 gpu_ = evt.value("gpu").toString();
-                if (listenOnly_) requestMonitor(true);
-                else settings_.setValue("input", panel_->input->currentData());
+                if (listenOnStart_) requestMonitor(true, inputOnly_);
+                if (!listenOnly_) settings_.setValue("input", panel_->input->currentData());
                 renderState();
             } else if (type == "monitor" && mode_ == Mode::Running && evt.value("enabled").isBool()) {
                 // Closing Settings can reverse an in-flight monitor request.
@@ -810,7 +873,7 @@ class VocumWindow : public QWidget {
                     updateEchoState();
                 }
                 panel_->setLevels(std::clamp(evt.value("input").toDouble(), 0., 1.),
-                                  std::clamp(evt.value("output").toDouble(), 0., 1.));
+                                  inputOnly_ ? 0. : std::clamp(evt.value("output").toDouble(), 0., 1.));
                 voiceLevels_ = evt;
                 if (dialog_) dialog_->setVoiceLevels(voiceLevels_);
             }
@@ -831,6 +894,9 @@ class VocumWindow : public QWidget {
     }
 
     void endSession() {
+        const auto followUp = followUp_;
+        followUp_ = FollowUp::None;
+        inputOnly_ = panelPreview_ = monitorRaw_ = listenOnStart_ = false;
         listenOnly_ = listeningBeforeSettings_ = listeningEdited_ = false;
         playbackConnected_ = false;
         workerTimer_.stop();
@@ -847,6 +913,10 @@ class VocumWindow : public QWidget {
             QCoreApplication::exit(updateExit_);
         else if (quitAfterStop_)
             QCoreApplication::exit(0);
+        else if (issue_.isEmpty() && followUp == FollowUp::FilterAndListen)
+            startFilter(false, false, true);
+        else if (issue_.isEmpty() && followUp == FollowUp::PreviewFiltered && dialog_)
+            startFilter(true);
         else if (!isVisible() && !issue_.isEmpty())
             showPanel();
     }
@@ -860,7 +930,14 @@ class VocumWindow : public QWidget {
         panel_->echo->setEnabled(idle || mode_ == Mode::Running);
         updateEchoState();
         panel_->strength->setEnabled(idle || mode_ == Mode::Running);
-        panel_->monitor->setEnabled(mode_ == Mode::Running && !monitorPending_);
+        panel_->monitor->setEnabled(idle ? panel_->input->currentIndex() >= 0 && !scanning_
+                                        : mode_ == Mode::Running && !monitorPending_);
+        const bool raw = idle || (monitorRaw_ && panel_->monitor->isChecked());
+        panel_->monitor->setAccessibleName(raw ? "Listen to raw microphone" : "Listen to filtered microphone");
+        panel_->monitor->setAccessibleDescription(panel_->monitor->isChecked()
+                                                  ? (raw && !listenOnly_ ? "Raw input" : "Listening") : "");
+        panel_->monitor->setToolTip(raw ? "Listen to the original microphone. Use headphones to avoid feedback."
+                                        : "Listen to the filtered microphone. Use headphones to avoid feedback.");
         panel_->start->setEnabled(mode_ != Mode::Stopping &&
                                   (!idle || (panel_->input->currentIndex() >= 0 && !scanning_)));
         QString state, button, info;
@@ -875,12 +952,14 @@ class VocumWindow : public QWidget {
         case Mode::Starting:
             state = "Starting";
             button = "Cancel";
-            info = "Opening the microphone and starting CUDA…";
+            info = inputOnly_ ? "Opening the microphone for raw listening…" : "Opening the microphone and starting CUDA…";
             break;
         case Mode::Running:
-            state = listenOnly_ ? "Listening" : "Filtering";
-            button = listenOnly_ ? "Stop listening" : "Stop filtering";
-            info = listenOnly_ ? "Headphone preview only. Vocum Microphone is off."
+            state = inputOnly_ ? "Raw input" : listenOnly_ ? "Listening" : "Filtering";
+            button = panelPreview_ ? "Start filtering" : listenOnly_ ? "Stop listening" : "Stop filtering";
+            info = inputOnly_ ? "Raw input in headphones. Vocum Microphone is off."
+                 : listenOnly_ ? "Headphone preview only. Vocum Microphone is off."
+                 : raw ? "Raw input in headphones. Vocum Microphone stays filtered."
                                : "Select Vocum Microphone in your calling or recording app.";
             if (!gpu_.isEmpty()) info += "\nProcessing on " + gpu_ + ".";
             break;
@@ -912,6 +991,9 @@ class VocumWindow : public QWidget {
     vocum::VoiceSettings voice_;
     vocum::AudioSettings startingAudio_;
     bool applyingAudio_ = false, listenOnly_ = false;
+    bool inputOnly_ = false, panelPreview_ = false, listenOnStart_ = false;
+    bool monitorRaw_ = false, rawBeforeSettings_ = false;
+    FollowUp followUp_ = FollowUp::None;
     bool listeningBeforeSettings_ = false, listeningEdited_ = false;
     QJsonObject voiceLevels_;
     vocum::Panel *panel_;
@@ -924,8 +1006,8 @@ class VocumWindow : public QWidget {
     QTimer trayCheck_;
     QSystemTrayIcon *tray_ = nullptr;
     QAction *trayStop_ = nullptr;
-    QProcess search_, worker_;
-    QTimer searchTimer_, stopTimer_, workerTimer_, monitorTimer_;
+    QProcess search_, gpuSearch_, worker_;
+    QTimer searchTimer_, gpuTimer_, stopTimer_, workerTimer_, monitorTimer_;
     QTimer loginRetry_;
     QElapsedTimer loginWait_;
     bool loginPending_;
@@ -940,30 +1022,36 @@ class VocumWindow : public QWidget {
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc == 2) {
-        const auto flag = QByteArray(argv[1]);
+    const QByteArray flag = argc > 1 ? argv[1] : "";
+    const bool namedGpu = argc == 4 && (flag == "--check" || flag == "--check-classic") && QByteArray(argv[2]) == "--gpu";
+    if (argc == 2 || namedGpu) {
         if (flag == "--version") {
             std::puts("Vocum " VOCUM_VERSION);
             return 0;
         }
         if (flag == "--help" || flag == "-h") {
             std::puts(
-                "Usage: vocum [--version | --check-runtime | --check | --check-classic | --list-inputs | --login | --login-filter]\n"
+                "Usage: vocum [--version | --check-runtime | --check | --check-classic | --list-inputs | --list-gpus | --login | --login-filter]\n"
                 "Run without arguments to open the microphone control panel.\n"
                 "  --version      Print the Vocum version.\n"
                 "  --check-runtime Verify both executables load and print Qt and PipeWire versions without using audio or CUDA.\n"
-                "  --check        Test Temporal on CUDA without using a microphone.\n"
-                "  --check-classic Test the 1.2.4 noise filter on CUDA.\n"
+                "  --check [--gpu ID]          Test Temporal on CUDA without using a microphone.\n"
+                "  --check-classic [--gpu ID]  Test the 1.2.4 noise filter on CUDA.\n"
                 "  --list-inputs  List available microphone inputs as JSON.\n"
+                "  --list-gpus    List selectable NVIDIA GPUs, local UUIDs and PCI addresses as JSON.\n"
                 "  --login        Open the control panel at login.\n"
                 "  --login-filter Start filtering the saved microphone at login.");
             return 0;
         }
-        if (flag == "--check-runtime" || flag == "--check" || flag == "--check-classic" || flag == "--list-inputs") {
+        if (flag == "--check-runtime" || flag == "--check" || flag == "--check-classic" || flag == "--list-inputs" || flag == "--list-gpus") {
+            const QByteArray id = namedGpu ? argv[3] : "";
             QCoreApplication app(argc, argv);
             const auto path = QFile::encodeName(enginePath());
             const char *action = flag == "--list-inputs" ? "--list" : flag.constData();
-            execl(path.constData(), path.constData(), action, static_cast<char *>(nullptr));
+            if (namedGpu)
+                execl(path.constData(), path.constData(), action, "--gpu", id.constData(), static_cast<char *>(nullptr));
+            else
+                execl(path.constData(), path.constData(), action, static_cast<char *>(nullptr));
             std::fprintf(stderr, "Could not start %s: %s\n", path.constData(), std::strerror(errno));
             return 1;
         }

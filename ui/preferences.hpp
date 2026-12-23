@@ -10,6 +10,7 @@
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
+class QJsonArray;
 class QJsonObject;
 class QLabel;
 class QPushButton;
@@ -30,6 +31,7 @@ struct AudioSettings {
 struct Preferences {
     Appearance look;
     QString input;
+    QString gpu;
     AudioSettings audio;
     bool closeToTray = false;
     LoginMode login = LoginMode::Off;
@@ -43,17 +45,20 @@ class SettingsDialog final : public AeroDialog {
   public:
     SettingsDialog(QWidget *parent, Preferences saved, Updates &updates,
                    std::function<void(const Appearance &)> preview, std::function<void()> refresh,
-                   std::function<void(const AudioSettings &)> previewAudio, std::function<void(bool)> listen);
+                   std::function<void(const AudioSettings &)> previewAudio, std::function<void(bool, bool)> listen,
+                   std::function<void()> scanGpus);
     void syncSession(const Panel &panel, bool scanning, bool loginBusy, bool trayAvailable, const QString &gpu);
-    void syncListen(bool listening, bool available, const QString &message);
+    void syncListen(bool listening, bool available, bool raw, const QString &message);
     QString selectedInput() const;
+    QString selectedGpu() const;
+    void setGpus(const QJsonArray &devices);
     void setVoiceLevels(const QJsonObject &levels);
     Preferences choices() const;
     bool themeChosen() const { return themeChosen_; }
     bool openUpdates() const { return openUpdates_; }
 
   private:
-    enum Page { AppearancePage, Themes, Microphone, Voice, Startup, UpdatePage, About };
+    enum Page { AppearancePage, Themes, Microphone, Voice, Startup, UpdatePage, Compatibility, About };
     QVBoxLayout *page(Page index, const QString &summary);
     void buildAppearance();
     void buildThemes();
@@ -64,6 +69,7 @@ class SettingsDialog final : public AeroDialog {
     void audioChanged(bool send = true);
     void buildStartup();
     void buildUpdates();
+    void buildCompatibility();
     void buildAbout();
     void reset();
     void preview();
@@ -77,11 +83,14 @@ class SettingsDialog final : public AeroDialog {
     std::function<void(const Appearance &)> preview_;
     std::function<void()> refresh_;
     std::function<void(const AudioSettings &)> previewAudio_;
-    std::function<void(bool)> listen_;
+    std::function<void(bool, bool)> listen_;
+    std::function<void()> scanGpus_;
     QButtonGroup *navigation_, *layouts_, *themes_, *modes_;
     QStackedWidget *stack_;
     QLabel *name_, *device_, *audioLock_, *trayHint_, *gpu_, *percentage_, *logo_;
-    QComboBox *meters_, *input_, *model_, *interval_;
+    QComboBox *meters_, *input_, *gpuChoice_, *model_, *interval_, *listenSource_;
+    QLabel *gpuHint_, *credits_, *boostWarning_;
+    bool gpuScanStarted_ = false;
     QCheckBox *reduced_, *echo_, *close_, *automatic_, *previews_;
     QSlider *strength_;
     QComboBox *sensitivity_;

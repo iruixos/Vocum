@@ -14,7 +14,7 @@ struct VoiceLevels {
 class VoiceProcessor {
 public:
     VoiceLevels process(VoiceFrame frame, bool classic, float* output, VoiceSettings options,
-                        float echoDominance = 0.f);
+                        float echoDominance = 0.f, int strength = VoiceSettings::fullGateStrength);
 
 private:
     void highPass(float* output, bool enabled);
@@ -27,7 +27,7 @@ private:
     double z1 = 0, z2 = 0;
     float background = -72, envelope = 0, gainDb = 0, speechPower = 0, headroom = 1;
     int hold = 0, confidence = 0, speakingFor = 0, quietFor = 0;
-    float previousEcho = 0, appliedDb = 0;
+    float previousEcho = 0, appliedDb = 0, previousFloor = 0;
 };
 
 }

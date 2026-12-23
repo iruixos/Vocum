@@ -134,10 +134,11 @@ $(BUILD)/test-voice: tests/voice.cpp $(voice_sources) engine/spectrum.cpp $(voic
 	$(compile) $(filter %.cpp,$^) $(reference_libs) $(shell $(PKG_CONFIG) --cflags --libs Qt6Core) -o "$@"
 
 .PHONY: test
-test: $(BUILD)/test-echo $(BUILD)/test-voice $(BUILD)/test-playout $(BUILD)/temporal-reference $(BUILD)/test-panel
+test: $(BUILD)/test-echo $(BUILD)/test-voice $(BUILD)/test-playout $(BUILD)/temporal-reference $(BUILD)/test-panel $(BUILD)/vocum-engine
 	$(BUILD)/test-echo
 	$(BUILD)/test-voice
 	$(BUILD)/test-playout
+	python3 -B tests/gpus.py $(BUILD)/vocum-engine
 	python3 -B tests/panel.py $(BUILD)/test-panel
 	python3 -B engine/training/check_filter.py $(BUILD)/temporal-reference
 	python3 -B -m unittest discover -s tests

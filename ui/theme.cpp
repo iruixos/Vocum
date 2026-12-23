@@ -116,7 +116,7 @@ QString styleSheet(const ThemeSpec &s) {
         QFrame#rule { background: @soft; border: 0px; }
         QLabel#muted, QLabel#status, QLabel#description, QLabel#vocumMeaning { color: @muted; }
         QLabel#percentage { color: @focus; font-weight: bold; }
-        QLabel#voiceWarning { color: @warning; font-weight: bold; }
+        QLabel#voiceWarning, QLabel#boostWarning { color: @warning; font-weight: bold; }
         QLabel#audioIssue { color: @warning; }
         QLabel#section { font-weight: bold; }
         QCheckBox, QRadioButton { spacing: 9px; padding: 3px 0; }

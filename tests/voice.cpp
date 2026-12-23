@@ -23,9 +23,9 @@ struct Fixture {
     Spectrum spectrum;
     Gains mask{};
     Block input{}, output{};
-    VoiceLevels tick(VoiceSettings options, float echo = 0.f) {
+    VoiceLevels tick(VoiceSettings options, float echo = 0.f, int strength = 85) {
         spectrum.analyze(input.data());
-        return processor.process(spectrum.view(mask), false, output.data(), options, echo);
+        return processor.process(spectrum.view(mask), false, output.data(), options, echo, strength);
     }
     void voiced(float a) {
         // Synthetic harmonics and a speech-like mask. Recordings are tested
@@ -69,7 +69,7 @@ void testOptions() {
     for (auto bad :
          {QJsonObject{{"sensitivity", "always"}}, QJsonObject{{"threshold", -73}},
           QJsonObject{{"threshold", -19}}, QJsonObject{{"target", -30}}, QJsonObject{{"target", -15}},
-          QJsonObject{{"volumeDb", -25}}, QJsonObject{{"volumeDb", 13}}, QJsonObject{{"volumeDb", false}},
+          QJsonObject{{"volumeDb", -25}}, QJsonObject{{"volumeDb", 25}}, QJsonObject{{"volumeDb", false}},
           QJsonObject{{"volumeDb", 1.5}}, QJsonObject{{"volumeDb", "0"}}, QJsonObject{{"volumeDb", QJsonValue::Null}},
           QJsonObject{{"target", -22.5}}, QJsonObject{{"lowCut", 1}}, QJsonObject{{"autoGain", "false"}}}) {
         auto o = voiceOptions(automatic);
@@ -132,6 +132,26 @@ float tone(int hz) {
     return 10 * std::log10(power / (20 * hop * .005));
 }
 
+void testSuppression() {
+    Fixture f;
+    f.input.fill(.01f);
+    auto measure = [&](int amount, Sensitivity sensitivity = Sensitivity::Automatic) {
+        VoiceSettings settings{sensitivity};
+        settings.threshold = -20;
+        for (int i = 0; i < 18; ++i) {
+            f.output = f.input;
+            f.tick(settings, 0, amount);
+        }
+        return f.peak();
+    };
+    const float high = measure(100), normal = measure(85);
+    const float halfway = measure(50), low = measure(25), zero = measure(0);
+    expect(high == 0 && normal == 0 && halfway > normal && low > halfway && low < zero &&
+           std::abs(zero - .01f) < 1e-7f, "automatic room attenuation follows suppression down to zero");
+    expect(measure(0, Sensitivity::Manual) == 0, "0% never defeats a manual threshold");
+    expect(measure(0) > .0099f && measure(85) == 0, "automatic depth recovers on a live return to 85%");
+}
+
 void testVolume() {
     Fixture f;
     VoiceSettings v;
@@ -140,18 +160,18 @@ void testVolume() {
     f.tick(v);
     bool smooth = true;
     float prev = f.output.back();
-    for (int db : {12, -24, 6, -6, 0}) {
+    for (int db : {12, -24, 6, -6, 24, -24, 0}) {
         v.volumeDb = db;
         f.output = f.input;
         f.tick(v);
         for (float x : f.output) {
-            smooth &= std::abs(x - prev) < .00035f;
+            smooth &= std::abs(x - prev) < .00133f;
             prev = x;
         }
         smooth &= std::abs(prev - .04f * std::pow(10.f, db / 20.f)) < 1e-6f;
     }
     expect(smooth, "volume reaches both extremes and unity smoothly within a hop");
-    v.volumeDb = 12;
+    v.volumeDb = 24;
     f.output.fill(.8f);
     const auto peak = f.tick(v);
     expect(peak.limiting && f.peak() <= .88001f, "boost limits peaks with automatic gain off");
@@ -220,6 +240,7 @@ void testGain() {
 int main() {
     testOptions();
     testManual();
+    testSuppression();
     testVolume();
     testGain();
     expect(tone(20) < -20 && std::abs(tone(200)) < .15, "70 Hz low cut rejects rumble and preserves 200 Hz");

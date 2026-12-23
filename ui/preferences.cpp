@@ -12,6 +12,7 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
@@ -41,7 +42,7 @@ struct Section {
 constexpr Section sections[] = {{"Appearance", Glyph::Palette}, {"Themes", Glyph::Swatch},
                                 {"Microphone", Glyph::Mic},     {"Voice & Filter", Glyph::Waveform},
                                 {"Startup", Glyph::Power},      {"Updates", Glyph::Update},
-                                {"About", Glyph::Info}};
+                                {"Compatibility", Glyph::Check}, {"About", Glyph::Info}};
 
 QLabel *label(const QString &text, const char *name = "muted") {
     auto *l = new QLabel(text);
@@ -351,10 +352,11 @@ class VoiceMeter final : public QWidget {
 
 SettingsDialog::SettingsDialog(QWidget *parent, Preferences saved, Updates &updates,
                                std::function<void(const Appearance &)> preview, std::function<void()> refresh,
-                               std::function<void(const AudioSettings &)> previewAudio, std::function<void(bool)> listen)
+                               std::function<void(const AudioSettings &)> previewAudio, std::function<void(bool, bool)> listen,
+                               std::function<void()> scanGpus)
     : AeroDialog(parent), saved_(std::move(saved)), look_(saved_.look), updates_(updates),
       preview_(std::move(preview)), refresh_(std::move(refresh)), previewAudio_(std::move(previewAudio)),
-      listen_(std::move(listen)) {
+      listen_(std::move(listen)), scanGpus_(std::move(scanGpus)) {
     setObjectName("vocumSettings");
     setWindowTitle("Vocum Beta settings");
     setModal(true);
@@ -412,6 +414,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, Preferences saved, Updates &upda
     buildVoice();
     buildStartup();
     buildUpdates();
+    buildCompatibility();
     buildAbout();
     audioChanged(false);
     auto *footer = new QFrame;
@@ -539,7 +542,7 @@ void SettingsDialog::buildThemes() {
 }
 
 void SettingsDialog::buildMicrophone() {
-    auto *column = page(Microphone, "Choose your microphone and see where to send the filtered audio.");
+    auto *column = page(Microphone, "Choose your input and processing GPU. Save to use them next time.");
     audioLock_ = label("Stop filtering in the main window to change your microphone.");
     column->addWidget(audioLock_);
     auto *source = card(column);
@@ -552,39 +555,104 @@ void SettingsDialog::buildMicrophone() {
     inputs->addWidget(input_, 1);
     refreshButton_ = action("Refresh", "refreshInputs");
     inputs->addWidget(refreshButton_);
-    connect(refreshButton_, &QPushButton::clicked, this, [this] { refresh_(); });
+    connect(refreshButton_, &QPushButton::clicked, this, [this] {
+        refresh_();
+        gpuHint_->setText("Looking for compatible NVIDIA GPUs…");
+        scanGpus_();
+    });
     source->addWidget(label("Select the physical microphone you speak into."));
+    auto *processing = card(column);
+    processing->addWidget(label("NVIDIA processing GPU", "section"));
+    gpuChoice_ = combo("NVIDIA processing GPU", "processingGpu");
+    gpuChoice_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    gpuChoice_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    gpuChoice_->addItem("Automatic", QString());
+    if (!saved_.gpu.isEmpty()) {
+        gpuChoice_->addItem("Saved GPU · checking availability…", saved_.gpu);
+        gpuChoice_->setCurrentIndex(1);
+    }
+    processing->addWidget(gpuChoice_);
+    processing->addWidget(gpuHint_ = label("Looking for compatible NVIDIA GPUs…"));
+    connect(gpuChoice_, &QComboBox::currentIndexChanged, this, [this] {
+        gpuChoice_->setToolTip(Qt::convertFromPlainText(gpuChoice_->currentText()));
+        gpuHint_->setText(gpuChoice_->currentIndex() == 0 ? "Automatic uses the first compatible NVIDIA GPU."
+            : gpuChoice_->currentData(Qt::UserRole + 1).toBool()
+                ? "This GPU is unavailable. Select Automatic or reconnect it before filtering."
+                : "Vocum will use this GPU even if the device order changes.");
+    });
     auto *destination = card(column);
     destination->addWidget(label("Vocum Microphone", "section"));
     destination->addWidget(
         label("Once filtering starts, select this virtual microphone in your call, game or recording app."));
-    auto *listen = card(column);
-    listen->addWidget(label("Listening", "section"));
-    listen->addWidget(label("Use headphones to hear your filtered microphone and adjust its volume."));
     auto *voice = action("Open Voice && Filter", "openVoice");
-    listen->addWidget(voice, 0, Qt::AlignLeft);
+    destination->addWidget(voice, 0, Qt::AlignLeft);
     connect(voice, &QPushButton::clicked, this, [this] { select(Voice); });
     connect(input_, &QComboBox::currentIndexChanged, this, [this] {
         describe();
         // A missing saved mic can be replaced in this dialog before Save.
-        if (input_->isEnabled()) listenButton_->setEnabled(input_->currentIndex() >= 0);
+        if (input_->isEnabled()) {
+            listenButton_->setEnabled(input_->currentIndex() >= 0);
+            listenSource_->setEnabled(input_->currentIndex() >= 0);
+        }
     });
+}
+
+QString SettingsDialog::selectedGpu() const { return gpuChoice_->currentData().toString(); }
+
+void SettingsDialog::setGpus(const QJsonArray &devices) {
+    const auto preferred = selectedGpu();
+    QHash<QString, int> occurrences, addresses;
+    for (const auto &entry : devices) {
+        ++occurrences[entry.toObject().value("id").toString()];
+        ++addresses[entry.toObject().value("bus").toString()];
+    }
+    gpuChoice_->clear();
+    gpuChoice_->addItem("Automatic", QString());
+    for (const auto &entry : devices) {
+        const auto gpu = entry.toObject();
+        const auto id = gpu.value("id").toString();
+        const auto name = gpu.value("name").toString().trimmed();
+        const auto bus = gpu.value("bus").toString();
+        if (id.isEmpty() || id.contains(QChar::Null) || occurrences[id] != 1 || name.isEmpty()) continue;
+        QString caption = name;
+        if (!bus.isEmpty()) caption += "  ·  PCI " + bus;
+        if (bus.isEmpty() || addresses[bus] > 1) caption += "  ·  " + id.right(8);
+        gpuChoice_->addItem(caption, id);
+    }
+    const int count = gpuChoice_->count() - 1;
+    if (!preferred.isEmpty() && gpuChoice_->findData(preferred) < 0) {
+        gpuChoice_->addItem("Saved GPU · unavailable", preferred);
+        gpuChoice_->setItemData(gpuChoice_->count() - 1, true, Qt::UserRole + 1);
+    }
+    gpuChoice_->setCurrentIndex(gpuChoice_->findData(preferred));
+    if (!count && preferred.isEmpty())
+        gpuHint_->setText("No selectable GPU found. Check your NVIDIA driver. Raw listening still works.");
 }
 
 void SettingsDialog::buildVoice() {
     auto *column = page(Voice, {});
-    column->setSpacing(12);
+    column->setContentsMargins(24, 16, 24, 12);
+    column->setSpacing(10);
     auto *header = row(column);
     header->addWidget(heading(sections[Voice].name), 1);
     auto *calls = action("Use call settings", "callPreset");
     calls->setToolTip("Select automatic sensitivity and gain at −22 dBFS. Keep your volume, filter and echo choices.");
-    header->addWidget(calls);
+    listenSource_ = combo("Headphone source", "listenSource");
+    listenSource_->addItem("Filtered", false);
+    listenSource_->addItem("Raw input", true);
+    listenSource_->setToolTip("Compare the original microphone with Vocum’s output. This only changes your headphones.");
+    header->addWidget(listenSource_);
     listenButton_ = action("Listen", "settingsListen");
     listenButton_->setCheckable(true);
-    listenButton_->setToolTip("Hear the processed microphone through your headphones. Listening pauses speaker echo cancellation.");
+    listenButton_->setToolTip("Use headphones to avoid feedback. Listening pauses speaker echo cancellation.");
     header->addWidget(listenButton_);
     column->addWidget(listenHint_ = label({}, "description"));
-    connect(listenButton_, &QPushButton::toggled, this, [this](bool checked) { listen_(checked); });
+    connect(listenButton_, &QPushButton::toggled, this, [this](bool checked) {
+        listen_(checked, listenSource_->currentData().toBool());
+    });
+    connect(listenSource_, &QComboBox::currentIndexChanged, this, [this] {
+        if (listenButton_->isChecked()) listen_(true, listenSource_->currentData().toBool());
+    });
 
     auto slider = [](const char *id, const char *name, int lo, int hi) {
         auto *s = new QSlider(Qt::Horizontal);
@@ -618,6 +686,9 @@ void SettingsDialog::buildVoice() {
     output->addWidget(outputLevel_ = label({}, "voiceOutputLevel"));
     outputLevel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     outputLevel_->setMinimumWidth(98);
+    boostWarning_ = label("Above +12 dB your voice may distort or be too loud for listeners. Check your level before a call.",
+                          "boostWarning");
+    volumeCard->addWidget(boostWarning_);
 
     auto *filter = audioCard();
     auto *modelRow = row(filter);
@@ -628,7 +699,7 @@ void SettingsDialog::buildVoice() {
     modelRow->addWidget(model_);
     modelRow->addWidget(label("Suppression"));
     strength_ = slider("settingsStrength", "Noise suppression percentage", 0, 100);
-    strength_->setToolTip("Start at 85%. Lower it if quiet syllables disappear.");
+    strength_->setToolTip("0% turns off noise suppression. Volume, gain, rumble, echo and a manual threshold still apply.");
     modelRow->addWidget(strength_, 1);
     modelRow->addWidget(percentage_ = label({}, "percentage"));
     percentage_->setMinimumWidth(48);
@@ -646,6 +717,7 @@ void SettingsDialog::buildVoice() {
     sensitivity_ = combo("Input sensitivity", "voiceSensitivity");
     sensitivity_->addItems({"Always open", "Automatic", "Manual"});
     mode->addWidget(sensitivity_);
+    mode->addWidget(calls);
     gate->addWidget(sensitivityHint_ = label({}));
     auto *manual = row(gate);
     manual->addWidget(opening_ = label({}, "percentage"));
@@ -714,9 +786,13 @@ void SettingsDialog::audioChanged(bool send) {
     const auto value = audio();
     const auto mode = value.voice.sensitivity;
     const bool manual = mode == Sensitivity::Manual;
-    sensitivityHint_->setText(manual ? "Lower the threshold to let quieter speech through."
-        : mode == Sensitivity::Automatic ? "Quiet the gaps between words. Nearby voices may still come through."
-        : "Keep the microphone open through pauses. Noise suppression still applies.");
+    sensitivityHint_->setText(manual ? "A manual threshold can close the mic even at 0% suppression."
+        : mode == Sensitivity::Automatic
+            ? value.strength == 0 ? "At 0% the mic stays open. Gain, volume and other effects still apply."
+              : value.strength < VoiceSettings::fullGateStrength
+                  ? "Below 85% some room sound passes through between words."
+                  : "Quiet the gaps between words. Nearby voices may still come through."
+        : "The mic stays open. At 0% noise suppression is off.");
     opening_->setText(QString("Open at %1 dBFS").arg(threshold_->value()));
     opening_->setVisible(manual);
     threshold_->setVisible(manual);
@@ -725,13 +801,18 @@ void SettingsDialog::audioChanged(bool send) {
     target_->setVisible(autoGain_->isChecked());
     const int volume = volume_->value();
     volumeReset_->setText(QString("%1%2 dB").arg(volume > 0 ? "+" : "").arg(volume));
-    volume_->setAccessibleDescription(volumeReset_->text());
+    const bool high = volume > VoiceSettings::warnVolume;
+    boostWarning_->setVisible(high);
+    volume_->setAccessibleDescription(volumeReset_->text() + (high ? ". " + boostWarning_->text() : QString()));
     describe();
     if (send) previewAudio_(value);
 }
 
-void SettingsDialog::syncListen(bool listening, bool available, const QString &message) {
+void SettingsDialog::syncListen(bool listening, bool available, bool raw, const QString &message) {
     const QSignalBlocker guard(listenButton_);
+    const QSignalBlocker sourceGuard(listenSource_);
+    if (listening) listenSource_->setCurrentIndex(raw ? 1 : 0);
+    listenSource_->setEnabled(available);
     listenButton_->setChecked(listening);
     listenButton_->setEnabled(available);
     listenButton_->setText(listening ? "Stop listening" : "Listen");
@@ -745,19 +826,23 @@ void SettingsDialog::setVoiceLevels(const QJsonObject &levels) {
     const auto db = qRound(levels.value("levelDb").toDouble(-100));
     const auto threshold = qRound(levels.value("thresholdDb").toDouble(-100));
     const auto gain = qRound(levels.value("gainDb").toDouble());
-    const auto peak = levels.value("output").toDouble();
+    const bool rawOnly = levels.value("inputOnly").toBool();
+    const auto peak = rawOnly ? 0. : levels.value("output").toDouble();
     const int outputDb = peak > 0 ? qRound(20 * std::log10(peak)) : -100;
     outputMeter_->showLevel(outputDb, -100, look_.continuous);
-    outputLevel_->setText(!available ? "—" : outputDb <= -100 ? "Silent" : QString("%1 dBFS").arg(outputDb));
+    outputLevel_->setText(!available || rawOnly ? "—" : outputDb <= -100 ? "Silent" : QString("%1 dBFS").arg(outputDb));
     voiceMeter_->showLevel(db, threshold, look_.continuous);
     QStringList details;
     if (available) {
         details << (db <= -100 ? "Silent" : QString("Level %1 dBFS").arg(db));
         if (threshold > -100) {
-            details << (levels.value("gateOpen").toBool() ? "Open" : "Closed");
+            const bool soft = levels.value("softGate").toBool();
+            details << (levels.value("gateOpen").toBool() || (soft && !levels.value("strength").toInt())
+                        ? "Open" : soft ? "Reduced" : "Closed");
             details << QString("Threshold %1 dBFS").arg(threshold);
         }
-        if (autoGain_->isChecked())
+        if (rawOnly) details << "Raw input";
+        else if (autoGain_->isChecked())
             details << QString("Gain %1%2 dB").arg(gain > 0 ? "+" : "").arg(gain);
         if (levels.value("limiting").toBool()) details << "Limiting";
     } else details << "Listen or start filtering to see the live level.";
@@ -842,6 +927,65 @@ void SettingsDialog::buildUpdates() {
     column->addWidget(label("Vocum verifies each download and waits for you to restart and install."));
 }
 
+void SettingsDialog::buildCompatibility() {
+    auto *column = page(Compatibility, {});
+    column->setContentsMargins(24, 16, 24, 12);
+    column->setSpacing(10);
+    auto *feature = row(card(column));
+    auto *mark = new QLabel;
+    mark->setObjectName("cachyosLogo");
+    mark->setAccessibleName("CachyOS logo");
+    mark->setPixmap(QIcon(":/vocum/cachyos.svg").pixmap(QSize(46, 46), devicePixelRatioF()));
+    feature->setSpacing(18);
+    feature->addWidget(mark);
+    auto *credit = new QVBoxLayout;
+    credit->setSpacing(5);
+    auto *built = label("Built & tested on CachyOS", "section");
+    auto titleFont = built->font();
+    titleFont.setPixelSize(17);
+    built->setFont(titleFont);
+    credit->addWidget(built);
+    credit->addWidget(label("Logo © CachyOS project. Vocum is an independent app."));
+    feature->addLayout(credit, 1);
+
+    auto *desktop = card(column);
+    desktop->addWidget(label("Bundled AppImage · Linux x86-64", "section"));
+    desktop->addWidget(label("Use glibc 2.39+, OpenGL, PipeWire and WirePlumber. For filtering, use an NVIDIA "
+                             "driver and a CUDA GPU (compute capability 5.2+)."));
+    auto *matrix = new QGridLayout;
+    matrix->setHorizontalSpacing(20);
+    matrix->setVerticalSpacing(7);
+    matrix->setColumnStretch(1, 1);
+    auto add = [matrix](int line, const QString &name, const QString &details) {
+        auto *distro = label(name, "section");
+        distro->setWordWrap(false);
+        matrix->addWidget(distro, line, 0, Qt::AlignTop);
+        matrix->addWidget(label(details), line, 1);
+    };
+    add(0, "Debian", "13 · AppImage build environment");
+    add(1, "Ubuntu", "24.04 LTS, 26.04 LTS and 26.10");
+    add(2, "Fedora", "44 and 45");
+    add(3, "Arch Linux", "Rolling release");
+    desktop->addLayout(matrix);
+    desktop->addWidget(label("Library checks ran in isolated environments."));
+
+    auto *targets = card(column);
+    targets->addWidget(label("Additional compatibility targets", "section"));
+    targets->addWidget(label("Linux Mint 22.x (Ubuntu 24.04 base) and Bazzite (Desktop Mode) still need testing on native installations."));
+    auto *support = row(column);
+    auto link = [this, support](const char *caption, const char *name, const char *address) {
+        auto *button = action(caption, name);
+        const QUrl url(address);
+        button->setToolTip(url.toString());
+        connect(button, &QPushButton::clicked, this, [this, url] {
+            if (!QDesktopServices::openUrl(url)) QMessageBox::information(this, "Vocum", url.toString());
+        });
+        support->addWidget(button);
+    };
+    link("Vocum wiki ↗", "openWiki", "https://vocum.app/wiki/");
+    link("Open a GitHub issue ↗", "openIssue", "https://github.com/iruixos/Vocum/issues/new");
+}
+
 void SettingsDialog::buildAbout() {
     auto *column = page(About, {});
     column->setContentsMargins(24, 16, 24, 12);
@@ -886,13 +1030,20 @@ void SettingsDialog::buildAbout() {
         if (!QDesktopServices::openUrl(QUrl("https://github.com/iruixos/Vocum")))
             QMessageBox::information(this, "Vocum on GitHub", "https://github.com/iruixos/Vocum");
     });
-    project->addWidget(
-        label("Speaker echo cancellation builds on work by Zazen9. The Developer uses Axi design by darkharasho."));
+    credits_ = label({}, "projectCredits");
+    credits_->setTextFormat(Qt::RichText);
+    credits_->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    credits_->setOpenExternalLinks(true);
+    project->addWidget(credits_);
 }
 
 void SettingsDialog::select(Page index) {
     stack_->setCurrentIndex(index);
     navigation_->button(index)->setChecked(true);
+    if (index == Microphone && !gpuScanStarted_) {
+        gpuScanStarted_ = true;
+        scanGpus_();
+    }
     const auto &s = currentStyle();
     for (int i = 0; i < int(std::size(sections)); ++i) {
         const auto ink = s.id == Theme::Aero ? (i == index ? s.hotInk : QColor(Qt::white))
@@ -915,12 +1066,13 @@ void SettingsDialog::syncSession(const Panel &panel, bool scanning, bool loginBu
         inputLoaded_ = true;
     }
     input_->setEnabled(source.isEnabled());
+    gpuChoice_->setEnabled(panel.refresh->isEnabled());
     refreshButton_->setEnabled(panel.refresh->isEnabled());
     refreshButton_->setText(scanning ? "Scanning…" : "Refresh");
     audioLock_->setVisible(!panel.refresh->isEnabled() || (!scanning && !source.count()));
     audioLock_->setText(scanning ? "Looking for microphones…"
                         : !source.count() ? "No microphones found. Connect a microphone and refresh."
-                                          : "Stop filtering or listening to change your microphone.");
+                                          : "Stop filtering or listening to change the microphone or GPU.");
     for (auto *button : modes_->buttons())
         button->setEnabled(!scanning && !loginBusy);
     trayHint_->setText(trayAvailable ? "Click × to hide Vocum and keep filtering. Open it from the tray or choose "
@@ -955,6 +1107,11 @@ void SettingsDialog::preview() {
     preview_(look_);
     const auto &s = currentStyle();
     name_->setText(s.name);
+    credits_->setText(QString("Speaker echo cancellation builds on work by "
+                              "<a style='color:%1' href='https://github.com/Zazen9/'>Zazen9</a>.<br>"
+                              "The Developer uses Axi design by "
+                              "<a style='color:%1' href='https://github.com/darkharasho/'>darkharasho</a>.")
+                          .arg(s.hotInk.name()));
     themes_->button(int(s.id))->setChecked(true);
     highlightRow_->setVisible(s.developer());
     QString caption = "Custom";
@@ -991,6 +1148,7 @@ void SettingsDialog::reset() {
     look_ = {};
     layouts_->button(0)->setChecked(true);
     meters_->setCurrentIndex(0);
+    if (gpuChoice_->isEnabled()) gpuChoice_->setCurrentIndex(0);
     reduced_->setChecked(false);
     close_->setChecked(false);
     setAudio({});
@@ -1011,6 +1169,7 @@ Preferences SettingsDialog::choices() const {
     value.look.dock = layouts_->checkedId() == 1;
     value.closeToTray = close_->isChecked();
     if (input_->currentIndex() >= 0) value.input = selectedInput();
+    value.gpu = selectedGpu();
     value.audio = audio();
     if (modes_->checkedButton()->isEnabled()) value.login = LoginMode(modes_->checkedId());
     value.updates = {automatic_->isChecked(), previews_->isChecked(), interval_->currentData().toInt()};

@@ -1,0 +1,41 @@
+"""Exercise the shipping helper against two identical simulated GPUs and an unsupported card."""
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+
+
+def check(engine, directory):
+    def run(*args, error=None, **switches):
+        env = dict(PATH=os.defpath, HOME=directory, LD_LIBRARY_PATH=directory, **switches)
+        result = subprocess.run([engine, *args], env=env, capture_output=True, text=True, timeout=10)
+        row = json.loads(result.stdout)
+        if error:
+            assert result.returncode == 1 and row["event"] == "error" and error in row["message"], row
+        else:
+            assert result.returncode == 0, row
+            return row["gpus"]
+
+    cards = run("--list-gpus")
+    assert len(cards) == 2 and cards[0]["name"] == cards[1]["name"]
+    assert cards[0]["bus"] != cards[1]["bus"] and cards[0]["id"] != cards[1]["id"]
+    assert run("--list-gpus", REVERSE="1") == cards[::-1]
+    run("--check", error="opened first card")
+    run("--check", REVERSE="1", error="opened second card")
+    for model in ("--check", "--check-classic"):
+        run(model, "--gpu", cards[1]["id"], error="opened second card")
+        run(model, "--gpu", cards[1]["id"], REVERSE="1", error="opened second card")
+        run(model, "--gpu", cards[1]["id"], REMOVE="1", error="unavailable")
+        run(model, "--gpu", cards[0]["id"], DUPLICATE="1", error="unavailable")
+        run(model, "--gpu", "unknown", error="unavailable")
+    print("PASS CUDA discovery, order changes, both models, unavailable, duplicate and unsupported GPUs")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="vocum-gpu-test-") as scratch:
+        subprocess.run([*shlex.split(os.getenv("CXX", "c++")), "-std=c++20", "-shared", "-fPIC",
+                        Path(__file__).with_name("gpu_driver.cpp"), "-o", Path(scratch)/"libcuda.so.1"], check=True)
+        check(Path(sys.argv[1]).resolve(), scratch)

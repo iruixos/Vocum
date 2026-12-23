@@ -18,6 +18,7 @@ namespace {
 // Load the system's 64-bit CUDA driver at runtime so the panel can launch independently.
 using DevicePtr = std::uint64_t;
 using Handle = void*;
+struct DeviceUuid { unsigned char bytes[16]; };
 
 class Driver {
     void* library = nullptr;
@@ -41,6 +42,9 @@ public:
             device = symbol<decltype(device)>("cuDeviceGet");
             name = symbol<decltype(name)>("cuDeviceGetName");
             attribute = symbol<decltype(attribute)>("cuDeviceGetAttribute");
+            uuid = reinterpret_cast<decltype(uuid)>(dlsym(library, "cuDeviceGetUuid_v2"));
+            if (!uuid) uuid = reinterpret_cast<decltype(uuid)>(dlsym(library, "cuDeviceGetUuid"));
+            busId = reinterpret_cast<decltype(busId)>(dlsym(library, "cuDeviceGetPCIBusId"));
             create = symbol<decltype(create)>("cuCtxCreate_v2");
             destroy = symbol<decltype(destroy)>("cuCtxDestroy_v2");
             load = symbol<decltype(load)>("cuModuleLoadData");
@@ -61,6 +65,8 @@ public:
     int (*device)(int*,int);
     int (*name)(char*,int,int);
     int (*attribute)(int*,int,int);
+    int (*uuid)(DeviceUuid*,int);
+    int (*busId)(char*,int,int);
     int (*create)(Handle*,unsigned,int);
     int (*destroy)(Handle);
     int (*load)(Handle*,const void*);
@@ -69,6 +75,36 @@ public:
     int (*upload)(DevicePtr,const void*,std::size_t);
     int (*download)(void*,DevicePtr,std::size_t);
     int (*launch)(Handle,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,Handle,void**,void**);
+
+    std::vector<Gpu> devices() const {
+        check(init(0), "Initializing CUDA (check nvidia-smi and the kernel driver)");
+        int n = 0;
+        check(count(&n), "Counting CUDA devices");
+        std::vector<Gpu> result;
+        for (int i = 0; i < n; ++i) {
+            int handle, major, minor;
+            if (device(&handle, i) || attribute(&major, 75, handle) || attribute(&minor, 76, handle)
+                || major * 10 + minor < 52) continue;
+            char model[256]{}, bus[32]{};
+            if (name(model, sizeof(model), handle)) continue;
+            if (!busId || busId(bus, sizeof(bus), handle)) bus[0] = 0;
+            // Driver order can change between enumeration and launch. Keep
+            // unidentified cards available only to the automatic selection.
+            std::string id;
+            DeviceUuid value{};
+            if (uuid && !uuid(&value, handle)) {
+                constexpr char hex[] = "0123456789abcdef";
+                id = "GPU-";
+                for (int j = 0; j < 16; ++j) {
+                    if (j == 4 || j == 6 || j == 8 || j == 10) id += '-';
+                    id += hex[value.bytes[j] >> 4];
+                    id += hex[value.bytes[j] & 15];
+                }
+            }
+            result.push_back({id, model, bus, handle});
+        }
+        return result;
+    }
 
     void check(int result, const char* operation) const {
         if (result == 0) return;
@@ -79,6 +115,8 @@ public:
     }
 };
 }
+
+std::vector<Gpu> listGpus() { return Driver{}.devices(); }
 
 struct Denoiser::Impl {
     Model model;
@@ -101,21 +139,17 @@ struct Denoiser::Impl {
         if (context) driver.destroy(context);
     }
 
-    void initialize(bool switchable) {
-        driver.check(driver.init(0), "Initializing CUDA (check nvidia-smi and the kernel driver)");
-        int count = 0;
-        driver.check(driver.count(&count), "Counting CUDA devices");
-        for (int i=0; i<count; ++i) {
-            int device, major, minor;
-            driver.check(driver.device(&device, i), "Selecting GPU");
-            driver.check(driver.attribute(&major,75,device), "Reading GPU compute capability");
-            driver.check(driver.attribute(&minor,76,device), "Reading GPU compute capability");
-            if (major*10+minor < 52) continue;
-            char name[256]{};
-            driver.check(driver.name(name,sizeof(name),device), "Reading GPU name");
+    void initialize(bool switchable, const std::string& gpuId) {
+        const auto cards = driver.devices();
+        if (!gpuId.empty() && std::count_if(cards.begin(), cards.end(),
+               [&](const Gpu& gpu) { return gpu.id == gpuId; }) != 1)
+            throw std::runtime_error("The selected NVIDIA GPU is unavailable. Choose another GPU or Automatic in Settings → Microphone.");
+        for (const auto& gpu : cards) {
+            if (!gpuId.empty() && gpu.id != gpuId) continue;
             // Blocking waits keep the audio worker from busy-spinning on the CPU.
-            driver.check(driver.create(&context,4,device), "Opening GPU context");
-            deviceName = name;
+            driver.check(driver.create(&context,4,gpu.device), "Opening GPU context");
+            deviceName = gpu.name;
+            if (cards.size() > 1 && !gpu.bus.empty()) deviceName += " · PCI " + gpu.bus;
             break;
         }
         if (!context) throw std::runtime_error("No available NVIDIA CUDA GPU with compute capability 5.2 or newer.");
@@ -198,8 +232,8 @@ struct Denoiser::Impl {
     }
 };
 
-Denoiser::Denoiser(Model model, bool switchable) : impl(std::make_unique<Impl>(model)) {
-    impl->initialize(switchable);
+Denoiser::Denoiser(Model model, bool switchable, const std::string& gpuId) : impl(std::make_unique<Impl>(model)) {
+    impl->initialize(switchable, gpuId);
 }
 Denoiser::~Denoiser() = default;
 std::string Denoiser::gpuName() const { return impl->deviceName; }

@@ -73,6 +73,17 @@ def live_controls(engine, run, command, wait):
              "Leaked preview audio node")
         return stats["underruns"]
 
+    proc = run(engine, "--input", "vocum.test.source", "--listen-input",
+               stdin=sp.PIPE, stdout=sp.PIPE, bufsize=0)
+    assert event(proc, "ready")["gpu"] == ""
+    change(monitor=True, echo=True, strength=100, monitorRaw=False)
+    assert event(proc, "monitor")["enabled"]
+    raw = levels(strength=0, inputOnly=True, monitorRaw=True)
+    assert raw["input"] > .01 and raw["output"] == raw["input"]
+    assert not {"vocum.microphone", "vocum.echo-reference"} & graph().keys()
+    stop()
+    print("PASS raw Listen starts without a GPU context and never publishes or taps playback", flush=True)
+
     proc = launch("--listen-only")
     change(monitor=True, echo=True)
     assert event(proc, "monitor")["enabled"]
@@ -85,30 +96,38 @@ def live_controls(engine, run, command, wait):
     proc = launch()
     original = graph()["vocum.microphone"]
     v = dict(sensitivity="open", threshold=-48, lowCut=False, autoGain=False, target=-22)
-    for db, model in ((12, "classic"), (-24, "temporal"), (-6, "classic"), (0, "temporal")):
+    for db, model in ((24, "classic"), (-24, "temporal"), (-6, "classic"), (0, "temporal")):
         change(voice=dict(v, volumeDb=db), model=model)
         levels(model=model, volumeDb=db)
         # Discard the peak window spanning the live change and the gain ramp.
         event(proc, "levels")
         peak = levels(model=model, volumeDb=db)["output"]
         assert abs(20 * math.log10(peak / .04) - db) < .15, (db, model, peak)
-    change(voice=dict(v, volumeDb=13), model="bad", echo="bad")
+    change(voice=dict(v, volumeDb=25), model="bad", echo="bad")
     for _ in range(2):
         row = event(proc, "levels")
         assert row["model"] == "temporal" and row["volumeDb"] == 0
+    for percent in (0, 50, 85, 100, 0):
+        change(strength=percent)
+        levels(strength=percent)
+        assert graph()["vocum.microphone"] == original
     for _ in range(3):
         change(echo=True, strength=85)
         wait(lambda: "vocum.echo-reference" in graph(), "Live echo missing")
         change(monitor=True)
         assert event(proc, "monitor")["enabled"]
         wait(lambda: "vocum.echo-reference" not in graph(), "Listening left echo enabled")
+        for raw in (True, False):
+            change(monitorRaw=raw)
+            levels(monitorRaw=raw, strength=85)
+            assert graph()["vocum.microphone"] == original
         change(monitor=False)
         assert not event(proc, "monitor")["enabled"]
         wait(lambda: "vocum.echo-reference" in graph(), "Echo did not resume")
         change(echo=False)
         wait(lambda: "vocum.echo-reference" not in graph(), "Live echo did not stop")
         assert graph()["vocum.microphone"] == original
-    print("PASS live volume +12/-24/-6/0 dB, both models, echo and Listen on one virtual mic.",
+    print("PASS live volume +24/-24/-6/0 dB, both models, echo and Listen on one virtual mic.",
           "Underruns", stop(), flush=True)
 
 

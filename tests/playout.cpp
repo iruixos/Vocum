@@ -1,5 +1,6 @@
 // Exercise the actual callback code without connecting to a sound server.
 #include "../audio/routing.cpp"
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -91,6 +92,23 @@ void checkChunks() {
 }
 
 int main() {
+    HeadphoneMix mix;
+    std::array<float, frame_size> raw{}, filtered{};
+    raw.fill(-.8f);
+    filtered.fill(.8f);
+    require(mix.select(raw.data(), filtered.data(), true) == raw.data(), "first raw block was altered");
+    for (bool original : {false, true}) {
+        const float* blended = mix.select(raw.data(), filtered.data(), original);
+        require(blended[0] == (original ? .8f : -.8f) && blended[frame_size - 1] == -blended[0],
+                "source switch must finish in one hop");
+        for (size_t i = 1; i < frame_size; ++i) {
+            require(std::abs(blended[i] - blended[i-1]) < .0034f, "headphone source discontinuity");
+            require(filtered[i] == .8f && raw[i] == -.8f, "headphone switch changed outgoing audio");
+        }
+        require(mix.select(raw.data(), filtered.data(), original) == (original ? raw.data() : filtered.data()),
+                "steady headphone source must stay transparent");
+    }
+    std::puts("PASS isolated, click-free headphone source transitions within one block");
     checkChunks();
     for (size_t period: {64, 96, 128, 192, 240, 256, 320, 441, 480, 512, 960, 1024, 2048, 4096}) {
         for (size_t offset = 0; offset < frame_size; offset += 13) {

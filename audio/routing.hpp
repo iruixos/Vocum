@@ -21,12 +21,14 @@ void check_audio_client();
 struct MonitorControl {
     enum class Request { None, Enable, Disable };
     std::atomic<Request> pending{Request::None};
+    // Only the private headphone branch may switch to the original input.
+    std::atomic_bool raw{false};
     std::function<void(bool enabled, const std::string& error)> changed;
 };
 
 // Processes 480 normalized mono samples at 48 kHz per call, on the calling thread.
 // While cancel_echo is set, playback holds the matching samples sent to the default
-// speakers; otherwise it is null. All streams, including optional filtered playback
+// speakers; otherwise it is null. All streams, including optional headphone playback
 // and the speaker capture, exist only during this call. In listen-only mode
 // the graph never publishes a virtual microphone or taps the speaker sink.
 // Returns the number of virtual microphone underruns during this run.

@@ -14,6 +14,11 @@ import sys, json, time
 from pathlib import Path
 behavior = Path.home() / 'behavior'
 mode = behavior.read_text() if behavior.exists() else ''
+if sys.argv[1:] == ['--list-gpus']:
+    cards = [dict(id="GPU-00000000-0000-0000-0000-00000000000"+str(n),
+                  name="NVIDIA GeForce RTX 5080", bus="0000:0"+str(n)+":00.0") for n in (1,2)]
+    print(json.dumps(dict(gpus=cards[::-1] if mode == 'reverse' else cards[:1] if mode == 'one' else cards)))
+    sys.exit()
 if sys.argv[1:] == ['--list']:
     if mode == 'duplicates':
         print(json.dumps(dict(default='twice', sources=[
@@ -211,6 +216,19 @@ def main():
         assert events.count(restore) == 2, events
         assert dict(voice=dict(voice, volumeDb=-4, lowCut=False), strength=78, echo=True, model="classic") in events
         assert [e["model"] for e in events if "model" in e] == ["classic", "temporal", "classic", "temporal", "classic"]
+        beta.write_text("[General]\n")
+        subprocess.run([image, "--marks"], env=env, check=True, timeout=45)
+        beta.write_text("[General]\n")
+        before = (root / "invocations").read_bytes()
+        offset = len((root / "commands").read_bytes())
+        subprocess.run([image, "--compare"], env=env, check=True, timeout=45)
+        calls = (root / "invocations").read_bytes()[len(before):].splitlines()
+        assert len(calls) == 6, calls
+        assert all(calls[n] == b"--input sample --listen-input" for n in (1,3,5)), calls
+        assert all(calls[n].endswith(b"--gpu GPU-00000000-0000-0000-0000-000000000002") for n in (0,2,4)), calls
+        assert all(b"--listen-only" in calls[n] for n in (0,4)) and b"--listen-only" not in calls[2]
+        changes = [json.loads(s) for s in (root / "commands").read_bytes()[offset:].splitlines()]
+        assert [item["monitorRaw"] for item in changes if "monitorRaw" in item] == [True, False], changes
         assert all(p.read_text() == text for p, text in old.items())
         if args.screenshots:
             args.screenshots.mkdir(exist_ok=True, parents=True)

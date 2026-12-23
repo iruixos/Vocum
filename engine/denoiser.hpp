@@ -3,6 +3,7 @@
 #include "spectrum.hpp"
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vocum {
 
@@ -10,9 +11,15 @@ namespace vocum {
 // 480 mono floating-point samples at 48 kHz. The overlap adds one hop of delay.
 enum class Model { Temporal, Classic };
 
+struct Gpu {
+    std::string id, name, bus;
+    int device; // CUDA handle valid for this driver instance only. Never persist it.
+};
+std::vector<Gpu> listGpus();
+
 class Denoiser {
 public:
-    explicit Denoiser(Model model = Model::Temporal, bool switchable = false);
+    explicit Denoiser(Model model = Model::Temporal, bool switchable = false, const std::string& gpuId = {});
     ~Denoiser();
     Denoiser(const Denoiser&) = delete;
     Denoiser& operator=(const Denoiser&) = delete;

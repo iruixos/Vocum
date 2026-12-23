@@ -123,7 +123,12 @@ Updates::~Updates() {
 }
 
 QWidget *Updates::button() const { return button_; }
-void Updates::setTheme(Theme theme) { button_->setTheme(theme); }
+void Updates::setTheme(Theme theme) {
+    button_->setTheme(theme);
+    const auto icon = button_->window()->windowIcon();
+    if (dialog_->windowIcon().cacheKey() != icon.cacheKey()) dialog_->setWindowIcon(icon);
+    dialog_->update();
+}
 
 UpdatePreferences Updates::preferences() const {
     return {dialog_->automatic->isChecked(), dialog_->previews->isChecked(), dialog_->interval->currentData().toInt()};

@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
         VoiceLevels v;
         for (size_t i = 0; i < voices.size(); ++i) {
             auto output = base;
-            v = voices[i].process(denoiser.frame(), classic, output.data(), modes[i], dominance);
+            v = voices[i].process(denoiser.frame(), classic, output.data(), modes[i], dominance, percent);
             if (std::fwrite(output.data(), sizeof(float), hop, stdout) != hop) return 1;
         }
         const float row[] = {v.probability, float(v.open),     v.level,  v.threshold,

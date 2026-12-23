@@ -3,12 +3,15 @@
 #define main vocum_gui_main
 #include "../ui/main.cpp"
 #undef main
+#include "../ui/art.hpp"
+#include "../ui/update_view.hpp"
 #include <QAbstractItemView>
 #include <QDesktopServices>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
 #include <QScrollBar>
+#include <QStackedWidget>
 #include <QTest>
 #include <QTextBrowser>
 #include <QUrl>
@@ -77,6 +80,21 @@ void testLinks(QWidget *panel) {
         check(links.last == QUrl("https://en.wiktionary.org/wiki/vox#Latin"), "Latin Wiktionary entry");
         press(panel, "openRepository");
         check(links.last == QUrl("https://github.com/iruixos/Vocum"), "project repository");
+        auto *credits = get<QLabel>(panel, "projectCredits");
+        check(credits->openExternalLinks() && credits->textInteractionFlags().testFlag(Qt::LinksAccessibleByKeyboard),
+              "accessible GitHub links");
+        credits->setFocus();
+        for (const auto &profile : {"Zazen9", "darkharasho"}) {
+            const QString url = QString("https://github.com/%1/").arg(profile);
+            check(credits->text().contains("href='" + url + "'>" + profile + "</a>"), "correct GitHub credits");
+        }
+        press(panel, "navCompatibility");
+        check(!get<QLabel>(panel, "cachyosLogo")->pixmap().isNull(), "CachyOS logo loaded");
+        press(panel, "openWiki");
+        check(links.last == QUrl("https://vocum.app/wiki/"), "website wiki link");
+        press(panel, "openIssue");
+        check(links.last == QUrl("https://github.com/iruixos/Vocum/issues/new"), "new issue link");
+        press(panel, "navAbout");
     }
     QDesktopServices::unsetUrlHandler("https");
 }
@@ -246,6 +264,181 @@ void testAero(VocumWindow &window, bool blur) {
                    : "PASS fully opaque Aero fallback, switching, cancel, hide and Dock");
 }
 
+void testMarks(VocumWindow &window) {
+    auto *updates = get<QDialog>(&window, "vocumUpdates");
+    auto image = [](QWidget *owner) {
+        auto *mark = get<QWidget>(owner, "updateMark");
+        const qreal scale = mark->devicePixelRatioF();
+        QImage result(mark->size() * scale, QImage::Format_ARGB32_Premultiplied);
+        result.setDevicePixelRatio(scale);
+        result.fill(Qt::transparent);
+        QPainter actual(&result);
+        mark->render(&actual, {}, {}, QWidget::DrawChildren);
+        actual.end();
+        QImage expected(result.size(), result.format());
+        expected.setDevicePixelRatio(scale);
+        expected.fill(Qt::transparent);
+        QPainter p(&expected);
+        paintMark(p, QRectF(mark->rect()).adjusted(1, 4, -1, -4), currentStyle());
+        p.end();
+        if (result != expected) {
+            int diff = 0, maxDifference = 0;
+            for (int y = 0; y < result.height(); ++y)
+                for (int i = 0; i < result.width() * 4; ++i) {
+                    const int delta = std::abs(int(result.constScanLine(y)[i]) - int(expected.constScanLine(y)[i]));
+                    if (delta) ++diff;
+                    maxDifference = std::max(maxDifference, delta);
+                }
+            std::fprintf(stderr, "%s DPR %.2f: %d colour differences, max %d\n",
+                         currentStyle().name, scale, diff, maxDifference);
+        }
+        check(result == expected, "updater and panel draw the same theme mark");
+        return result;
+    };
+    QList<QImage> seen;
+    for (const auto &style : themeList()) {
+        auto *d = settings(window);
+        press(d, "navThemes");
+        press(d, "theme-" + themeSlug(style.id));
+        for (const auto &page : {"Compatibility", "About", "Voice"}) {
+            press(d, QString("nav") + page);
+            auto *area = qobject_cast<QScrollArea *>(d->findChild<QStackedWidget *>()->currentWidget());
+            check(area && area->horizontalScrollBar()->maximum() == 0, "settings fit horizontally");
+            if (d->width() >= 776 && d->height() >= 650 && QString(page) != "Voice") {
+                if (area->verticalScrollBar()->maximum())
+                    std::fprintf(stderr, "scroll %s %s: %d px\n", style.name, page, area->verticalScrollBar()->maximum());
+                check(area->verticalScrollBar()->maximum() == 0, "About and Compatibility fit at default size");
+            }
+            if (style.id == Theme::Aero || style.developer())
+                grab(d, themeSlug(style.id) + "-" + QString(page).toLower());
+        }
+        press(d, "saveSettings");
+        updates->show();
+        settle();
+        const auto mark = image(updates);
+        check(!seen.contains(mark), "update mark follows theme changes on a reused dialog");
+        seen.append(mark);
+        grab(updates, "updates-" + themeSlug(style.id));
+        updates->close();
+        for (const auto &result : {"updated", "restored"}) {
+            auto *confirmation = updateResult(&window, VOCUM_VERSION, result);
+            check(image(confirmation) == mark, "result mark matches update window");
+            delete confirmation;
+        }
+    }
+    auto *d = settings(window);
+    press(d, "navThemes");
+    press(d, "theme-the-developer");
+    testPicker(d, true);
+    press(d, "saveSettings");
+    check(!seen.contains(image(updates)), "Developer custom highlight updates logo");
+    std::puts("PASS reused update dialog and confirmation marks in all 8 themes, highlight and page fit");
+}
+
+void testCompare(VocumWindow &window) {
+    auto *mic = get<QComboBox>(&window, "inputMicrophone");
+    auto *monitor = get<QCheckBox>(&window, "monitorOutput");
+    auto *primary = get<QPushButton>(&window, "primary");
+    auto waitListen = [&] {
+        check(QTest::qWaitFor([&] { return monitor->isChecked() && monitor->isEnabled(); }), "listening started");
+    };
+    auto idle = [&] {
+        check(QTest::qWaitFor([&] { return mic->isEnabled() && !monitor->isChecked(); }), "standby restored");
+    };
+    auto behavior = [](const char *mode) {
+        QFile config(QDir::homePath() + "/behavior");
+        check(config.open(QFile::WriteOnly), "GPU test behavior");
+        config.write(mode);
+    };
+    auto chooser = [&](const char *mode) {
+        behavior(mode);
+        auto *d = settings(window);
+        press(d, "navMicrophone");
+        auto *choice = get<QComboBox>(d, "processingGpu");
+        check(QTest::qWaitFor([&] { return choice->count() == 3; }), "loaded devices or saved fallback");
+        return d;
+    };
+    auto *d = chooser("");
+    auto *choice = get<QComboBox>(d, "processingGpu");
+    check(choice->currentIndex() == 0 && choice->itemText(1) != choice->itemText(2), "automatic, distinct PCI IDs");
+    choice->setCurrentIndex(2);
+    const auto id = choice->currentData().toString();
+    grab(d, "settings-gpu");
+    press(d, "cancelSettings");
+    check(!QSettings().contains("processingGpu"), "cancelled GPU selection");
+    d = chooser("");
+    get<QComboBox>(d, "processingGpu")->setCurrentIndex(2);
+    press(d, "openVoice");
+    auto *volume = get<QSlider>(d, "voiceVolume");
+    auto *warning = get<QLabel>(d, "boostWarning");
+    volume->setValue(12);
+    check(!warning->isVisible(), "no boost warning at 12");
+    volume->setValue(13);
+    check(warning->isVisible(), "first boost warning at 13");
+    QTest::keyClick(volume, Qt::Key_End);
+    check(volume->value() == 24 && warning->isVisible(), "+24 dB ceiling");
+    press(d, "callPreset");
+    grab(d, "settings-boost");
+    press(d, "resetVolume");
+    check(!warning->isVisible(), "boost warning clears");
+    press(d, "settingsListen");
+    waitListen();
+    check(!get<QComboBox>(d, "processingGpu")->isEnabled(), "processing card locked during a preview");
+    press(d, "saveSettings");
+    idle();
+    check(QSettings().value("processingGpu").toString() == id, "saved selected GPU");
+    d = chooser("reverse");
+    choice = get<QComboBox>(d, "processingGpu");
+    check(choice->currentIndex() == 1 && choice->currentData() == id, "GPU survives reordered cards");
+    press(d, "cancelSettings");
+    d = chooser("one");
+    choice = get<QComboBox>(d, "processingGpu");
+    check(choice->currentData() == id && choice->currentText().contains("unavailable"), "missing selection visible");
+    press(d, "saveSettings");
+    check(QSettings().value("processingGpu").toString() == id, "unavailable choice retained");
+    behavior("");
+    check(monitor->isEnabled(), "raw button enabled while idle");
+    monitor->click();
+    waitListen();
+    check(!mic->isEnabled() && primary->text().contains("Start filtering"), "raw input, filter off");
+    grab(&window, "raw-input");
+    d = settings(window);
+    press(d, "navVoice");
+    check(get<QComboBox>(d, "listenSource")->currentData().toBool(), "raw selection synced");
+    press(d, "cancelSettings");
+    waitListen();
+    primary->click();
+    waitListen();
+    check(primary->text().contains("Stop filtering"), "switch to virtual mic while listening");
+    d = settings(window);
+    press(d, "navVoice");
+    auto *source = get<QComboBox>(d, "listenSource");
+    check(!source->currentData().toBool(), "filtering starts with processed monitoring");
+    source->setCurrentIndex(1);
+    waitListen();
+    grab(d, "raw-during-call");
+    press(d, "cancelSettings");
+    waitListen();
+    primary->click();
+    idle();
+    d = settings(window);
+    press(d, "navVoice");
+    source = get<QComboBox>(d, "listenSource");
+    source->setCurrentIndex(1);
+    press(d, "settingsListen");
+    waitListen();
+    source->setCurrentIndex(0);
+    waitListen();
+    check(!source->currentData().toBool(), "cold raw preview switched to filtered preview");
+    press(d, "cancelSettings");
+    idle();
+    monitor->click();
+    waitListen();
+    monitor->click();
+    idle();
+    std::puts("PASS raw panel and Settings, filtered handoff, headphone source rollback, GPU drafts and +24 dB warnings");
+}
+
 void testPreview(VocumWindow &window) {
     auto *monitor = get<QCheckBox>(&window, "monitorOutput");
     auto *mic = get<QComboBox>(&window, "inputMicrophone");
@@ -365,8 +558,10 @@ void testPreview(VocumWindow &window) {
 
 void testSettings(VocumWindow &window) {
     auto *d = settings(window);
-    for (const auto &page : {"Microphone", "Voice", "Startup", "Updates", "About"}) {
+    for (const auto &page : {"Microphone", "Voice", "Startup", "Updates", "Compatibility", "About"}) {
         press(d, QString("nav") + page);
+        if (QString(page) == "Microphone")
+            check(QTest::qWaitFor([&] { return get<QComboBox>(d, "processingGpu")->count() == 3; }), "GPU list");
         grab(d, "settings-" + QString(page).toLower());
     }
     testLinks(d);
@@ -593,7 +788,8 @@ void testDockGeometry(VocumWindow &window) {
     checkDockBounds(window, false);
     window.resize(808, 301);
     checkDockBounds(window, false);
-    check(get(&window, "monitorOutput")->isEnabled() == live, "session preserved across all Dock sizes");
+    check(get(&window, "monitorOutput")->isEnabled() &&
+          get<QComboBox>(&window, "inputMicrophone")->isEnabled() != live, "session preserved across all Dock sizes");
     d = settings(window);
     activate(d);
     press(d, "layoutOrbit");
@@ -684,7 +880,7 @@ int main(int argc, char **argv) {
             };
             auto recovered = [&](const char *reason) {
                 check(QTest::qWaitFor([&] { return !watchdog->isActive() && model->isEnabled() && start->isEnabled(); }), "helper released");
-                check(window.isVisible() && !monitor->isEnabled() && !monitor->isChecked() &&
+                check(window.isVisible() && monitor->isEnabled() && !monitor->isChecked() &&
                           !watchdog->isActive() && !listening->isActive(), "idle state restored");
                 check(message->text().contains(reason) && message->isVisible() == (*reason != 0), reason);
             };
@@ -748,6 +944,12 @@ int main(int argc, char **argv) {
             return;
         }
         check(QTest::qWaitFor([&] { return start->isEnabled(); }), "initial scan");
+        if (scenario == "--compare" || scenario == "--marks") {
+            if (scenario == "--compare") testCompare(window);
+            else testMarks(window);
+            app.quit();
+            return;
+        }
         if (scenario == "--preview") {
             testPreview(window);
             app.quit();

@@ -4,7 +4,9 @@
 
 **Start with Temporal at 85% and Settings → Voice & Filter → Use call settings.** The preset enables automatic sensitivity and gain at −22 dBFS. With headphones on, choose **Listen** and adjust **Microphone volume** while speaking. Stop listening before trying speaker echo cancellation.
 
-**In standby**, Listen opens the selected input and a headphone playback stream. The `--listen-only` worker never creates Vocum Microphone or captures a speaker reference. Closing Settings stops that worker, including during startup.
+**In standby**, Listen on the main panel uses `--listen-input` to capture and play the original device with no CUDA context. Start filtering releases that stream before opening the filtered mic and headphone playback. Listening from **Voice & Filter** creates a private preview. Both the raw helper and the `--listen-only` filter preview omit the virtual mic and speaker reference. Closing Settings ends a preview started there, even during startup.
+
+**Raw input** comes directly from the capture block. During filtering the worker sends the processed block to Vocum Microphone and independently chooses the original or processed block for headphones. Changing sources blends the two headphone signals across one existing 10 ms block to reduce clicks. A source switch never substitutes the original block for the virtual mic. Stop listening before assessing echo cancellation.
 
 **While filtering**, your call hears edits immediately. **Save settings** commits them. **Cancel**, Escape or × restores the previous controls and listening state. The app never saves Listen as a startup preference. Beta 5 profiles load with volume at 0 dB.
 
@@ -24,13 +26,17 @@ Capture and the virtual microphone share a PipeWire scheduling group. Listen and
 | Activity and level | Inspect the speech mask before strength blending, the analysis samples and recent history. Measure the filtered signal in dBFS before gain. |
 | Sensitivity | Keep the signal open, open on a manual level, or require speech evidence and a level above the estimated room floor. |
 | Optional automatic gain | Estimate speech level, smooth changes, limit peaks and avoid boosting likely key strikes or speaker playback. The physical input volume stays unchanged. |
-| Microphone volume and peak protection | Adjust the output by −24 to +12 dB after the gate and automatic gain. A change ramps across one 10 ms block. The limiter protects boosted samples. |
+| Microphone volume and peak protection | Adjust the output by −24 to +24 dB after the gate and automatic gain. A change ramps across one 10 ms block. The limiter protects boosted samples. Above +12 dB the interface warns about distortion and listener comfort. |
 
 The UI reports the loudest 10 ms RMS level in each 100 ms interval, the latest gate decision, threshold and gain, plus any limiting during that interval. This can show a peak beside a closed gate. The sensitivity meter shows the filtered signal before gain. The output meter reports the peak after volume and limiting. Both track live edits. A clipping warning uses the original microphone peak. Digital gain cannot restore a clipped microphone signal.
+
+**GPU selection.** The microphone page asks the helper for compatible CUDA devices on demand. Automatic chooses the first compatible device. Explicit choices are matched by the [CUDA device UUID](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__DEVICE.html) on each new session. The [PCI bus address](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html) is a display label. A missing or ambiguous selection blocks filtering until the user selects a different card or Automatic. Closing without saving discards a draft choice.
 
 The worker prepares both CUDA models at startup so it can switch without rebuilding the PipeWire graph. It runs the selected model on each block. Switching clears model history while retaining the overlap between blocks. Echo cancellation opens and releases the playback reference independently.
 
 ### Sensitivity and gain
+
+In Beta 7 the same suppression value drives the spectral blend and the depth of automatic attenuation between words. Let `s` be the percentage. When Automatic detects a gap, the minimum post-filter amplitude multiplier is `max(0, 1 − s/85)`. A slider change ramps over one existing 10 ms hop. The detector still tracks speech independently for gain control. With Automatic, 0% passes the room through and 85–100% retains full closure. The meter distinguishes **Reduced** from **Closed**. Manual keeps its own threshold at every strength. Low cut, volume, echo and automatic gain remain independent. Use the raw headphone source for a direct comparison.
 
 - **Always open** is the default. **Manual** uses a threshold from −72 to −20 dBFS, initially −48. It can pass any loud sound.
 - **Automatic** estimates the background during likely non-speech blocks. The opening level follows it by 8 dB, limited to −68 through −38 dBFS. Activity, impulse and echo evidence also affect the decision. A confident start opens immediately. Ambiguous starts require confirmation.

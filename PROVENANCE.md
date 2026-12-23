@@ -1,6 +1,10 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 6.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 7.
+
+## Beta 7 listening and GPU selection
+
+The original capture and processed output now have separate headphone routing. The automatic sensitivity stage responds to suppression below 85%. The noise models and their training data are unchanged. The GPU selector uses the host CUDA driver. The Compatibility page identifies the Linux build and test desktop with the unmodified [CachyOS website logo](https://github.com/CachyOS/website/blob/11514bee62930a05b2932f97c9626f6e31080d43/src/assets/images/logo.svg). See [licensing and credits](THIRD-PARTY.md#interface).
 
 ## Beta 6 live controls and window icons
 
