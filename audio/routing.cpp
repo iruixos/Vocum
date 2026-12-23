@@ -1,12 +1,15 @@
 #include "routing.hpp"
 
 #include <pipewire/pipewire.h>
+#include <pipewire/extensions/metadata.h>
 #include <spa/param/audio/format-utils.h>
+#include <spa/utils/json.h>
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -82,7 +85,11 @@ bool capture_chunk(Queue& queue, const spa_data& plane) {
         queue.push(silence.data(), std::min(sample_count, silence.size()));
         return true;
     }
-    if (!plane.data) return false;
+    // Only packed mono F32 was negotiated. Do not interpret a malformed
+    // buffer as samples or read a partial float at a wrapped boundary.
+    if (!plane.data || reinterpret_cast<std::uintptr_t>(plane.data) % alignof(float) ||
+        bytes % sizeof(float) || plane.maxsize % sizeof(float) ||
+        (plane.chunk->stride != 0 && plane.chunk->stride != int(sizeof(float)))) return false;
     size_t offset = plane.chunk->offset % plane.maxsize;
     if (offset % sizeof(float)) return false;
     const auto* samples = static_cast<const float*>(plane.data);
@@ -126,7 +133,13 @@ struct Playout {
 };
 
 size_t play_chunk(Queue& queue, Playout& state, spa_data& plane, uint64_t requested) {
-    if (!plane.data || !plane.chunk) return 0;
+    if (!plane.chunk) return 0;
+    plane.chunk->offset = 0;
+    plane.chunk->stride = sizeof(float);
+    plane.chunk->size = 0;
+    plane.chunk->flags = SPA_CHUNK_FLAG_EMPTY;
+    if (!plane.data || reinterpret_cast<std::uintptr_t>(plane.data) % alignof(float) ||
+        plane.maxsize < sizeof(float)) return 0;
     size_t capacity = plane.maxsize / sizeof(float);
     size_t frames = requested ? std::min<uint64_t>(requested, capacity) : capacity;
     size_t prefix = state.prefix(queue.size(), frames);
@@ -139,8 +152,6 @@ size_t play_chunk(Queue& queue, Playout& state, spa_data& plane, uint64_t reques
         state.recovery = true;
         ++state.underruns;
     }
-    plane.chunk->offset = 0;
-    plane.chunk->stride = sizeof(float);
     plane.chunk->size = frames * sizeof(float);
     plane.chunk->flags = filled ? SPA_CHUNK_FLAG_NONE : SPA_CHUNK_FLAG_EMPTY;
     return frames;
@@ -182,6 +193,7 @@ public:
         if (started) pw_thread_loop_stop(loop);
         close_monitor();
         close_reference();
+        close_metadata();
         spa_hook_remove(&capture_hook);
         spa_hook_remove(&output_hook);
         spa_hook_remove(&registry_hook);
@@ -194,13 +206,18 @@ public:
         if (loop) pw_thread_loop_destroy(loop);
     }
 
-    void open() {
+    void initialize_client() {
         static std::once_flag initialized;
         std::call_once(initialized, [] { pw_init(nullptr, nullptr); });
         loop = pw_thread_loop_new("vocum-pipewire", nullptr);
         if (!loop) throw std::runtime_error("Could not create the PipeWire event loop.");
         context = pw_context_new(pw_thread_loop_get_loop(loop), nullptr, 0);
         if (!context) throw std::runtime_error("Could not initialize the PipeWire client.");
+    }
+
+    void open(bool discover_default = false) {
+        read_default = discover_default;
+        initialize_client();
         core = pw_context_connect(context, pw_properties_new(PW_KEY_APP_NAME, "Vocum", nullptr), 0);
         if (!core)
             throw std::runtime_error(std::string("Cannot connect to PipeWire. Check your user audio session: ") +
@@ -241,13 +258,33 @@ public:
     };
     std::map<uint32_t, Node> inputs;
     bool source_exists = false;
+    std::string default_source;
+
+    std::vector<InputDevice> devices() const {
+        std::map<std::string, size_t> counts;
+        for (const auto& [_, node] : inputs) ++counts[node.device.id];
+        std::vector<InputDevice> result;
+        for (const auto& [_, node] : inputs) {
+            const auto& device = node.device;
+            // A node.name is also the saved login identity. Never pick one
+            // of two competing nodes just because it was registered first.
+            if (counts[device.id] == 1)
+                result.push_back({device.id, device.name, device.id == default_source});
+        }
+        std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
+            return a.name == b.name ? a.id < b.id : a.name < b.name;
+        });
+        return result;
+    }
 
     void connect_audio(const std::string& id) {
         if (source_exists)
             throw std::runtime_error("Vocum Microphone already exists. Stop the other Vocum session first.");
-        auto found = std::find_if(inputs.begin(), inputs.end(),
-                                  [&](const auto& item) { return item.second.device.id == id; });
+        auto matches = [&](const auto& item) { return item.second.device.id == id; };
+        auto found = std::find_if(inputs.begin(), inputs.end(), matches);
         if (found == inputs.end()) throw std::runtime_error("The selected microphone is unavailable. Refresh the inputs.");
+        if (std::count_if(inputs.begin(), inputs.end(), matches) != 1)
+            throw std::runtime_error("Multiple inputs share the saved microphone ID. Reconnect the device and refresh.");
         target_id = found->first;
         // Pin capture to this device instance, even if its name is reused on hotplug.
         const auto& serial = found->second.serial;
@@ -414,19 +451,56 @@ private:
             static_cast<Connection*>(data)->fail(std::string("PipeWire disconnected: ") +
                                                   (message ? message : "connection lost"));
     }
-    static void global(void* data, uint32_t id, uint32_t, const char* type, uint32_t, const spa_dict* props) {
-        if (!props || std::strcmp(type, PW_TYPE_INTERFACE_Node)) return;
+    void close_metadata() {
+        if (metadata) {
+            spa_hook_remove(&metadata_hook);
+            pw_proxy_destroy(reinterpret_cast<pw_proxy*>(metadata));
+            metadata = nullptr;
+        }
+        metadata_id = PW_ID_ANY;
+        default_source.clear();
+    }
+    static int property(void* data, uint32_t subject, const char* key, const char*, const char* value) {
+        if (subject != PW_ID_CORE || (key && std::strcmp(key, "default.audio.source"))) return 0;
         auto& s = *static_cast<Connection*>(data);
+        s.default_source.clear();
+        char name[1024]{};
+        if (key && value && spa_json_str_object_find(value, std::strlen(value), "name", name, sizeof(name)) > 0)
+            s.default_source = name;
+        return 0;
+    }
+    static void global(void* data, uint32_t id, uint32_t permissions, const char* type, uint32_t version,
+                       const spa_dict* props) {
+        if (!props) return;
+        auto& s = *static_cast<Connection*>(data);
+        if (s.read_default && !s.metadata && (permissions & PW_PERM_R) && !std::strcmp(type, PW_TYPE_INTERFACE_Metadata)) {
+            const auto* name = spa_dict_lookup(props, PW_KEY_METADATA_NAME);
+            if (!name || std::strcmp(name, "default")) return;
+            s.metadata = static_cast<pw_metadata*>(pw_registry_bind(s.registry, id, type,
+                                                                    std::min(version, uint32_t(PW_VERSION_METADATA)), 0));
+            if (!s.metadata) return;
+            s.metadata_id = id;
+            // The original registry sync precedes the metadata bind. Wait
+            // for the initial values too, within the same discovery deadline.
+            if (pw_metadata_add_listener(s.metadata, &s.metadata_hook, &metadata_events, &s) < 0)
+                return s.close_metadata();
+            const int seq = pw_core_sync(s.core, PW_ID_CORE, s.sync_seq);
+            if (seq < 0) return s.close_metadata();
+            s.sync_seq = seq;
+            return;
+        }
+        if (std::strcmp(type, PW_TYPE_INTERFACE_Node)) return;
         const char* cls = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
         const char* name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
-        if (!cls || !name || (std::strcmp(cls, "Audio/Source") && std::strcmp(cls, "Audio/Source/Virtual"))) return;
+        if (!cls || !name || !*name || (std::strcmp(cls, "Audio/Source") && std::strcmp(cls, "Audio/Source/Virtual"))) return;
         if (!std::strcmp(name, source_name)) { s.source_exists = true; return; }
         const char* desc = spa_dict_lookup(props, PW_KEY_NODE_DESCRIPTION);
         const char* serial = spa_dict_lookup(props, PW_KEY_OBJECT_SERIAL);
-        s.inputs[id] = {{name, desc ? desc : name}, serial ? serial : ""};
+        s.inputs[id] = {{name, desc && *desc ? desc : name}, serial ? serial : ""};
     }
     static void removed(void* data, uint32_t id) {
         auto& s = *static_cast<Connection*>(data);
+        if (id == s.metadata_id) s.close_metadata();
         s.inputs.erase(id);
         if (id == s.target_id) s.fail("The selected microphone was disconnected.");
     }
@@ -480,6 +554,10 @@ private:
     pw_context* context = nullptr;
     pw_core* core = nullptr;
     pw_registry* registry = nullptr;
+    pw_metadata* metadata = nullptr;
+    spa_hook metadata_hook{};
+    uint32_t metadata_id = PW_ID_ANY;
+    bool read_default = false;
     pw_stream* capture = nullptr;
     pw_stream* reference = nullptr;
     Queue played;
@@ -492,6 +570,7 @@ private:
     std::string error;
     static const pw_core_events core_events;
     static const pw_registry_events registry_events;
+    static const pw_metadata_events metadata_events;
     static const pw_stream_events capture_events, output_events, monitor_events, reference_events;
 };
 
@@ -500,6 +579,9 @@ const pw_core_events Connection::core_events = [] {
 }();
 const pw_registry_events Connection::registry_events = [] {
     pw_registry_events e{}; e.version = PW_VERSION_REGISTRY_EVENTS; e.global = global; e.global_remove = removed; return e;
+}();
+const pw_metadata_events Connection::metadata_events = [] {
+    pw_metadata_events e{}; e.version = PW_VERSION_METADATA_EVENTS; e.property = property; return e;
 }();
 const pw_stream_events Connection::capture_events = [] {
     pw_stream_events e{}; e.version = PW_VERSION_STREAM_EVENTS; e.state_changed = state_changed; e.process = receive; return e;
@@ -516,15 +598,17 @@ const pw_stream_events Connection::reference_events = [] {
 
 } // namespace
 
+void check_audio_client() {
+    Connection session;
+    session.initialize_client();
+}
+
 std::vector<InputDevice> list_inputs() {
     Connection session;
-    session.open();
+    session.open(true);
     std::lock_guard guard(session);
     session.sync();
-    std::vector<InputDevice> result;
-    for (const auto& entry : session.inputs) result.push_back(entry.second.device);
-    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
-    return result;
+    return session.devices();
 }
 
 int run_audio(const std::string& input_id, const std::function<void(const float*, const float*, float*)>& process,

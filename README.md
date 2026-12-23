@@ -19,61 +19,63 @@
 
 Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording, and streaming on Linux. The speech model runs on your NVIDIA GPU. Audio stays on your machine, and the model ships with the app.
 
-**1.3.0 Beta 3** fixes Dock on KDE Wayland. Choose **Settings → Appearance → Dock** and save to open a horizontal panel. Click the up arrow for a compact strip. On narrow displays the controls wrap to fit.
+**Vocum 1.3.0 Beta 4** brings the bundled AppImage to Ubuntu 24.04 and newer, Debian 13, Fedora 44 and 45, and current Arch-based desktops. It runs on baseline x86-64 with glibc 2.39 or newer. [Check your Linux desktop](#install).
 
-**Orbit** remains the default. Drag the centre of the dial or turn the ring to change suppression. You can switch layouts while filtering.
+[**Download the portable AppImage**](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage) · [Checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage.sha256) · [What changed](RELEASE_NOTES_1.3.0beta4.md)
+
+**Orbit** is the default. Drag the centre of the dial or turn the ring to change suppression. For a horizontal panel, select **Settings → Appearance → Dock** and save. The up arrow folds it into a compact strip. You can switch layouts while filtering.
 
 [![Dock showing the filter and a sample microphone](resources/preview-dock.png)](resources/preview-dock.png)
 
-The audio engine is unchanged from Beta 1. **Temporal** targets typing noise during speech. Choose **Classic** for the 1.2.4 model. Both filters can let nearby voices through. **Cancel speaker echo** can help when voices come through your computer speakers.
+The models are unchanged. **Temporal** targets typing noise during speech. Choose **Classic** for the 1.2.4 model. Both filters can let nearby voices through. **Cancel speaker echo** can help when voices come through your computer speakers.
 
-[Beta 3 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-3) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta3.md) · [Measurements](engine/TEMPORAL.md) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
+[Beta 4 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-4) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta4.md) · [Measurements](engine/TEMPORAL.md) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
 
 ## Quick start
 
-1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-3/Vocum-1.3.0beta3-x86_64-v3.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-3/Vocum-1.3.0beta3-x86_64-v3.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
+1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
 2. Stop filtering in any other Vocum window. Select your **Input microphone**, leave **Temporal** at **85%** and select **Start filtering**. Choose **Vocum Microphone** in your voice chat app.
 3. With headphones connected, click **Listen**. Type a short sentence while reading it aloud. Try **100%**, then stop filtering and repeat with **Classic** at the same strength.
 4. Listen for the start and end of words, quiet syllables, harsh key releases and pauses that still contain noise. [Share feedback](https://github.com/iruixos/Vocum/issues) with the chosen filter, strength, mic, GPU and PipeWire buffer size if known. Keep recordings private unless everyone in them agreed to share them.
 
-The beta has separate preferences and a separate login entry. Both editions use the same virtual microphone. To go back, turn off any beta login action, stop the beta and open your stable copy. A new beta profile starts with automatic updates, listening and speaker echo off.
+The beta has separate preferences and a separate login entry. All copies use the same virtual microphone. To go back, turn off any beta login action, stop the beta and open your stable copy. A new beta profile starts with automatic updates, listening and speaker echo off.
 
 ## Install
 
-Vocum targets x86-64 CachyOS and Bazzite desktops. You need a working NVIDIA driver with CUDA support for compute capability 5.2 or newer, plus a PipeWire session managed by WirePlumber. Run `nvidia-smi -L` in your desktop terminal to check that the driver sees your GPU.
+Use the **bundled x86-64 AppImage** on a Linux desktop with glibc 2.39 or newer, Fontconfig, OpenGL/EGL, a PipeWire session with WirePlumber, and a working NVIDIA CUDA driver. The kernel targets compute capability 5.2 or newer. Run `getconf GNU_LIBC_VERSION` and `nvidia-smi -L` to check the host. The AppImage supplies Qt, KDE and the audio client libraries. Your system supplies the graphics driver, sound server and device access.
+
+| Desktop | Beta 4 coverage |
+| --- | --- |
+| [Ubuntu](https://ubuntu.com/about/release-cycle) 24.04 LTS, 26.04 LTS and 26.10 | Tested the bundled build with each release’s libraries and PipeWire server. Use it on Mint 22.x with an Ubuntu 24.04 base too. |
+| [Debian 13](https://www.debian.org/releases/trixie/) | Build environment for all three files. Tested both bundled and system library loading. |
+| Fedora 44 and 45 | Tested with each release’s libraries and PipeWire server. |
+| [Bazzite](https://docs.bazzite.gg/Installing_and_Managing_Software/AppImage/) | Use Desktop Mode. Tested a Fedora 45 environment with `/home` linked to `/var/home`. A native Bazzite installation still needs confirmation. |
+| Arch Linux and CachyOS | Tested a separate Arch library set and a CachyOS desktop with a GeForce RTX 5080. |
+
+The isolated environments exercised X11 and Wayland windows, the updater’s file lock, simulated microphones and missing-driver handling. Separate virtual machines tested FUSE as an ordinary user on a CPU without AVX, including a Fedora 45 guest with a separate Btrfs `/var/home`. The CUDA and filtering checks ran on CachyOS with private audio graphs. Mint is a compatibility target based on Ubuntu. Ubuntu 22.04 and Debian 12 have older glibc versions and fail the bundled runtime check.
 
 ### Bundled AppImage (recommended)
 
-The bundled AppImage includes Qt, KDE and audio libraries. Choose this build on Bazzite or CachyOS if your CPU supports **x86-64-v3** and you have **glibc 2.43 or later**. Your desktop can keep its own Qt version, including Qt 6.11.2.
-
-Check CPU support with `/lib64/ld-linux-x86-64.so.2 --help` and look for `x86-64-v3 (supported, searched)`. Check glibc with `getconf GNU_LIBC_VERSION`. For older systems, see [Build from source](#build-from-source).
-
-In Desktop Mode, open a terminal in the download folder. The `--check` command tests the filter on your GPU.
+Save the [AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage.sha256) to a folder you own. In that folder, run the following commands.
 
 ```sh
-sha256sum -c Vocum-1.3.0beta3-x86_64-v3.AppImage.sha256
-chmod +x ./Vocum-1.3.0beta3-x86_64-v3.AppImage
-./Vocum-1.3.0beta3-x86_64-v3.AppImage --check
-./Vocum-1.3.0beta3-x86_64-v3.AppImage
+app=Vocum-1.3.0beta4-x86_64.AppImage
+sha256sum -c "$app.sha256" &&
+  chmod +x "$app" &&
+  "./$app" --check-runtime &&
+  "./$app" --check &&
+  "./$app"
 ```
 
-For microphone discovery, append `--list-inputs`. On a desktop without FUSE, add `--appimage-extract-and-run` before any Vocum arguments. **At login** saves the absolute AppImage path and remembers whether to use extraction. If you move the file, launch it from its new home and turn **At login** off and back on. When switching package formats, turn off **At login** in the previous copy before enabling it in the new one.
+Stop if the checksum fails. `--check-runtime` tests the app, helper and PipeWire client modules without opening your mic or using CUDA. It prints the loaded Qt and PipeWire client versions. `--check` tests Temporal on the GPU. Use `--check-classic` for Classic or `--list-inputs` to inspect PipeWire sources.
+
+If [FUSE is unavailable](https://docs.appimage.org/user-guide/troubleshooting/fuse.html), run `"./$app" --appimage-extract-and-run`. Put options such as `--check-runtime` after that flag. The login entry and updater remember extraction mode. To move the AppImage, first turn off **At login**, move it and re-enable the setting in its new location.
 
 ### AppImage with system libraries
 
-The smaller [system-libs AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-3/Vocum-1.3.0beta3-x86_64-system-libs.AppImage) uses the machine's own Qt, KDE and audio libraries. Its Vocum executables target baseline x86-64. This build needs glibc 2.43 or later, Qt 6.12 or later in the Qt 6 series, and a C++ runtime providing `GLIBCXX_3.4.35`. On CachyOS, run these commands from your download folder.
+The [smaller system-libs file](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64-system-libs.AppImage) and [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64-system-libs.AppImage.sha256) are for desktops that already provide compatible Qt 6.8+ with SVG and the appropriate Wayland or XCB plugins, KDE Frameworks 6 (KDBusAddons and KWindowSystem), GStreamer FFT, PipeWire and a recent C++ runtime. Test it with `--check-runtime`. If any library is missing, use the bundled build. On a read-only system such as Bazzite, keep the bundled file in your home directory.
 
-```sh
-sudo pacman -S --needed qt6-base qt6-svg kdbusaddons kwindowsystem gst-plugins-base-libs pipewire-audio wireplumber
-chmod +x ./Vocum-1.3.0beta3-x86_64-system-libs.AppImage
-./Vocum-1.3.0beta3-x86_64-system-libs.AppImage --version
-./Vocum-1.3.0beta3-x86_64-system-libs.AppImage --check
-./Vocum-1.3.0beta3-x86_64-system-libs.AppImage
-```
-
-`--version` checks that the application starts. `--check` runs the noise filter on the NVIDIA GPU. Once both work, you can add this file to Gear Lever.
-
-If a terminal reports a missing `Qt_6.12` version, use the bundled AppImage on a compatible CPU. For older CPUs, consider building from source. The system-libs AppImage explains incompatible Qt versions at launch. On a desktop it tries KDialog, Zenity and then notify-send. These tools are optional. Login startup uses a notification only. Terminal diagnostics keep the original loader error.
+Existing `x86_64-v3` installations can still update. The [v3 download](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64-v3.AppImage) contains the same baseline code and libraries as the recommended bundle and keeps its own updater identity. New installations only need one AppImage.
 
 ### AppImage updates
 
@@ -92,6 +94,8 @@ For in-app updates, keep a single executable file in a local folder you own, wit
 Flatpak, pacman, RPM and source installs use their usual upgrade method. The version button provides guidance for these installations. [Maintainer instructions and offline update tests](UPDATES.md)
 
 ## Set up your microphone
+
+On first use, Vocum prefers the desktop’s default input if PipeWire reports an available match. Check the selection before pressing **Start filtering**. A saved microphone takes priority. If it disappears, reconnect it and refresh, or choose another input explicitly. Vocum excludes its own output and ambiguous duplicate device IDs.
 
 **Noise filter** and **Cancel speaker echo** are available while stopped. Change suppression strength and monitoring during a session. At 0%, the noise filter passes the original signal with its normal delay. Turn echo cancellation off too for a dry comparison.
 
@@ -138,6 +142,11 @@ Both filters process 48 kHz audio locally in 10 ms steps. A quiet keyboard betwe
 
 | Symptom | First check |
 | --- | --- |
+| AppImage fails to open | Run it in a terminal with `--check-runtime`. For a FUSE error use `--appimage-extract-and-run --check-runtime`. For missing Qt or KDE libraries use the bundled edition. |
+| `libOpenGL.so.0` missing | Check `libopengl0` on Debian or Ubuntu, `libglvnd-opengl` on Fedora, or `libglvnd` on Arch and CachyOS. The AppImages rely on the desktop’s graphics libraries. |
+| `GLIBCXX` or `CXXABI` version missing | Use the bundled download for its C++ runtime. For a `GLIBC` error, check the desktop’s glibc version against the 2.39 minimum. |
+| Saved mic unavailable | Reconnect it, then select **Refresh**. A duplicate device ID is unsafe for automatic selection. |
+| Audio helper stops responding | Check the device, PipeWire and NVIDIA driver, then start again. Vocum stops the session if startup stalls, audio events stop or it cannot confirm a listening change. |
 | CUDA fails to start | Run `vocum --check` to exercise the bundled model and see the driver or GPU error. |
 | Your physical mic is missing | Run `vocum --list-inputs` in the same desktop session. Reconnect the mic and open **Settings → Microphone** and click **Refresh**. |
 | Your calling app cannot find Vocum | Start filtering, then run `wpctl status` and look for **Vocum Microphone** under sources. For a PulseAudio client, check `pactl list short sources` and the PipeWire PulseAudio service. |
@@ -153,26 +162,13 @@ make -j2
 
 Run `make test` with Qt Test, Python 3, NumPy and OpenSSL installed. The panel tests use an isolated profile, sample audio events and local browser-link checks. They do not need a microphone.
 
-Beta 3 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
+Beta 4 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
 
 ### Rebuild the portable packages
 
-From the repository, use the command for your target. The `vocum-1.3.0beta3.tar.gz` archive includes all packaging recipes and the update tests.
+See [Build and check](UPDATES.md#build-and-check) for the Debian 13 build dependencies, the pinned upstream AppImage runtime, the isolated release builder and the component source archive. The builder checks the CPU target, library paths and glibc imports of the files that actually ship. The native `packaging/appimage/build.py` builder can also use the package stack installed on Arch or CachyOS. Host packages can raise its minimum CPU and glibc requirements.
 
-| Target | Build command | Build environment |
-| --- | --- | --- |
-| Flatpak using the KDE SDK | `./packaging/flatpak/build.sh` | Flatpak, flatpak-builder and a Flathub remote. The script builds Vocum inside the KDE 6.11 SDK. The resulting package uses the KDE runtime and its CPU baseline. |
-| Flatpak using local libraries | `./packaging/flatpak/build-local.py` | Arch or CachyOS with the native build dependencies, Python 3, Flatpak, `rsvg-convert` (librsvg) and the installed Freedesktop 25.08 runtime. This is the recipe used for the v3 bundle. |
-| AppImage | `./packaging/appimage/build.py --runtime /path/to/runtime-x86_64` | Arch or CachyOS with the native build dependencies, Python 3.11+, OpenSSL 3, squashfs-tools and an executable standalone x86-64 Type 2 AppImage runtime. [Upstream runtime](https://github.com/AppImage/type2-runtime/releases) |
-| AppImage using system libraries | `./packaging/appimage/build.py --system-libs --runtime /path/to/runtime-x86_64` | Same dependencies, plus GNU binutils. The builder checks the CPU requirements of both Vocum executables. |
-
-The system-libraries beta build uses `CXX='g++ -fuse-ld=lld -Wa,-march=generic64+ibt'` and the upstream x86-64 Type 2 runtime at revision `fedfad5`. The builder checks the linked machine code in the control panel and audio engine before creating the image.
-
-On build machines with v4-only dependencies, follow [the v3 library recipe](UPDATES.md#build-and-check) to keep the bundled preview compatible with the 1.2.4 audience.
-
-The local-library builders derive the artifact’s CPU label from the packages they include. Building on a system with a lower CPU baseline and older glibc can widen AppImage compatibility.
-
-Run `python3 -B packaging/appimage/test_apprun.py` to check launcher diagnostics and argument handling with simulated desktop tools. The tests need no GPU, audio session or graphical desktop.
+For a KDE SDK Flatpak use `./packaging/flatpak/build.sh` with Flatpak Builder and Flathub. The local-library recipe in `packaging/flatpak/build-local.py` requires Arch or CachyOS, Flatpak, `rsvg-convert` and the Freedesktop 25.08 runtime. These are separate builds.
 
 ## License and credits
 

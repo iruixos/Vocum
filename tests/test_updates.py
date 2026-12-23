@@ -168,6 +168,22 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(item.source_tag, 'candidate')
             self.assertEqual(item.version, '2.0.11')
 
+    def test_three_editions_with_no_stable_baseline(self):
+        version, tag = '1.3.0beta4', 'beta-1.3.0-4'
+        targets = [dict(self.target, edition=edition, name=f'Vocum-{version}-{edition}.AppImage')
+                   for edition in ('x86_64', 'x86_64-v3', 'x86_64-system-libs')]
+        raw = json.dumps(dict(self.doc, version=version, tag=tag, channel='preview', targets=targets)).encode()
+        preview = raw, self.sign(raw)
+        stable = self.pair('1.2.4')
+        with patch('releases.metadata', side_effect=stable), self.assertRaisesRegex(UpdateError, 'edition'):
+            releases.latest(self.key, 'x86_64')
+        for target in targets:
+            with patch('releases.atom_tags', return_value=[tag]), \
+                 patch('releases.metadata', side_effect=[*stable, *preview]):
+                item, _, _ = releases.latest(self.key, target['edition'], include_prereleases=True)
+                self.assertEqual(item.name, target['name'])
+                self.assertEqual(item.source_tag, tag)
+
     def test_publisher_checks_atom_using_discovered_tag(self):
         item, raw, proof = self.release()
         with patch('sign_updates.atom_tags', return_value=['missing', 'real-name']), \

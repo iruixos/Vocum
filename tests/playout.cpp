@@ -46,7 +46,52 @@ struct Sink {
     }
 };
 
+void checkChunks() {
+    Queue q;
+    std::array<float, 4> in{1, 2, 3, 4}, out{};
+    spa_chunk chunk{};
+    spa_data data{};
+    data.chunk = &chunk;
+    data.data = in.data();
+    data.maxsize = sizeof(in);
+    chunk.size = sizeof(in);
+    chunk.offset = sizeof(in) + sizeof(float);
+    require(capture_chunk(q, data), "valid wrapped buffer");
+    require(q.pop(out.data(), 4) == 4 && out == std::array<float, 4>{2, 3, 4, 1}, "wrapped samples");
+    for (auto flag : {SPA_CHUNK_FLAG_EMPTY, SPA_CHUNK_FLAG_CORRUPTED}) {
+        chunk.flags = flag;
+        require(capture_chunk(q, data) && q.pop(out.data(), 4) == 4 && out == std::array<float, 4>{},
+                "stale data must never be captured");
+    }
+    chunk.flags = 0;
+    chunk.offset = 1;
+    require(!capture_chunk(q, data), "misaligned offset");
+    chunk.offset = 0;
+    chunk.size = sizeof(float) + 1;
+    require(!capture_chunk(q, data), "partial sample");
+    chunk.size = sizeof(in);
+    chunk.stride = 8;
+    require(!capture_chunk(q, data), "unexpected stride");
+    chunk.stride = sizeof(float);
+    data.data = reinterpret_cast<char*>(in.data()) + 1;
+    require(!capture_chunk(q, data) && !q.size(), "misaligned data");
+    q.push(in.data(), in.size());
+    Playout state;
+    for (void* buffer : {data.data, static_cast<void*>(nullptr)}) {
+        data.data = buffer;
+        chunk.size = sizeof(in);
+        chunk.flags = 0;
+        require(!play_chunk(q, state, data, 4) && !chunk.size && chunk.flags == SPA_CHUNK_FLAG_EMPTY &&
+                q.size() == in.size(), "invalid destination leaked data or consumed samples");
+    }
+    data.data = out.data();
+    require(play_chunk(q, state, data, UINT64_MAX) == out.size() && chunk.size == sizeof(out),
+            "host request clamped to mapped buffer");
+    std::puts("PASS wrapped, empty, corrupt, misaligned, partial, missing and oversized PipeWire buffers");
+}
+
 int main() {
+    checkChunks();
     for (size_t period: {64, 96, 128, 192, 240, 256, 320, 441, 480, 512, 960, 1024, 2048, 4096}) {
         for (size_t offset = 0; offset < frame_size; offset += 13) {
             Sink s;

@@ -267,7 +267,10 @@ void testDockGeometry(VocumWindow &window) {
     const auto theme = themeSlug(currentStyle().id);
     const auto activate = [](QWidget *widget) {
         if (QGuiApplication::platformName() == "wayland") {
-            check(QTest::qWaitForWindowActive(widget), "test window activated");
+            // Qt 6.8's Wayland plugin can silently substitute an exposure
+            // check for qWaitForWindowActive. Require the actual focus change.
+            check(QTest::qWaitFor([widget] { return widget->isVisible() && widget->isActiveWindow(); }),
+                  qPrintable("test window activated: " + widget->objectName()));
             // Allow the native surface to present after the activation event.
             QTest::qWait(50);
         }
@@ -373,7 +376,7 @@ int main(int argc, char **argv) {
     app.setQuitOnLastWindowClosed(false);
     const auto scenario = app.arguments().value(1);
     trayPresent = scenario != "--return" && scenario != "--no-tray" && scenario != "--dock-geometry";
-    VocumWindow window(QIcon(":/vocum/vocum.svg"), false,
+    VocumWindow window(QIcon(":/vocum/vocum.svg"), scenario == "--missing-login",
                        scenario == "--tray-host" ? +[] { return QSystemTrayIcon::isSystemTrayAvailable(); }
                                                  : &simulatedTrayAvailable);
     window.show();
@@ -383,6 +386,83 @@ int main(int argc, char **argv) {
     auto *start = get<QPushButton>(&window, "primary");
     auto *slider = get<QSlider>(&window, "suppression");
     QTimer::singleShot(0, &app, [&] {
+        if (scenario == "--missing-login" || scenario == "--missing-device") {
+            auto *inputs = get<QComboBox>(&window, "inputMicrophone");
+            check(QTest::qWaitFor([&] { return inputs->isEnabled(); }), "alternate inputs found");
+            check(inputs->currentIndex() < 0 && !start->isEnabled(), "missing mic needs a choice");
+            if (scenario == "--missing-login") {
+                check(QSettings().value("input") == "missing", "login preserved original selection");
+                inputs->setCurrentIndex(0);
+                inputs->activated(0);
+                check(start->isEnabled() && QSettings().value("input") == "sample", "manual login recovery");
+            } else {
+                check(inputs->count() == 3 && inputs->itemText(0) != inputs->itemText(1) &&
+                          inputs->itemText(2) == "usb", "invalid and duplicate devices");
+                auto *dialog = settings(window);
+                check(!get(dialog, "loginMode2")->isEnabled(), "login requires a real mic");
+                get<QComboBox>(dialog, "settingsInput")->setCurrentIndex(1);
+                check(get(dialog, "loginMode2")->isEnabled(), "login unlocked after choice");
+                press(dialog, "saveSettings");
+                check(start->isEnabled() && QSettings().value("input") == "other", "explicit replacement");
+            }
+            app.quit();
+            return;
+        }
+        if (scenario == "--watchdog") {
+            check(QTest::qWaitFor([&] { return start->isEnabled(); }), "discovery before recovery tests");
+            check(get<QComboBox>(&window, "inputMicrophone")->currentData() == "other" && slider->value() == 85,
+                  "system default preferred and invalid saved strength reset");
+            auto *watchdog = get<QTimer>(&window, "audioWatchdog");
+            auto *listening = get<QTimer>(&window, "monitorWatchdog");
+            auto *message = get<QLabel>(&window, "audioIssue");
+            auto launch = [&](QByteArray mode) {
+                QFile behavior(QDir::homePath() + "/behavior");
+                check(behavior.open(QIODevice::WriteOnly) && behavior.write(mode) == mode.size(), "engine fixture");
+                behavior.close();
+                start->click();
+                check(!model->isEnabled() && watchdog->isActive(), "startup watchdog armed");
+            };
+            auto recovered = [&](const char *reason) {
+                check(QTest::qWaitFor([&] { return model->isEnabled() && start->isEnabled(); }), "helper released");
+                check(window.isVisible() && !monitor->isEnabled() && !monitor->isChecked() &&
+                          !watchdog->isActive() && !listening->isActive(), "idle state restored");
+                check(message->text().contains(reason) && message->isVisible() == (*reason != 0), reason);
+            };
+            launch("hang");
+            check(QTest::qWaitFor([] { return QFile::exists(QDir::homePath() + "/hung"); }), "startup stall");
+            check(watchdog->interval() == 30000, "CUDA startup allowance");
+            QMetaObject::invokeMethod(watchdog, "timeout");
+            recovered("too long to start");
+            launch("silent");
+            check(QTest::qWaitFor([&] { return monitor->isEnabled(); }), "running fixture");
+            window.hide();
+            check(watchdog->interval() == 12000, "stream heartbeat");
+            QMetaObject::invokeMethod(watchdog, "timeout");
+            recovered("stopped responding");
+            launch("lost-ack");
+            check(QTest::qWaitFor([&] { return monitor->isEnabled(); }), "listening fixture");
+            monitor->click();
+            check(!monitor->isEnabled() && listening->isActive(), "waiting for listening acknowledgement");
+            QMetaObject::invokeMethod(listening, "timeout");
+            recovered("Listening could not be confirmed");
+            launch("invalid");
+            recovered("invalid message");
+            launch("oversized");
+            recovered("oversized message");
+            launch("crash");
+            recovered("stopped unexpectedly");
+            launch("error");
+            recovered("Fixture failed");
+            launch("healthy");
+            check(QTest::qWaitFor([&] { return monitor->isEnabled(); }), "healthy restart");
+            monitor->click();
+            check(QTest::qWaitFor([&] { return monitor->isEnabled() && monitor->isChecked(); }), "listening recovered");
+            check(!listening->isActive(), "listening acknowledged");
+            start->click();
+            recovered("");
+            app.quit();
+            return;
+        }
         if (scenario == "--recovery") {
             auto *refresh = get(&window, "refreshMicrophones");
             check(QTest::qWaitFor([&] { return refresh->isVisible() && refresh->isEnabled(); }), "empty scan");

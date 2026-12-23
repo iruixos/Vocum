@@ -1,18 +1,20 @@
-"""Stage the native client dependencies used by Vocum portable packages on Arch/CachyOS."""
+"""Stage Vocum's Qt and PipeWire clients from Debian or Arch packages."""
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+from urllib.parse import quote
 
-# The host owns its glibc, graphics stack and kernel-matched NVIDIA driver.
+# Fontconfig must understand the desktop's own cache format and /etc/fonts.
+# The host also owns glibc, graphics libraries and its NVIDIA driver.
 HOST_LIBRARY = re.compile(
     r"ld-linux-.*|linux-vdso.*|lib(c|m|dl|rt|pthread|resolv|util|mvec|anl)\.so\..*"
+    r"|libfontconfig\.so\..*"
     r"|lib(GL|EGL|GLX|OpenGL|GLdispatch|GLESv[12]|drm\w*|gbm|vulkan|cuda|nvidia-.*)\.so\..*"
 )
 QT_PLUGINS = (
-    "platforms/libqwayland.so", "platforms/libqxcb.so", "platforms/libqoffscreen.so",
-    "platformthemes/libqxdgdesktopportal.so", "wayland-shell-integration/libxdg-shell.so",
+    "platforms/libqxcb.so", "platforms/libqoffscreen.so", "wayland-shell-integration/libxdg-shell.so",
     "wayland-decoration-client/libbradient.so", "imageformats/libqsvg.so",
     "iconengines/libqsvgicon.so", "kf6/kwindowsystem/KF6WindowSystemX11Plugin.so",
     "kf6/kwindowsystem/KF6WindowSystemKWaylandPlugin.so",
@@ -32,12 +34,27 @@ def copy(source, dest):
     shutil.copy2(source, dest)
 
 
+def qt_plugins(directory):
+    # Qt 6.8 separates the Wayland backends, newer Qt ships a single plugin.
+    wayland = ("platforms/libqwayland.so",)
+    if not (directory / wayland[0]).is_file():
+        wayland = ("platforms/libqwayland-generic.so", "platforms/libqwayland-egl.so",
+                   "wayland-graphics-integration-client/libqt-plugin-wayland-egl.so")
+    portal = "platformthemes/libqxdgdesktopportal.so"
+    paths = QT_PLUGINS + wayland + ((portal,) if (directory / portal).is_file() else ())
+    missing = [name for name in paths if not (directory / name).is_file()]
+    if missing:
+        raise SystemExit("Missing Qt plugins: " + ", ".join(missing))
+    return paths
+
+
 def bundle_libraries(prefix):
     libdir = prefix / "lib"
     seeds = [prefix / "bin/vocum", libdir / "vocum/vocum-engine"]
     inputs = set()
+    qt = Path(output("qmake6", "-query", "QT_INSTALL_PLUGINS"))
     plugins = (
-        (Path(output("qmake6", "-query", "QT_INSTALL_PLUGINS")), "qt6/plugins", QT_PLUGINS),
+        (qt, "qt6/plugins", qt_plugins(qt)),
         (Path(output("pkg-config", "--variable=moduledir", "libpipewire-0.3")), "pipewire-0.3",
          [f"libpipewire-module-{name}.so" for name in PW_MODULES]),
         (Path(output("pkg-config", "--variable=plugindir", "libspa-0.2")), "spa-0.2", SPA_PLUGINS),
@@ -70,11 +87,46 @@ def bundle_libraries(prefix):
     return inputs
 
 
+def debian_notices(inputs, licenses):
+    """Keep the exact Debian source versions, including epochs and binary rebuilds."""
+    remaining = set(inputs)
+    owners = set()
+    for line in output("dpkg-query", "-S", "--", *sorted(remaining)).splitlines():
+        owner, _, path = line.partition(": ")
+        if not re.fullmatch(r"[\w+.-]+(?::amd64)?", owner) or Path(path) not in remaining:
+            raise SystemExit(f"Unexpected package owner: {line}")
+        owners.add(owner)
+        remaining.remove(Path(path))
+    if remaining:
+        raise SystemExit(f"Unowned package inputs: {remaining}")
+    rows = ["Package\tVersion\tArchitecture\tPackage base\tUpstream\tLicense notice\tSource version\tSource URL"]
+    fmt = r"${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${Homepage}\t${source:Version}\n"
+    for line in output("dpkg-query", "-W", "-f=" + fmt, "--", *sorted(owners)).splitlines():
+        owner, version, arch, base, url, source_version = line.split("\t")
+        if not base or not source_version or owner not in owners or arch not in ("amd64", "all"):
+            raise SystemExit(f"Unexpected Debian package: {line}")
+        owners.remove(owner)
+        name = owner.partition(":")[0]
+        copy(Path("/usr/share/doc") / name / "copyright", licenses / name / "copyright")
+        snapshot = f"https://snapshot.debian.org/package/{quote(base)}/{quote(source_version)}/"
+        rows.append("\t".join((name, version, arch, base, url, f"{name}/copyright", source_version, snapshot)))
+    if owners:
+        raise SystemExit(f"Missing package metadata: {owners}")
+    shutil.copytree("/usr/share/common-licenses", licenses / "common-licenses", dirs_exist_ok=True)
+    return rows
+
+
 def write_notices(prefix, inputs):
     shared = prefix / "share"
     docs = shared / "doc/vocum"
     licenses = shared / "licenses"
     copy(Path(__file__).with_name("KissFFT-COPYING"), licenses / "gst-plugins-base-libs/KissFFT-COPYING")
+    if not inputs or not all(path.is_file() for path in inputs):
+        raise SystemExit("Expected installed files for the portable package inventory.")
+    if Path("/etc/debian_version").is_file() and Path("/var/lib/dpkg/status").is_file():
+        rows = debian_notices(inputs, licenses)
+        (docs / "PORTABLE-PACKAGES.tsv").write_text("\n".join(rows) + "\n")
+        return 1
     packages = set(output("pacman", "-Qqo", *sorted(inputs)).splitlines())
     rows = ["Package\tVersion\tArchitecture\tPackage base\tUpstream\tDeclared package licenses"]
     baseline = 1

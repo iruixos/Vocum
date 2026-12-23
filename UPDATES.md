@@ -1,76 +1,105 @@
-# Publishing Vocum 1.3.0 Beta 3
+# Publishing Vocum 1.3.0 Beta 4
 
-[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta3.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
+[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta4.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
 
-Use **`beta-1.3.0-3`** for the tag, **`1.3.0beta3`** for the application version and **1** for the packaging revision. Publish as a **pre-release**. Keep 1.2.4 as Latest. The AppImage update channel is `preview`. A new beta profile starts with automatic checks and **Include pre-releases** switched off. To look for the next beta, enable **Include pre-releases** and click **Check for updates**.
+The preview is **`beta-1.3.0-4`**. Its application version is **`1.3.0beta4`**, packaging revision **1**. Mark it as a **pre-release** and keep stable as Latest. A new beta profile starts with automatic checks and **Include pre-releases** off.
 
 ## Beta assets
 
-| File | Purpose |
-| --- | --- |
-| `Vocum-1.3.0beta3-x86_64-v3.AppImage` | Recommended portable build with bundled libraries |
-| `Vocum-1.3.0beta3-x86_64-system-libs.AppImage` | Baseline executables with host libraries |
-| Each corresponding `.AppImage.sha256` | Verify an individual download |
-| `vocum-1.3.0beta3.tar.gz` | Source, model, notices, tests and packaging recipes |
-| `updates-v1.json` and `updates-v1.json.sig` | Signed AppImage update channel |
+Upload these ten files with their exact names. The updater needs both manifest files and uses the edition recorded in each image. Keep the source ZIP and combined `SHA256SUMS` for local transfer and review.
 
-Attach files individually with names and case preserved. Without the signed pair, only manual downloads are available. The optional transfer ZIP belongs in the maintainer workspace. Keep it out of the download checksums unless you also attach it. Keep private keys, training recordings, checkpoints and local verification material out of the release.
+| Files | Count | Purpose |
+| --- | ---: | --- |
+| `Vocum-1.3.0beta4-x86_64.AppImage` and its `.sha256` | 2 | Recommended bundled build |
+| `Vocum-1.3.0beta4-x86_64-v3.AppImage` and its `.sha256` | 2 | Same baseline payload, dedicated identity for earlier v3 installations |
+| `Vocum-1.3.0beta4-x86_64-system-libs.AppImage` and its `.sha256` | 2 | Host Qt, KDE and audio libraries |
+| `vocum-1.3.0beta4.tar.gz` | 1 | Vocum source, models, notices, tests and packaging recipes |
+| `Vocum-1.3.0beta4-third-party-sources.tar` | 1 | Source packages for bundled libraries and the Type 2 runtime |
+| `updates-v1.json` and `updates-v1.json.sig` | 2 | One signed preview manifest covering all three AppImages |
+
+Renaming a file cannot change its embedded identity. The v3 build carries a distinct, authenticated marker. Check [the source inventory](packaging/appimage/source-files.tsv) before changing any bundled dependencies.
 
 ## Build and check
 
-Run in a clean checkout. Use a trusted standalone Type 2 runtime. The original runtime for this release is revision `fedfad5` with SHA-256 `617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46`. The following settings target the release build machine. Check [dependencies](README.md#build-from-source) and [training inputs](engine/TEMPORAL.md) separately. Building the app uses the included weights.
+Use a trusted, separate **Debian 13 amd64** development root. The release builder runs in a network-isolated Bubblewrap namespace, with the root mounted read-only. It copies only the files listed by `bash packaging/source.sh --list`. The host needs unprivileged user namespaces, Bubblewrap, Bash, Python 3.11+, OpenSSL 3, GNU tar and coreutils. Fetching missing component sources also needs curl.
+
+On a Debian host with the current archive keyring and [mmdebstrap](https://manpages.debian.org/trixie/mmdebstrap/mmdebstrap.1.en.html), one way to create the build root is the following.
+
+```bash
+tools=build-essential,pkg-config,python3,python3-numpy,openssl,ca-certificates,binutils,dpkg-dev,patchelf,squashfs-tools
+qt=qt6-base-dev,qt6-base-dev-tools,qt6-qpa-plugins,qt6-svg-dev,qt6-svg-plugins,qt6-wayland,qmake6,qt6-xdgdesktopportal-platformtheme
+desktop=libkf6dbusaddons-dev,libkf6windowsystem-dev,fontconfig,fonts-dejavu-core,libegl1,libgl1,libopengl0,libgles2,libxcb-cursor0,dbus-daemon,desktop-file-utils
+audio=libgstreamer-plugins-base1.0-dev,libpipewire-0.3-dev,libpipewire-0.3-common,libpipewire-0.3-modules,libspa-0.2-modules
+mmdebstrap --mode=unshare --variant=minbase --architectures=amd64 \
+  --include="$tools,$qt,$desktop,$audio" trixie vocum-debian13.tar https://deb.debian.org/debian
+```
+
+Extract the trusted archive once, as your normal user, into a new directory outside the source tree. Retain the symlinks, package owner lists and copyright notices.
+
+```bash
+export DEBIAN_ROOT="$HOME/.cache/vocum-debian13"
+mkdir -p "$DEBIAN_ROOT"
+tar --no-same-owner --exclude='./dev/*' --exclude='dev/*' -xf vocum-debian13.tar -C "$DEBIAN_ROOT"
+```
+
+Use the upstream [AppImage Type 2 runtime](https://github.com/AppImage/type2-runtime) at revision `fedfad5`. Its standalone x86-64 SHA-256 is `617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46`. Run from the reviewed Vocum source tree with a fresh output directory.
 
 ```bash
 set -euo pipefail
+version=1.3.0beta4
+tag=beta-1.3.0-4
 runtime=/path/to/runtime-x86_64
-libraries=/path/to/Vocum-1.2.4-x86_64-v3.AppImage
-build=$(mktemp -d)
-version=$(sed -n 's/^pkgver=//p' PKGBUILD)
-tag=$(PYTHONPATH=packaging python3 -B -c 'from vocum_build import VERSION,release_tag; print(release_tag(VERSION))')
-sha256sum -c engine/temporal.sha256
-make -j2 test
-export CXX='g++ -fuse-ld=lld -Wa,-march=generic64+ibt'
-python3 -B tests/upgrade_pilot.py --runtime "$runtime"
-python3 -B packaging/appimage/build.py --runtime "$runtime" --system-libs --output-dir "$build"
-python3 -B tests/upgrade_pilot.py --runtime "$runtime" --bundled --v3-libraries "$libraries"
-python3 -B packaging/appimage/build.py --runtime "$runtime" --v3-libraries "$libraries" --output-dir "$build"
-unset CXX
+build="$PWD/dist/local/$tag"
+python3 -IB packaging/appimage/portable_release.py --runtime "$runtime" --check
+python3 -IB packaging/appimage/portable_release.py --runtime "$runtime" --output-dir "$build"
 bash packaging/source.sh --release "$build/vocum-$version.tar.gz"
-for file in "$build"/*.AppImage; do
-    "$file" --appimage-extract-and-run --version
-    "$file" --appimage-extract-and-run --update-info
-    "$file" --appimage-extract-and-run --check
-    "$file" --appimage-extract-and-run --check-classic
+python3 -IB packaging/appimage/component_sources.py --output-dir "$build" --cache "$HOME/.cache/vocum-sources" --fetch
+python3 -IB packaging/appimage/component_sources.py --output-dir "$build" --verify
+(cd "$build" && sha256sum -c -- *.AppImage.sha256)
+```
+
+A newer Debian point release may change the source package versions. The source check intentionally stops on a mismatch. Resolve those versions from the same Debian snapshot as the binary packages and review the [component index](packaging/appimage/source-files.tsv). Check each source descriptor and all its files against the signed Debian Sources index. Preserve the runtime component rows when the runtime is unchanged. `--fetch` uses the listed HTTPS mirrors and checks sizes and digests. The same directory layout can be populated from an existing verified source archive for offline builds.
+
+The builder audits linked Vocum instructions and ELF architecture notes. It checks versioned glibc imports through 2.39 on all ELF files, dependencies and search paths on the bundled plugins, and both executable entry points. Debian’s absolute PipeWire module search paths are removed from the private copies so dependencies such as libselinux resolve inside the bundle. The system-libraries edition has separate host requirements. The old `--v3-libraries` recipe is incompatible with the portable target.
+
+### Regression checks
+
+On a development system with the [native dependencies](README.md#build-from-source), test the build with a private profile. The discovery check starts a private PipeWire server. Session recovery requires the NVIDIA driver and WirePlumber’s policy profile. The Wayland test uses a virtual KWin session and requires `dbus-run-session` and `kwin_wayland`.
+
+```bash
+make -j3 all test
+python3 -IB tests/discovery.py build/vocum-engine
+python3 -IB tests/session_recovery.py build/vocum-engine
+python3 -IB tests/panel.py build/test-panel --wayland --scale 1.25
+python3 -B tests/upgrade_pilot.py --runtime "$runtime"
+python3 -B tests/upgrade_pilot.py --runtime "$runtime" --bundled
+for image in "$build"/*.AppImage; do
+    "$image" --appimage-extract-and-run --check-runtime
+    "$image" --appimage-extract-and-run --check
+    "$image" --appimage-extract-and-run --check-classic
 done
 ```
 
-The bundled beta uses [the 1.2.4 v3 library set](https://github.com/iruixos/Vocum/releases/download/release-1.2.4/Vocum-1.2.4-x86_64-v3.AppImage). The builder checks the entire original AppImage against SHA-256 fcf69b16d3e6a7115f522c26d8612d56d028b614f40dbd704a92f30ff0160435 before extracting it with unsquashfs. It reuses libraries, plugins, client configuration, the package inventory and third-party notices. Both Vocum programs, the updater, runtime and application files come from the new build. The builder checks both fresh binaries for baseline ISA compatibility and missing library providers. Revisit this pin when libraries need updating. On a compatible native v3 build host, omit the library option to bundle the installed dependencies.
-
-For the Dock regression test, run `python3 -IB tests/panel.py build/test-panel --wayland` after `make test`. It needs `dbus-run-session` and `kwin_wayland`. It switches layouts with a simulated microphone inside a private virtual desktop. Repeat with `--scale 1.25` to test fractional scaling.
-
-The pilot builds a temporary app and uses disposable signing keys, a simulated network, an offscreen panel and a mock audio helper. It exercises both update channels, restart consent, failure recovery and rollback. It cannot authenticate a public release. Check the real microphone, speaker echo and headphones before inviting testers.
+Run the upgrade pilots inside a compatible build environment. They compile temporary apps, sign with disposable keys, simulate GitHub and check update consent, rollback and recovery. No release key or live microphone is needed. Check Orbit and Dock at 100%, 125%, 150% and 200%, including focus after Settings closes. Repeat the hardware tests on each target desktop where possible.
 
 ## Sign the finished builds
 
-Use the original Vocum signing key corresponding to [the embedded public key](packaging/updater/public.pem). Keep encrypted signing material and its passphrase separate, outside the checkout and all release folders. The signer asks for the passphrase. To use already built images, set `build` to the directory containing both original AppImages and the tarball. Use a fresh directory for signed staging.
+Sign only the final, tested images with the original Vocum key corresponding to the [embedded public key](packaging/updater/public.pem). Keep keys and passphrases outside the checkout, the build root and all release directories. Use the trusted local release signer or the standalone procedure below. The standalone signer reads the passphrase privately. Keep existing signatures intact.
 
 ```bash
-version=1.3.0beta3
-tag=beta-1.3.0-3
-out="dist/signed/$tag"
-images=("$build/Vocum-$version-x86_64-v3.AppImage" "$build/Vocum-$version-x86_64-system-libs.AppImage")
-python3 -B sign_updates.py create --key /protected/path/to/private.pem --tag "$tag" --out "$out" "${images[@]}"
-cp -- "${images[@]}" "$build/vocum-$version.tar.gz" "$out/"
-python3 -B sign_updates.py verify --out "$out" "$out"/*.AppImage
+out="$PWD/dist/signed/$tag"
+images=("$build/Vocum-$version-x86_64.AppImage" "$build/Vocum-$version-x86_64-v3.AppImage" "$build/Vocum-$version-x86_64-system-libs.AppImage")
+python3 -IB sign_updates.py create --key /protected/path/to/private.pem --tag "$tag" --out "$out" "${images[@]}"
+cp -- "${images[@]}" "$build"/*.AppImage.sha256 "$build/vocum-$version.tar.gz" "$build/Vocum-$version-third-party-sources.tar" "$out/"
+python3 -IB sign_updates.py verify --out "$out" "$out"/*.AppImage
 (
     cd "$out"
-    for image in *.AppImage; do sha256sum -- "$image" > "$image.sha256"; done
-    sha256sum -- *.AppImage *.AppImage.sha256 *.tar.gz updates-v1.json updates-v1.json.sig > SHA256SUMS
+    sha256sum -- *.AppImage *.AppImage.sha256 *.tar.gz *.tar updates-v1.json updates-v1.json.sig > SHA256SUMS
     sha256sum -c SHA256SUMS
 )
 ```
 
-The signature covers the metadata bytes that bind each edition, filename, size, version, revision and digest. Testers who only download an AppImage can use the individual checksum. Checksums alone do not verify a publisher.
+The signature authenticates the manifest bytes that bind edition, filename, size, version, revision and digest. The individual checksums and source archives are separate from this update signature.
 
 ## Verify after publication
 
@@ -84,7 +113,7 @@ python3 -B sign_updates.py verify --github --out "$out" "$out"/*.AppImage
 
 ## Next beta
 
-1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README and these instructions. The UI uses the package version. For Beta 4, `1.3.0beta4` produces `beta-1.3.0-4`. A stable version continues to produce `release-<version>`.
+1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README and these instructions. The UI uses the package version. For Beta 5, `1.3.0beta5` produces `beta-1.3.0-5`. A stable version continues to produce `release-<version>`.
 2. Write `RELEASE_NOTES_<version>.md` before building. The source package and installed documentation include only the note matching the build version. Keep older notes in the release history. The post-update confirmation embeds up to 64 KiB of the **What’s new** section, stopping at the next level-two heading. Reuse [the Beta header](resources/readme-header-beta.png) for the next beta and update the tag in the GitHub release description.
 3. Each version starts at packaging revision 1. A packaging-only rebuild of an existing version uses `--revision 2` and appends `-r2`. A new beta increments the beta number. Retain byte-identical original files for any unchanged editions. Never reuse an existing version and revision for different bytes.
 

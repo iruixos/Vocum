@@ -10,10 +10,13 @@ namespace vocum {
 struct InputDevice {
     std::string id;   // PipeWire node.name, suitable for remembering across logins.
     std::string name;
+    bool is_default = false;
 };
 
-// Enumeration only reads the registry. Throws std::runtime_error on connection failure.
+// Read the registry and the session manager's optional default source. No capture.
 std::vector<InputDevice> list_inputs();
+// Load the client configuration and modules without a server connection.
+void check_audio_client();
 
 struct MonitorControl {
     enum class Request { None, Enable, Disable };

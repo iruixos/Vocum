@@ -10,18 +10,38 @@ import tempfile
 from pathlib import Path
 
 ENGINE = """#!/usr/bin/python3 -u
-import sys, json
+import sys, json, time
 from pathlib import Path
+behavior = Path.home() / 'behavior'
+mode = behavior.read_text() if behavior.exists() else ''
 if sys.argv[1:] == ['--list']:
+    if mode == 'duplicates':
+        print(json.dumps(dict(default='twice', sources=[
+            dict(id=' '), dict(id='vocum.microphone'), dict(id='twice'), dict(id='twice'),
+            dict(id='sample',name='Mic'), dict(id='other',name='Mic'), dict(id='usb',name='')])))
+        sys.exit()
     if (Path.home()/'missing').exists():
         print(json.dumps(dict(sources=[])))
         sys.exit()
     other = 'USB audio interface with an unusually long port description ' * 4
-    print(json.dumps(dict(default='sample', sources=[dict(id='sample',name='USB microphone'),
+    print(json.dumps(dict(default='other' if mode == 'default' else 'sample',
+                          sources=[dict(id='sample',name='USB microphone'),
                                                     dict(id='other',name=other)])))
     sys.exit()
 with (Path.home()/'invocations').open('a') as log:
     print(*sys.argv[1:],file=log)
+if mode == 'hang':
+    (Path.home()/'hung').touch()
+    time.sleep(60)
+if mode == 'invalid':
+    print('not an event')
+if mode == 'oversized':
+    sys.stdout.write('X' * 20000)
+if mode == 'error':
+    print(json.dumps(dict(event='error',message='Fixture failed')))
+    sys.exit(1)
+if mode == 'crash':
+    sys.exit(17)
 print(json.dumps(dict(event='ready',gpu='NVIDIA GeForce RTX 5080')))
 print(json.dumps(dict(event='levels',input=.38,output=.21,playback='--echo' in sys.argv)))
 for request in sys.stdin:
@@ -30,7 +50,7 @@ for request in sys.stdin:
         print(request.strip(),file=log)
     if obj.get('stop'):
         break
-    if 'monitor' in obj:
+    if 'monitor' in obj and mode != 'lost-ack':
         print(json.dumps(dict(event='monitor',enabled=obj['monitor'])))
 """
 
@@ -91,6 +111,7 @@ def main():
         env = {
             "HOME": name,
             "PATH": os.defpath,
+            "LANG": "C.UTF-8",
             "QT_QPA_PLATFORM": "offscreen",
             "XDG_RUNTIME_DIR": name,
             "XDG_CONFIG_HOME": str(config),
@@ -128,6 +149,20 @@ def main():
         check_dock(root, env, args.wayland)
         assert (root / "invocations").read_text().splitlines()[4:] == ["--input sample --strength 100 --model temporal --echo"]
         assert [json.loads(s) for s in (root / "commands").read_text().splitlines()][len(commands):] == [{"stop": True}]
+        for scenario, profile, mode in (
+            ("--missing-login", "input=missing", ""),
+            ("--missing-device", "input=missing", "duplicates"),
+            ("--watchdog", "strength=broken", "default"),
+        ):
+            beta.write_text(f"[General]\n{profile}\n")
+            (root / "behavior").write_text(mode)
+            before = (root / "invocations").read_bytes()
+            subprocess.run([image, scenario], env=env, check=True, timeout=40)
+            if scenario != "--watchdog":
+                assert (root / "invocations").read_bytes() == before
+            else:
+                calls = (root / "invocations").read_bytes()[len(before):].splitlines()
+                assert len(calls) == 8 and all(b"--input other --strength 85 " in row for row in calls), calls
         assert all(p.read_text() == text for p, text in old.items())
         if args.screenshots:
             args.screenshots.mkdir(exist_ok=True, parents=True)
@@ -135,7 +170,7 @@ def main():
                 shutil.copy2(file, args.screenshots / file.name)
     print(
         "PASS Orbit and Dock, 8 themes, 16 highlights, links, settings, tray close/recovery, "
-        "audio controls, preference migration and restart"
+        "audio controls, preference migration, safe device selection, worker timeouts and restart"
     )
 
 

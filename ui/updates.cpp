@@ -325,6 +325,8 @@ bool Updates::receive(const QJsonObject &msg) {
     } else if (type == "error" && (state_ == State::Checking || state_ == State::Downloading || state_ == State::Installing)) {
         state_ = State::Error;
         detail_ = failure(msg["code"].toString());
+        if (msg["code"] == "edition" && !dialog_->previews->isChecked())
+            detail_ = "The latest stable release has no build for this edition. Enable Include pre-releases to check for betas.";
         dialog_->resume->setChecked(false);
     } else if (state_ == State::Checking || state_ == State::Downloading) {
         if (type == "checking") return true;

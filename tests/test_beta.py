@@ -46,6 +46,7 @@ class Beta(unittest.TestCase):
         self.assertEqual("beta-1.3.0-1", release_tag("1.3.0beta1"))
         self.assertEqual("beta-1.3.0-2", release_tag("1.3.0beta2"))
         self.assertEqual("beta-1.3.0-3", release_tag("1.3.0beta3"))
+        self.assertEqual("beta-1.3.0-4", release_tag("1.3.0beta4"))
         self.assertEqual("beta-1.3.0-10", release_tag("1.3.0beta10"))
         self.assertEqual("beta-1.3.0-1-r2", release_tag("1.3.0beta1", 2))
         self.assertEqual("release-1.2.4", release_tag("1.2.4"))
@@ -81,6 +82,12 @@ class Beta(unittest.TestCase):
             "ui/panel.cpp",
             "ui/preferences.cpp",
             "tests/graph.py",
+            "tests/discovery.py",
+            "tests/session_recovery.py",
+            "tests/test_portable.py",
+            "packaging/appimage/portable_release.py",
+            "packaging/appimage/component_sources.py",
+            "packaging/appimage/source-files.tsv",
             "tests/panel.cpp",
             "resources/preview-beta.png",
             "resources/preview-dock.png",

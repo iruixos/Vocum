@@ -29,45 +29,68 @@ startup_error() {
     fi
 }
 
-# Only the bundle with its own Qt needs to isolate its plugins.
+# Only the bundle with its own Qt needs to isolate its plugins. Do this
+# before any probe so that a different host Qt cannot supply the backend.
 if [ -f "$appdir/usr/bin/qt.conf" ]; then
     unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
+    advice="Use the current bundled AppImage on a desktop with Fontconfig and OpenGL.
+Run it with --check-runtime in a terminal for the loader details."
 else
-    # --version exercises the real loader without starting a GUI, PipeWire
-    # or CUDA. A system Qt utility could report a different installation.
-    if diagnostic=$(LC_ALL=C "$program" --version 2>&1); then
-        if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
-            printf '%s\n' "$diagnostic"
-            exit 0
-        fi
-    else
-        status=$?
-        advice="Use the bundled AppImage with its own Qt and KDE.
-It needs an x86-64-v3 or newer CPU and glibc 2.43 or later.
-https://vocum.app/downloads/#bundled"
-        case "$diagnostic" in
-            *"version "?Qt_6.[0-9]*" not found"*)
-                minor=${diagnostic#*version ?Qt_6.}
-                minor=${minor%%[!0-9]*}
-                reason="Your system Qt is too old for this AppImage.
+    advice="Use the bundled x86-64 AppImage with its own Qt, KDE and audio libraries.
+https://github.com/iruixos/Vocum/releases"
+fi
+
+# Desktop launches check the helper too. Missing audio dependencies should
+# be reported before a login or updater restart is treated as successful.
+probe=--version
+case "$#:${1:-}" in
+    0:|1:--login|1:--login-filter) probe=--check-runtime ;;
+esac
+if diagnostic=$(unset VOCUM_UPDATE_ACK VOCUM_UPDATE_RESULT
+                LC_ALL=C.UTF-8 "$program" "$probe" 2>&1); then
+    if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
+        printf '%s\n' "$diagnostic"
+        exit 0
+    fi
+else
+    status=$?
+    case "$diagnostic" in
+        *"version "?GLIBC_[0-9]*" not found"*)
+            reason="Your system glibc is too old for this AppImage."
+            advice="The portable Vocum beta needs glibc 2.39 or later.
+Use a supported Linux release or build from source.
+https://github.com/iruixos/Vocum" ;;
+        *"version "?Qt_6.[0-9]*" not found"*)
+            minor=${diagnostic#*version ?Qt_6.}
+            minor=${minor%%[!0-9]*}
+            reason="Your system Qt is too old for this AppImage.
 Vocum needs Qt 6.$minor or later in the Qt 6 series." ;;
-            *libQt6*'cannot open shared object file'*)
-                reason="This AppImage could not find the required Qt 6 libraries." ;;
-            *"version "?GLIBC_[0-9]*" not found"*)
-                reason="Your system glibc is too old for this AppImage."
-                advice="Both AppImages need glibc 2.43 or later.
-On an x86-64-v3 or newer CPU, try Flatpak.
-https://vocum.app/downloads/#flatpak" ;;
-            *)
-                reason="Vocum could not load its system libraries.
-Run this AppImage with --version in a terminal for details." ;;
-        esac
-        message="$reason
+        *"version "?GLIBCXX_[0-9]*" not found"*|*"version "?CXXABI_[0-9]*" not found"*|*libstdc++.so*'cannot open shared object file'*)
+            reason="Vocum needs a compatible C++ runtime (libstdc++)." ;;
+        *libQt6*'cannot open shared object file'*)
+            reason="This AppImage could not find the required Qt 6 libraries." ;;
+        *libKF6*'cannot open shared object file'*)
+            reason="This AppImage could not find the required KDE Frameworks 6 libraries." ;;
+        *libpipewire*'cannot open shared object file'*|*libgst*'cannot open shared object file'*)
+            reason="This AppImage could not load its PipeWire or GStreamer audio libraries." ;;
+        *libfontconfig.so*'cannot open shared object file'*)
+            reason="Your desktop needs the Fontconfig runtime library."
+            advice="All editions use the desktop’s Fontconfig. Check libfontconfig1 on Debian or Ubuntu, or fontconfig on Fedora or Arch." ;;
+        *libOpenGL.so.0*'cannot open shared object file'*)
+            reason="Vocum could not find the OpenGL library libOpenGL.so.0."
+            advice="Check libopengl0 on Debian or Ubuntu, libglvnd-opengl on Fedora, or libglvnd on Arch. All editions use the desktop’s graphics libraries." ;;
+        *libGL*'cannot open shared object file'*|*libEGL*'cannot open shared object file'*)
+            reason="Your desktop needs the OpenGL and EGL runtime libraries."
+            advice="Check your desktop’s graphics packages and NVIDIA driver. All editions use these host libraries." ;;
+        *)
+            reason="Vocum could not load the application or its audio helper.
+Run the AppImage with --check-runtime in a terminal for details." ;;
+    esac
+    message="$reason
 
 $advice"
-        startup_error "$@"
-        exit "$status"
-    fi
+    startup_error "$@"
+    exit "$status"
 fi
 unset VOCUM_APPIMAGE_EXTRACTED
 case "${appdir##*/}" in

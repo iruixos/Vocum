@@ -10,6 +10,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QTextDocument>
 #include <QMouseEvent>
 #include <QPainterPath>
 #include <QPushButton>
@@ -878,8 +879,10 @@ void Panel::setState(const QString &state, const QString &action, const QString 
     status_->setText(issue);
     status_->setVisible(!issue.isEmpty());
     start->setToolTip(info);
-    input->setToolTip(input->currentText() +
-                      (input->isEnabled() ? "" : "\nStop filtering to change the microphone."));
+    input->setToolTip(input->currentIndex() < 0
+                          ? input->placeholderText()
+                          : Qt::convertFromPlainText(input->currentText() +
+                                                     (input->isEnabled() ? "" : "\nStop filtering to change the microphone.")));
     updateAction();
 }
 

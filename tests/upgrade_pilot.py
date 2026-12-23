@@ -87,7 +87,9 @@ def log(line):
         print(line, file=output)
 def send(**fields):
     print(json.dumps(fields), flush=True)
-if '--list' in sys.argv:
+if '--check-runtime' in sys.argv:
+    send(event='runtime', qt='6.8.2', pipewire='1.4.2')
+elif '--list' in sys.argv:
     send(default='test', sources=[dict(id='test', name='Studio microphone')])
 else:
     assert sys.argv[1:] == ['--input', 'test', '--strength', '71', '--model', 'temporal']
@@ -154,7 +156,8 @@ def prepare(work, runtime, bundled, v3_libraries):
     code = ('import build, shutil, sys; from types import SimpleNamespace; from pathlib import Path; '
             'build.pack_appdir=lambda appdir,runtime,target:shutil.copytree(appdir,sys.argv[1],symlinks=True); '
             'build.build(SimpleNamespace(runtime=Path(sys.argv[2]),runtime_licenses=Path("runtime-licenses"),'
-            'revision=1,v3_libraries=Path(sys.argv[4]) if sys.argv[4] else None,system_libs=sys.argv[3]=="system",output_dir=Path(sys.argv[1]).parent))')
+            'revision=1,portable=False,compat_v3=False,v3_libraries=Path(sys.argv[4]) if sys.argv[4] else None,'
+            'system_libs=sys.argv[3]=="system",output_dir=Path(sys.argv[1]).parent))')
     run(sys.executable, '-B', '-c', code, stage, runtime, 'bundled' if bundled else 'system',
         str(v3_libraries.resolve()) if v3_libraries else '', cwd=appimage)
     engine = stage / 'usr/lib/vocum/vocum-engine'

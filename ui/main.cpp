@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFrame>
+#include <QHash>
 #include <QIcon>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -67,9 +68,9 @@ class VocumWindow : public QWidget {
         const auto highlight = vocum::parseHighlight(settings_.value("developerHighlight").toString());
         if (highlight.isValid()) look_.highlight = highlight;
         look_.dock = settings_.value("layout").toString() == "dock";
-        look_.compact = settings_.value("dockCompact").toBool();
+        look_.compact = settings_.value("dockCompact").toString() == "true";
         look_.continuous = settings_.value("meters").toString() == "continuous";
-        look_.reduceMotion = settings_.value("reduceMotion").toBool();
+        look_.reduceMotion = settings_.value("reduceMotion").toString() == "true";
         closeToTray_ = settings_.value("minimiseToTray").toString() == "true";
         vocum::applyTheme(look_);
         setObjectName("vocumWindow");
@@ -85,7 +86,9 @@ class VocumWindow : public QWidget {
         scroll->setWidget(panel_);
         shell->addWidget(scroll);
         panel_->model->setCurrentIndex(settings_.value("model").toString() == "classic" ? 1 : 0);
-        panel_->strength->setValue(settings_.value("strength", 85).toInt());
+        bool validStrength = false;
+        const int strength = settings_.value("strength").toString().toInt(&validStrength);
+        panel_->strength->setValue(validStrength && strength >= 0 && strength <= 100 ? strength : 85);
         panel_->echo->setChecked(settings_.value("cancelEcho").toString() == "true");
         updates_ = new vocum::Updates(this, settings_, look_.theme, [this](bool resume) { quitForUpdate(resume); });
         updates_->button()->setParent(panel_);
@@ -126,6 +129,7 @@ class VocumWindow : public QWidget {
         connect(panel_->monitor, &QCheckBox::clicked, this, [this](bool enabled) {
             monitorPending_ = true;
             monitorMessage_.clear();
+            monitorTimer_.start(8000);
             command({{"monitor", enabled}});
             renderState();
         });
@@ -155,7 +159,10 @@ class VocumWindow : public QWidget {
         // The helper also tears down its PipeWire objects when stdin closes.
         disconnect(&search_, nullptr, this, nullptr);
         disconnect(&worker_, nullptr, this, nullptr);
-        search_.kill();
+        if (search_.state() != QProcess::NotRunning) {
+            search_.kill();
+            search_.waitForFinished(500);
+        }
         if (worker_.state() != QProcess::NotRunning) {
             command({{"stop", true}});
             worker_.closeWriteChannel();
@@ -172,24 +179,29 @@ class VocumWindow : public QWidget {
   protected:
     void showEvent(QShowEvent *event) override {
         QWidget::showEvent(event);
-        configuredSize_ = size();
+        layoutSize_ = configuredSize_ = size();
         previousLayoutSize_ = {};
         displacedSize_ = {};
     }
 
     void resizeEvent(QResizeEvent *event) override {
         QWidget::resizeEvent(event);
-        // On focus changes KWin may replay the last native size or a layout
-        // we just left (e.g. the expanded Dock). Restore only on activation
-        // change. A new compositor size from a drag or tile takes precedence.
+        // KWin may replay the last native size or the layout we just left
+        // during a focus change. A different drag or tile cancels a replay.
         displacedSize_ = {};
         if (event->spontaneous() && QGuiApplication::platformName() == "wayland") {
-            if (size() == configuredSize_ || size() == previousLayoutSize_)
-                displacedSize_ = event->oldSize();
-            else
+            if (size() == configuredSize_ || size() == previousLayoutSize_ ||
+                (previousLayoutSize_.isValid() && size() == previousLayoutSize_.expandedTo(minimumSize()))) {
+                // Qt 6.8 can report the previous native geometry as oldSize
+                // after a minimum height change. Keep the last actual layout.
+                displacedSize_ = layoutSize_;
+                displacement_.start();
+                if (dialog_ || recent(activation_)) restoreOnFocus();
+            } else
                 previousLayoutSize_ = {};
             configuredSize_ = size();
         }
+        if (!displacedSize_.isValid()) layoutSize_ = size();
         // Reflow first. Adjust only a strip or an undersized route after Qt
         // finishes this resize, without overriding a taller user window.
         const bool reflow = panel_->fitWidth(width());
@@ -205,11 +217,9 @@ class VocumWindow : public QWidget {
 
     void changeEvent(QEvent *event) override {
         QWidget::changeEvent(event);
-        if (event->type() == QEvent::ActivationChange && displacedSize_.isValid()) {
-            const auto restore = displacedSize_;
-            displacedSize_ = {};
-            if (isVisible() && windowState() == Qt::WindowNoState) resize(restore);
-        }
+        if (event->type() != QEvent::ActivationChange || QGuiApplication::platformName() != "wayland") return;
+        activation_.start();
+        if (recent(displacement_)) restoreOnFocus();
     }
 
     void closeEvent(QCloseEvent *event) override {
@@ -231,6 +241,21 @@ class VocumWindow : public QWidget {
     }
 
   private:
+    static bool recent(const QElapsedTimer &event) {
+        // Wayland may send activation and the matching configure in either
+        // order, in separate dispatches. Bound the correlation, never delay
+        // resizing or undo a custom size on some later focus change.
+        return event.isValid() && !event.hasExpired(250);
+    }
+
+    void restoreOnFocus() {
+        QTimer::singleShot(0, this, [this] {
+            const auto restore = displacedSize_;
+            displacedSize_ = {};
+            if (restore.isValid() && isVisible() && windowState() == Qt::WindowNoState) resize(restore);
+        });
+    }
+
     void fitLayout(bool keepWidth = false) {
         const auto space = screen()->availableGeometry().size() - QSize(16, 48);
         const int available = keepWidth ? qMin(width(), space.width()) : space.width();
@@ -411,6 +436,26 @@ class VocumWindow : public QWidget {
     }
 
     void configureProcesses() {
+        // The audio engine normally reports levels every 100 ms. Leave
+        // room for first-use CUDA compilation and the graph's own timeouts.
+        workerTimer_.setObjectName("audioWatchdog");
+        workerTimer_.setParent(this);
+        workerTimer_.setSingleShot(true);
+        connect(&workerTimer_, &QTimer::timeout, this, [this] {
+            if (mode_ == Mode::Starting)
+                failSession("The microphone or CUDA took too long to start. Check your device and NVIDIA driver, then retry.");
+            else if (mode_ == Mode::Running)
+                failSession("The audio helper stopped responding. Check your audio session and restart filtering.");
+        });
+        monitorTimer_.setObjectName("monitorWatchdog");
+        monitorTimer_.setParent(this);
+        monitorTimer_.setSingleShot(true);
+        connect(&monitorTimer_, &QTimer::timeout, this, [this] {
+            // After a lost acknowledgement we cannot tell whether playback
+            // is on. Close the whole graph instead of showing a false state.
+            if (mode_ == Mode::Running && monitorPending_)
+                failSession("Listening could not be confirmed. Filtering stopped. Check your audio output and try again.");
+        });
         searchTimer_.setSingleShot(true);
         connect(&searchTimer_, &QTimer::timeout, this, [this] {
             listTimeout_ = true;
@@ -435,20 +480,7 @@ class VocumWindow : public QWidget {
                                          "Microphones could not be listed. Check that PipeWire and WirePlumber are "
                                          "running, then refresh.");
             } else {
-                const auto devices = body.value("sources").toArray();
-                for (const auto device : devices) {
-                    const auto fields = device.toObject();
-                    const auto id = fields.value("id").toString();
-                    if (!id.isEmpty()) panel_->input->addItem(fields.value("name").toString(id), id);
-                }
-                if (panel_->input->count()) {
-                    int index = panel_->input->findData(preferredInput_);
-                    if (index < 0 && !loginPending_)
-                        index = std::max(panel_->input->findData(body.value("default").toString()), 0);
-                    panel_->input->setCurrentIndex(index);
-                } else {
-                    issue_ = "No input microphones found. Connect or enable a microphone, then refresh.";
-                }
+                populateInputs(body.value("sources").toArray(), body.value("default").toString());
             }
             finishDiscovery();
         });
@@ -474,6 +506,37 @@ class VocumWindow : public QWidget {
         });
         stopTimer_.setSingleShot(true);
         connect(&stopTimer_, &QTimer::timeout, this, [this] { worker_.kill(); });
+    }
+
+    void populateInputs(const QJsonArray &devices, const QString &systemDefault) {
+        QHash<QString, int> names, ids;
+        for (const auto device : devices) {
+            const auto fields = device.toObject();
+            ++ids[fields.value("id").toString()];
+            ++names[fields.value("name").toString()];
+        }
+        for (const auto device : devices) {
+            const auto fields = device.toObject();
+            const auto id = fields.value("id").toString();
+            if (id.trimmed().isEmpty() || id.contains(QChar::Null) || id == "vocum.microphone" || ids[id] != 1)
+                continue;
+            QString name = fields.value("name").toString();
+            if (name.trimmed().isEmpty())
+                name = id;
+            else if (names[name] > 1)
+                name += " · " + id;
+            panel_->input->addItem(name, id);
+        }
+        if (!panel_->input->count()) {
+            issue_ = "No input microphones found. Connect or enable a microphone, then refresh.";
+            return;
+        }
+        int index = panel_->input->findData(preferredInput_);
+        if (!loginPending_ && preferredInput_.isEmpty())
+            index = std::max(panel_->input->findData(systemDefault), 0);
+        if (!loginPending_ && index < 0)
+            issue_ = "The saved microphone is unavailable. Reconnect it and refresh, or select another input.";
+        panel_->input->setCurrentIndex(index);
     }
 
     void cancelLoginStart() {
@@ -532,9 +595,7 @@ class VocumWindow : public QWidget {
 
     void discover() {
         if (mode_ != Mode::Idle || scanning_) return;
-        preferredInput_ = !loginPending_ && panel_->input->currentIndex() >= 0
-                              ? panel_->input->currentData().toString()
-                              : settings_.value("input").toString();
+        preferredInput_ = settings_.value("input").toString();
         panel_->input->clear();
         issue_.clear();
         scanning_ = true;
@@ -555,6 +616,7 @@ class VocumWindow : public QWidget {
                          "--strength", QString::number(panel_->strength->value()),
                          "--model",    panel_->model->currentData().toString()};
         if (panel_->echo->isChecked()) args.append("--echo");
+        workerTimer_.start(30000);
         worker_.start(enginePath(), args);
     }
 
@@ -565,6 +627,8 @@ class VocumWindow : public QWidget {
 
     void stopFilter() {
         if (mode_ == Mode::Stopping || mode_ == Mode::Idle) return;
+        workerTimer_.stop();
+        monitorTimer_.stop();
         mode_ = Mode::Stopping;
         command({{"stop", true}});
         worker_.closeWriteChannel();
@@ -572,31 +636,55 @@ class VocumWindow : public QWidget {
         renderState();
     }
 
+    void failSession(const QString &reason) {
+        if (mode_ != Mode::Starting && mode_ != Mode::Running) return;
+        issue_ = reason;
+        if (worker_.state() != QProcess::NotRunning) stopFilter();
+    }
+
     void readEvents() {
+        constexpr qint64 maxLine = 16 * 1024;
         while (worker_.canReadLine()) {
-            const auto evt = QJsonDocument::fromJson(worker_.readLine()).object();
+            const auto line = worker_.readLine(maxLine + 1);
+            if (mode_ == Mode::Stopping) continue;
+            if (!line.endsWith('\n')) {
+                failSession("The audio helper sent an oversized message. Restart filtering.");
+                break;
+            }
+            const auto evt = QJsonDocument::fromJson(line).object();
             const auto type = evt.value("event").toString();
-            if (type == "error") {
-                issue_ = evt.value("message").toString("The audio helper reported an error.");
-                renderState();
+            if (type.isEmpty()) {
+                failSession("The audio helper sent an invalid message. Restart filtering.");
+            } else if (type == "error") {
+                const auto message = evt.value("message").toString().trimmed();
+                failSession(message.isEmpty() ? "The audio helper reported an error." : message.left(1200));
             } else if (type == "ready" && mode_ == Mode::Starting) {
                 mode_ = Mode::Running;
+                workerTimer_.start(12000);
                 gpu_ = evt.value("gpu").toString();
                 settings_.setValue("input", panel_->input->currentData());
                 renderState();
             } else if (type == "monitor" && mode_ == Mode::Running && evt.value("enabled").isBool()) {
+                monitorTimer_.stop();
                 monitorPending_ = false;
                 panel_->monitor->setChecked(evt.value("enabled").toBool());
                 monitorMessage_ = evt.value("message").toString();
                 renderState();
-            } else if (type == "levels" && mode_ == Mode::Running) {
+            } else if (type == "levels" && mode_ == Mode::Running &&
+                       evt.value("input").isDouble() && evt.value("output").isDouble()) {
+                workerTimer_.start(12000);
                 const bool playback = evt.value("playback").toBool();
                 if (playback != playbackConnected_) {
                     playbackConnected_ = playback;
                     updateEchoState();
                 }
-                panel_->setLevels(evt.value("input").toDouble(), evt.value("output").toDouble());
+                panel_->setLevels(std::clamp(evt.value("input").toDouble(), 0., 1.),
+                                  std::clamp(evt.value("output").toDouble(), 0., 1.));
             }
+        }
+        if (worker_.bytesAvailable() >= maxLine) {
+            worker_.readAllStandardOutput();
+            failSession("The audio helper sent an oversized message. Restart filtering.");
         }
     }
 
@@ -611,7 +699,10 @@ class VocumWindow : public QWidget {
 
     void endSession() {
         playbackConnected_ = false;
+        workerTimer_.stop();
+        monitorTimer_.stop();
         stopTimer_.stop();
+        gpu_.clear();
         mode_ = Mode::Idle;
         panel_->monitor->setChecked(false);
         monitorPending_ = false;
@@ -687,12 +778,13 @@ class VocumWindow : public QWidget {
     vocum::SettingsDialog *dialog_ = nullptr;
     bool playbackConnected_ = false, closeToTray_ = false;
     int updateExit_ = 0, expandedHeight_ = 0;
-    QSize configuredSize_, previousLayoutSize_, displacedSize_;
+    QSize layoutSize_, configuredSize_, previousLayoutSize_, displacedSize_;
+    QElapsedTimer activation_, displacement_;
     QTimer trayCheck_;
     QSystemTrayIcon *tray_ = nullptr;
     QAction *trayStop_ = nullptr;
     QProcess search_, worker_;
-    QTimer searchTimer_, stopTimer_;
+    QTimer searchTimer_, stopTimer_, workerTimer_, monitorTimer_;
     QTimer loginRetry_;
     QElapsedTimer loginWait_;
     bool loginPending_;
@@ -715,9 +807,10 @@ int main(int argc, char **argv) {
         }
         if (flag == "--help" || flag == "-h") {
             std::puts(
-                "Usage: vocum [--version | --check | --check-classic | --list-inputs | --login | --login-filter]\n"
+                "Usage: vocum [--version | --check-runtime | --check | --check-classic | --list-inputs | --login | --login-filter]\n"
                 "Run without arguments to open the microphone control panel.\n"
                 "  --version      Print the Vocum version.\n"
+                "  --check-runtime Verify both executables load and print Qt and PipeWire versions without using audio or CUDA.\n"
                 "  --check        Test Temporal on CUDA without using a microphone.\n"
                 "  --check-classic Test the 1.2.4 noise filter on CUDA.\n"
                 "  --list-inputs  List available microphone inputs as JSON.\n"
@@ -725,7 +818,7 @@ int main(int argc, char **argv) {
                 "  --login-filter Start filtering the saved microphone at login.");
             return 0;
         }
-        if (flag == "--check" || flag == "--check-classic" || flag == "--list-inputs") {
+        if (flag == "--check-runtime" || flag == "--check" || flag == "--check-classic" || flag == "--list-inputs") {
             QCoreApplication app(argc, argv);
             const auto path = QFile::encodeName(enginePath());
             const char *action = flag == "--list-inputs" ? "--list" : flag.constData();

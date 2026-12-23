@@ -1,6 +1,10 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 3.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 4.
+
+## Beta 4 distribution builds
+
+Vocum’s Debian 13 AppImage build and component source checks draw on [DiskLens](https://github.com/iruixos/DiskLens), also by iruixos under the MIT license. The Vocum scripts handle the audio helper, PipeWire modules, and existing update editions. See [third-party notices](THIRD-PARTY.md#portable-packages) and the [release build instructions](UPDATES.md) for the bundled inputs and packaging changes.
 
 ## Source comparison for Vocum 1.0.0
 

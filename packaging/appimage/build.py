@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a Type 2 AppImage using installed Arch/CachyOS packages and an upstream runtime."""
+"""Build a Type 2 AppImage from a Debian or Arch development root."""
 import argparse
 import hashlib
 import json
@@ -14,12 +14,15 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
-from portable import bundle_libraries, copy, output, write_notices
+from portable import HOST_LIBRARY, bundle_libraries, copy, output, write_notices
 from vocum_build import VERSION, changes
 sys.path.insert(0, str(HERE.parent / "updater"))
 from installation import identity
 from releases import EDITIONS, channel_for, order, suffix
+
+PORTABLE_RUNTIME = "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46"
 
 
 def stage_updates(prefix, edition, revision):
@@ -89,14 +92,72 @@ def check_baseline_isa(binary):
                          "Build the system-libraries edition with a baseline x86-64 toolchain and startup files.")
 
 
+def relocate_pipewire(prefix):
+    # The Debian modules have an absolute DT_RUNPATH. It suppresses
+    # inheritance of the engine's relative RPATH for dlopen dependencies
+    # (notably libselinux on Arch). Only change these private copies.
+    for module in (prefix / "lib").rglob("libpipewire-module-*.so"):
+        if module.is_symlink() or not module.is_file():
+            raise SystemExit(f"Unexpected module path {module}")
+        subprocess.run(["patchelf", "--remove-rpath", module], check=True)
+
+
+def check_portable(prefix, programs, bundled):
+    """Check every staged ELF, including Qt backends and dynamically opened SPA modules."""
+    versions = {}
+    for path in prefix.rglob("*"):
+        if not path.is_file():
+            continue
+        with path.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                continue
+        check_baseline_isa(path)
+        required = output("readelf", "--wide", "--version-info", path).partition("Version needs section")[2]
+        for match in re.findall(r"Name: GLIBC_(2(?:\.\d+)+)\b", required):
+            versions.setdefault(tuple(map(int, match.split("."))), set()).add(path.name)
+        dynamic = output("readelf", "--wide", "-d", path)
+        search = re.findall(r"\((RPATH|RUNPATH)\).*?\[(.*?)\]", dynamic)
+        expected = [("RPATH", "$ORIGIN/../lib:$ORIGIN/..")] if bundled and path in programs else []
+        if search != expected:
+            raise SystemExit(f"Unexpected library search path in {path.name}: {search}")
+        if bundled:
+            needed = re.findall(r"Shared library: \[(.+?)\]", dynamic)
+            for name in needed:
+                if not HOST_LIBRARY.fullmatch(name) and not (prefix / "lib" / name).is_file():
+                    raise SystemExit(f"Unbundled dependency of {path.name}: {name}")
+    if not versions:
+        raise SystemExit("Portable payload has no glibc imports.")
+    highest = max(versions)
+    floor = ".".join(map(str, highest))
+    if highest > (2, 39):
+        raise SystemExit(f"Portable build exceeds glibc 2.39: {floor} required by {sorted(versions[highest])}")
+    if bundled:
+        for program in programs:
+            for line in output("ldd", program).splitlines():
+                if "not found" in line:
+                    raise SystemExit(f"{program.name}: {line}")
+                match = re.match(r"\s*(\S+) => (/.+) \(0x[\da-f]+\)$", line)
+                if match and not HOST_LIBRARY.fullmatch(match[1]) and not Path(match[2]).resolve().is_relative_to(prefix):
+                    raise SystemExit(f"{program.name} loaded a build host dependency: {line}")
+    print(f"Highest glibc import {floor} in {sorted(versions[highest])}", flush=True)
+    return floor
+
+
 def build(args):
+    portable = args.portable
+    if args.compat_v3 and (not portable or args.system_libs):
+        raise SystemExit("--compat-v3 requires a bundled --portable build.")
+    if portable and args.v3_libraries:
+        raise SystemExit("The old v3 libraries require a newer glibc than the portable target.")
     if args.system_libs and args.v3_libraries:
         raise SystemExit("Use --v3-libraries only for bundled builds")
     order(VERSION, args.revision)
     changes()  # Fail early if the matching update notes are missing.
     runtime = args.runtime.resolve()
+    if portable and hashlib.sha256(runtime.read_bytes()).hexdigest() != PORTABLE_RUNTIME:
+        raise SystemExit("Use the pinned fedfad5 runtime for portable builds.")
     digest_field(runtime)  # Reject invalid runtimes before executing them.
-    if args.system_libs or args.v3_libraries:
+    if portable or args.system_libs or args.v3_libraries:
         check_baseline_isa(runtime)
     target_dir = args.output_dir.resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -117,7 +178,7 @@ def build(args):
             (appdir / name).symlink_to(target)
         prefix = appdir / "usr"
         helper = prefix / "lib/vocum/vocum-engine"
-        if args.system_libs or args.v3_libraries:
+        if portable or args.system_libs or args.v3_libraries:
             from audit_isa import check_baseline_code
 
             for binary in (prefix / "bin/vocum", helper):
@@ -135,26 +196,37 @@ def build(args):
                 baseline = stage(args.v3_libraries, work, prefix)
             else:
                 baseline = write_notices(prefix, bundle_libraries(prefix))
+            if portable and baseline != 1:
+                raise SystemExit(f"Portable AppImages need baseline x86-64 packages, found v{baseline}.")
+            if portable:
+                relocate_pipewire(prefix)
             # Restrict the private PipeWire plugin paths to the audio helper. A browser
             # opened from Vocum then inherits the desktop's normal audio environment.
             helper.rename(helper.with_suffix(".bin"))
             copy(HERE / "vocum-engine", helper)
+            helper.chmod(0o755)
+            helper = helper.with_suffix(".bin")
             architecture = "x86_64" + (f"-v{baseline}" if baseline > 1 else "")
             cpu_note = f"Maximum x86-64 package architecture level: v{baseline}"
         write_runtime_notice(prefix / "share/licenses", runtime, args.runtime_licenses)
-        # Each GLIBC_* string in an imported symbol version table names a required ABI.
-        elf_files = [p for p in prefix.rglob("*") if p.is_file() and
-                     (p.name.endswith(".so") or ".so." in p.name or p.name in ("vocum", "vocum-engine", "vocum-engine.bin"))]
-        versions = [tuple(map(int, match.split(b"."))) for p in elf_files
-                    for match in re.findall(rb"\bGLIBC_(2(?:\.[0-9]+)+)\x00", p.read_bytes())]
-        glibc = ".".join(map(str, max(versions)))
+        if portable:
+            glibc = check_portable(prefix, [prefix / "bin/vocum", helper], not args.system_libs)
+        else:
+            versions = [tuple(map(int, match.split(b"."))) for p in prefix.rglob("*")
+                        if p.is_file() and (".so" in p.name or p in (prefix / "bin/vocum", helper))
+                        for match in re.findall(rb"\bGLIBC_(2(?:\.[0-9]+)+)\x00", p.read_bytes())]
+            glibc = ".".join(map(str, max(versions)))
         note = (f"Minimum glibc version: {glibc}\n"
                 f"{cpu_note}\n"
                 f"Standalone runtime SHA-256: {hashlib.sha256(runtime.read_bytes()).hexdigest()}\n")
         (prefix / "share/doc/vocum/APPIMAGE-BUILD.txt").write_text(note)
         print(note, flush=True)
-        stage_updates(prefix, architecture, args.revision)
-        pack_appdir(appdir, runtime, target_dir / f"Vocum-{VERSION}-{architecture}{suffix(args.revision)}.AppImage")
+        # Older updaters match the edition and embedded identity exactly. Give
+        # those clients the same tested payload under their original identity.
+        editions = [architecture, "x86_64-v3"] if args.compat_v3 else [architecture]
+        for edition in editions:
+            stage_updates(prefix, edition, args.revision)
+            pack_appdir(appdir, runtime, target_dir / f"Vocum-{VERSION}-{edition}{suffix(args.revision)}.AppImage")
 
 
 def pack_appdir(appdir, runtime, target):
@@ -182,8 +254,9 @@ def pack_appdir(appdir, runtime, target):
             staging.chmod(0o755)
             probe = [str(staging), "--appimage-extract-and-run"]
             if (subprocess.check_output([*probe, "--version"]).strip() != f"Vocum {info['version']}".encode()
-                    or json.loads(subprocess.check_output([*probe, "--update-info"])) != info):
-                raise ValueError("The built AppImage failed its version or identity check")
+                    or json.loads(subprocess.check_output([*probe, "--update-info"])) != info
+                    or json.loads(subprocess.check_output([*probe, "--check-runtime"])).get("event") != "runtime"):
+                raise ValueError("The built AppImage failed its version, identity or runtime check")
             staging.replace(target)
         finally:
             staging.unlink(missing_ok=True)
@@ -198,6 +271,10 @@ if __name__ == "__main__":
                         help="runtime component notices (defaults to those for fedfad5)")
     parser.add_argument("--output-dir", type=Path, default=PROJECT)
     parser.add_argument("--revision", type=int, default=1, help="packaging revision, starting at 1 per version")
+    parser.add_argument("--portable", action="store_true",
+                        help="require the pinned runtime, baseline x86-64 and glibc imports through 2.39")
+    parser.add_argument("--compat-v3", action="store_true",
+                        help="also package the portable build for existing x86_64-v3 updaters")
     parser.add_argument("--v3-libraries", type=Path,
                         help="reuse the pinned libraries of Vocum-1.2.4-x86_64-v3.AppImage")
     parser.add_argument("--system-libs", action="store_true",

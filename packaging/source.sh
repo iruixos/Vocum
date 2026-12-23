@@ -10,7 +10,7 @@ files=(
     audio/*.{cpp,hpp} engine/MODEL.md engine/TEMPORAL.md engine/temporal.f32 engine/temporal.sha256 engine/*.{cpp,cu,hpp} engine/training/*.{cpp,py,sh}
     engine/training/temporal/*.{py,sha256} engine/training/speaker/*.py
     packaging/KissFFT-COPYING packaging/source.sh packaging/{portable,vocum_build}.py
-    packaging/appimage/{AppRun,vocum-engine,*.py}
+    packaging/appimage/{AppRun,vocum-engine,*.py,source-files.tsv}
     packaging/appimage/runtime-licenses/{libfuse-LGPL2.txt,musl-COPYRIGHT,*-LICENSE}
     packaging/flatpak/*.{py,sh,json,xml} packaging/rpm/{build.sh,vocum.spec}
     packaging/updater/{installation.py,releases.py,supervisor.py,public.pem}

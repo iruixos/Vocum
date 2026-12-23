@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QStandardPaths>
+#include <pipewire/version.h>
 
 #include <algorithm>
 #include <array>
@@ -41,11 +42,14 @@ void report(const QJsonObject& event) {
 
 void listInputs() {
     QJsonArray sources;
+    QJsonObject result;
     for (const auto& device : vocum::list_inputs()) {
-        sources.append(QJsonObject{{"id", QString::fromStdString(device.id)},
-                                   {"name", QString::fromStdString(device.name)}});
+        const auto id = QString::fromStdString(device.id);
+        if (device.is_default) result.insert("default", id);
+        sources.append(QJsonObject{{"id", id}, {"name", QString::fromStdString(device.name)}});
     }
-    report({{"sources", sources}});
+    result.insert("sources", sources);
+    report(result);
 }
 
 // Control messages arrive independently of graph activity. Closing the GUI pipe
@@ -192,7 +196,11 @@ int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
     const QStringList args = app.arguments().mid(1);
     try {
-        if (args == QStringList{"--list"}) {
+        if (args == QStringList{"--check-runtime"}) {
+            // This probe must never initialize CUDA or connect to the audio graph.
+            vocum::check_audio_client();
+            report({{"event", "runtime"}, {"qt", qVersion()}, {"pipewire", pw_get_library_version()}});
+        } else if (args == QStringList{"--list"}) {
             listInputs();
         } else if (args == QStringList{"--check"} || args == QStringList{"--check-classic"}) {
             checkGpu(args[0] == "--check" ? vocum::Model::Temporal : vocum::Model::Classic);
@@ -209,7 +217,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Expected [--model temporal|classic] [--echo].");
             stream(args[1], strength, model, echo);
         } else {
-            throw std::runtime_error("Use --list, --check, --check-classic, or --input DEVICE --strength 0..100 [--model temporal|classic] [--echo].");
+            throw std::runtime_error("Use --list, --check-runtime, --check, --check-classic, or --input DEVICE --strength 0..100 [--model temporal|classic] [--echo].");
         }
     } catch (const std::exception& e) {
         report({{"event", "error"}, {"message", QString::fromUtf8(e.what())}});

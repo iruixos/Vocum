@@ -14,6 +14,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QTextDocument>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPainterPath>
@@ -712,7 +713,11 @@ void SettingsDialog::syncSession(const Panel &panel, bool scanning, bool loginBu
 }
 
 void SettingsDialog::describe() {
-    input_->setToolTip(input_->currentText());
+    input_->setToolTip(Qt::convertFromPlainText(input_->currentText()));
+    auto *loginFilter = modes_->button(int(LoginMode::Filter));
+    const bool selected = input_->currentIndex() >= 0;
+    loginFilter->setEnabled(modes_->button(int(LoginMode::Open))->isEnabled() && selected);
+    loginFilter->setToolTip(selected ? loginFilter->accessibleDescription() : "Choose a microphone first.");
     percentage_->setText(QString::number(strength_->value()) + "%");
     filterHint_->setText(model_->currentData() == "classic"
                              ? "Classic uses the Vocum 1.2.4 model for comparison."
