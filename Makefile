@@ -5,6 +5,7 @@ BUILD ?= build
 PREFIX ?= /usr
 LIBEXECDIR ?= $(PREFIX)/lib/vocum
 VOCUM_VERSION ?= $(shell sed -n 's/^pkgver=//p' PKGBUILD)
+readme_header = $(if $(findstring beta,$(VOCUM_VERSION)),resources/readme-header-beta.png,resources/vocum-header.png)
 RCC ?= $(shell $(PKG_CONFIG) --variable=libexecdir Qt6Core)/rcc
 MOC ?= $(shell $(PKG_CONFIG) --variable=libexecdir Qt6Core)/moc
 KF6_INCLUDEDIR ?= $(shell $(PKG_CONFIG) --variable=prefix KF6WindowSystem)/include/KF6
@@ -17,7 +18,7 @@ gui_moc = $(BUILD)/moc_loginportal.cpp
 engine_libs = Qt6Core libpipewire-0.3 gstreamer-fft-1.0
 engine_sources = service/main.cpp audio/routing.cpp engine/echo.cpp engine/denoiser.cpp engine/spectrum.cpp engine/temporal.cpp
 
-.PHONY: all install
+.PHONY: all install install-docs
 all: $(BUILD)/vocum $(BUILD)/vocum-engine
 
 $(BUILD):
@@ -35,15 +36,17 @@ $(BUILD)/vocum: Makefile PKGBUILD $(gui_sources) $(gui_resources) $(gui_moc) $(w
 $(BUILD)/vocum-engine: $(engine_sources) engine/temporal.f32 audio/routing.hpp $(wildcard engine/*.hpp) | $(BUILD)
 	$(compile) $(shell $(PKG_CONFIG) --cflags $(engine_libs)) $(engine_sources) $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(engine_libs)) -ldl -pthread -o "$@"
 
-install: all
+install: all install-docs
 	install -Dm755 $(BUILD)/vocum "$(DESTDIR)$(PREFIX)/bin/vocum"
 	install -Dm755 $(BUILD)/vocum-engine "$(DESTDIR)$(LIBEXECDIR)/vocum-engine"
 	install -Dm644 resources/vocum.desktop "$(DESTDIR)$(PREFIX)/share/applications/vocum.desktop"
 	install -Dm644 resources/vocum.svg "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/vocum.svg"
+
+install-docs:
 	install -Dm644 README.md "$(DESTDIR)$(PREFIX)/share/doc/vocum/README.md"
 	install -Dm644 UPDATES.md "$(DESTDIR)$(PREFIX)/share/doc/vocum/UPDATES.md"
-	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum" RELEASE_NOTES_*.md
-	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum/resources" resources/vocum-header.png resources/preview*.png
+	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum" "RELEASE_NOTES_$(VOCUM_VERSION).md"
+	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum/resources" "$(readme_header)" resources/preview*.png
 	install -Dm644 PROVENANCE.md "$(DESTDIR)$(PREFIX)/share/doc/vocum/PROVENANCE.md"
 	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/licenses/vocum" LICENSE THIRD-PARTY.md COPYING.LGPL-3.0 COPYING.GPL-3.0 resources/*-COPYING
 	ln -sf ../../licenses/vocum/LICENSE ../../licenses/vocum/THIRD-PARTY.md "$(DESTDIR)$(PREFIX)/share/doc/vocum/"

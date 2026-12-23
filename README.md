@@ -1,8 +1,6 @@
-<p align="center">
-  <img src="resources/vocum-icon.png" alt="Vocum icon" width="180" height="180" />
-</p>
-
-<h1 align="center">Vocum</h1>
+<h1 align="center">
+  <img src="resources/readme-header-beta.png" alt="Vocum Beta" width="100%" />
+</h1>
 
 <p align="center">
   <strong>Filter microphone noise in real time on Linux with your NVIDIA GPU.</strong>

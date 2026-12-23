@@ -83,7 +83,7 @@ python3 -B sign_updates.py verify --github --out "$out" "$out"/*.AppImage
 ## Next beta
 
 1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README, panel label and these instructions. For Beta 2, `1.3.0beta2` produces `beta-1.3.0-2`. A stable version continues to produce `release-<version>`.
-2. Write `RELEASE_NOTES_<version>.md` before building. The post-update confirmation embeds up to 64 KiB of the **What’s new** section, stopping at the next level-two heading.
+2. Write `RELEASE_NOTES_<version>.md` before building. The source package and installed documentation include only the note matching the build version. Keep older notes in the release history. The post-update confirmation embeds up to 64 KiB of the **What’s new** section, stopping at the next level-two heading. Reuse [the Beta header](resources/readme-header-beta.png) for the next beta and update the tag in the GitHub release description.
 3. Each version starts at packaging revision 1. A packaging-only rebuild of an existing version uses `--revision 2` and appends `-r2`. A new beta increments the beta number. Retain byte-identical original files for any unchanged editions. Never reuse an existing version and revision for different bytes.
 
 ## Installation and recovery

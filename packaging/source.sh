@@ -6,7 +6,7 @@ version=$(sed -n 's/^pkgver=//p' PKGBUILD)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-?(alpha|beta|rc)\.?[0-9]+)?$ ]] || exit 2
 files=(
     .gitattributes .gitignore COPYING.GPL-3.0 COPYING.LGPL-3.0 LICENSE Makefile PKGBUILD
-    PROVENANCE.md README.md RELEASE_NOTES_*.md THIRD-PARTY.md UPDATES.md build.sh sign_updates.py
+    PROVENANCE.md README.md "RELEASE_NOTES_${version}.md" THIRD-PARTY.md UPDATES.md build.sh sign_updates.py
     audio/*.{cpp,hpp} engine/MODEL.md engine/TEMPORAL.md engine/temporal.f32 engine/temporal.sha256 engine/*.{cpp,cu,hpp} engine/training/*.{cpp,py,sh}
     engine/training/temporal/*.{py,sha256} engine/training/speaker/*.py
     packaging/KissFFT-COPYING packaging/source.sh packaging/{portable,vocum_build}.py

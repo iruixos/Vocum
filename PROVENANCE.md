@@ -27,6 +27,8 @@ Retraining with the recorded seeds, tools and voice data reproduced the shipped 
 
 We used OpenAI image generation to create the original Vocum header and the standalone ribbon V introduced in the 1.0.2 control panel. That V served as the reference for the Retro Terminal, Aero and Vapourwave header artwork introduced in 1.2.1. We used the same ribbon as a reference to generate six more variants for 1.2.2. Vocum draws the animated scenery in Qt. The system tray uses the vector paths from the hand-drawn SVG launcher icon, which was also exported as a 512-pixel PNG.
 
+The [GitHub Beta header](resources/readme-header-beta.png) uses the LinkWatch and DiskLens banner layout. OpenAI image generation produced the waveform and ribbon illustration. The Qt export uses Vocum’s original iruixos vector marks and the LinkWatch Beta badge.
+
 ## Software and distribution
 
 Vocum’s source code, model weights and CUDA kernel are released under the [MIT license](LICENSE). The Arch and RPM packages use Qt, KDE, PipeWire, GStreamer and other libraries supplied by the operating system. Portable packages include additional libraries listed in their inventories. Vocum loads the separately installed NVIDIA driver or the matching Flatpak extension.

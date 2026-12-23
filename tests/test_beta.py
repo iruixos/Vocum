@@ -2,9 +2,11 @@
 
 import hashlib
 import re
+import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -56,10 +58,14 @@ class Beta(unittest.TestCase):
         self.assertTrue(changes().strip())
         self.assertNotIn(b"## Testing", changes())
 
-    def test_source_inventory(self):
-        files = subprocess.check_output(
-            ["bash", "packaging/source.sh", "--list"], text=True, cwd=SOURCE
+    @staticmethod
+    def source_files(root):
+        return subprocess.check_output(
+            ["bash", "packaging/source.sh", "--list"], text=True, cwd=root
         ).splitlines()
+
+    def test_source_inventory(self):
+        files = self.source_files(SOURCE)
         self.assertEqual(len(files), len(set(files)))
         for path in (
             "engine/temporal.f32",
@@ -71,6 +77,7 @@ class Beta(unittest.TestCase):
             "tests/graph.py",
             "tests/panel.cpp",
             "resources/preview-beta.png",
+            "resources/readme-header-beta.png",
             f"RELEASE_NOTES_{VERSION}.md",
         ):
             self.assertIn(path, files)
@@ -78,6 +85,31 @@ class Beta(unittest.TestCase):
         self.assertFalse(
             any(p.endswith((".wav", ".npy", ".npz", ".pt", ".flac", ".AppImage")) for p in files)
         )
+
+    def test_only_matching_release_note_is_packaged(self):
+        current = f"RELEASE_NOTES_{VERSION}.md"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in self.source_files(SOURCE):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(SOURCE / name, root / name)
+            (root / "RELEASE_NOTES_0.0.1.md").write_text("Old release")
+            notes = [p for p in self.source_files(root) if p.startswith("RELEASE_NOTES_")]
+            self.assertEqual(notes, [current])
+            subprocess.run(
+                ["make", "-s", "install-docs", "PREFIX=/usr", f"DESTDIR={root / 'out'}"],
+                cwd=root,
+                check=True,
+            )
+            docs = root / "out/usr/share/doc/vocum"
+            self.assertEqual(list(docs.glob("RELEASE_NOTES_*.md")), [docs / current])
+            self.assertEqual((docs / current).read_bytes(), (SOURCE / current).read_bytes())
+            if "beta" in VERSION:
+                banner = "resources/readme-header-beta.png"
+                self.assertEqual((docs / banner).read_bytes(), (SOURCE / banner).read_bytes())
+                for name in ("README.md", current):
+                    self.assertIn(banner, (docs / name).read_text())
+                self.assertNotIn(banner.encode(), changes())
 
     def test_model(self):
         data = (SOURCE / "engine/temporal.f32").read_bytes()
@@ -89,8 +121,6 @@ class Beta(unittest.TestCase):
         )
 
     def test_reject_unverified_library_bundle(self):
-        import tempfile
-
         sys.path[:0] = [str(SOURCE / "packaging"), str(SOURCE / "packaging/appimage")]
         try:
             from v3 import stage
