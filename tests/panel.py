@@ -1,8 +1,9 @@
-"""Check the real controls offscreen in a disposable profile, without audio hardware."""
+"""Test the controls in a disposable profile, optionally using a private KWin display."""
 
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -34,10 +35,42 @@ for request in sys.stdin:
 """
 
 
+def check_dock(root, env, wayland):
+    """Fit the 525 × 840 user window and its decorations even at 200% scaling."""
+    env = env.copy()
+    width, height = 2560, 1920
+    image = root / "panel"
+    cmd = [str(image), "--dock-geometry"]
+    if wayland:
+        env.pop("DBUS_SESSION_BUS_ADDRESS")
+        env.update(QT_QPA_PLATFORM="wayland", QT_QPA_PLATFORMTHEME="kde", XDG_CURRENT_DESKTOP="KDE",
+                   XDG_DATA_HOME=str(root / "data"), XDG_STATE_HOME=str(root / "state"),
+                   XDG_CACHE_HOME=str(root / "cache"), DBUS_SYSTEM_BUS_ADDRESS="disabled:",
+                   ATSPI_DBUS_IMPLEMENTATION="dbus-daemon", KWIN_COMPOSE="Q", LIBGL_ALWAYS_SOFTWARE="1")
+        cmd = ["dbus-run-session", "--", "kwin_wayland", "--virtual", "--no-kactivities", "--no-lockscreen",
+               "--no-global-shortcuts", "--width", str(width), "--height", str(height), "--exit-with-session",
+               shlex.join(cmd)]
+    else:
+        display = root / "dock-display.json"
+        display.write_text(json.dumps({"screens": [{"name": "Dock", "x": 0, "y": 0, "width": width,
+                                                    "height": height, "logicalDpi": 96}]}))
+        env["QT_QPA_PLATFORM"] = f"offscreen:configfile={display}"
+    beta = root / "config/Vocum/VocumBeta.conf"
+    for theme in ("dark", "the-developer"):
+        live = theme == "the-developer"
+        beta.write_text(f"[General]\nlayout=orbit\ntheme={theme}\ndeveloperHighlight=#f527a5\n"
+                        f"strength={100 if live else 85}\ncancelEcho={'true' if live else 'false'}\n")
+        subprocess.run(cmd, env=env, cwd=root, timeout=45, check=True)
+        # The compositor can exit successfully even when its client fails.
+        assert (root / ("passed-" + theme)).exists(), theme
+    print("PASS Dock geometry, focus, collapse and reflow on", "KWin Wayland" if wayland else "Qt offscreen")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--wayland", action="store_true", help="Run the Dock cases on a private KWin compositor")
     parser.add_argument("--scale", type=float, choices=(1., 1.25, 1.5, 2.), default=1.)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as name:
@@ -92,6 +125,9 @@ def main():
         for slug in ("studio-1978", "studio-1976", "sakura", "obsidian", "deep-space", "deepspace", "future"):
             beta.write_text(f"[General]\ntheme={slug}\nlayout=studio\ndeveloperHighlight=oops\n")
             subprocess.run([image, "--migration", slug], env=env, check=True, timeout=15)
+        check_dock(root, env, args.wayland)
+        assert (root / "invocations").read_text().splitlines()[4:] == ["--input sample --strength 100 --model temporal --echo"]
+        assert [json.loads(s) for s in (root / "commands").read_text().splitlines()][len(commands):] == [{"stop": True}]
         assert all(p.read_text() == text for p, text in old.items())
         if args.screenshots:
             args.screenshots.mkdir(exist_ok=True, parents=True)

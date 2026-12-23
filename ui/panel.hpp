@@ -22,11 +22,12 @@ class Panel final : public QWidget {
   public:
     explicit Panel(QWidget *parent = nullptr);
     void setAppearance(const Appearance &look, QWidget *version);
+    bool fitWidth(int available);
     void setState(const QString &state, const QString &action, const QString &info, const QString &issue,
                   bool filtering, bool trayAvailable);
     void setEchoState(const QString &detail);
     void setLevels(double inputPeak, double filteredPeak);
-    QSize preferredSize() const;
+    QSize preferredSize(int availableWidth) const;
 
     QComboBox *input, *model;
     QCheckBox *monitor, *echo;
@@ -54,7 +55,8 @@ class Panel final : public QWidget {
     QLabel *percentage_, *amount_, *source_, *destination_, *output_, *status_;
     QFrame *line_, *divider_, *separator_;
     QString action_;
-    bool trayAvailable_ = false, motion_ = false;
+    bool trayAvailable_ = false, motion_ = false, narrow_ = false;
+    int wideDockMinimum_ = 0;
 };
 
 } // namespace vocum

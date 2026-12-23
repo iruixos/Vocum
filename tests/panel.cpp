@@ -243,6 +243,106 @@ void testDock(VocumWindow &window) {
     check(get(&window, "monitorOutput")->isEnabled(), "filter survived theme and layout changes");
 }
 
+void checkDockBounds(VocumWindow &window, bool compact) {
+    settle();
+    auto *panel = get<QWidget>(&window, "controlPanel");
+    auto *scroll = window.findChild<QScrollArea *>(Qt::FindDirectChildrenOnly);
+    check(scroll && !scroll->horizontalScrollBar()->maximum() && !scroll->verticalScrollBar()->maximum(),
+          "Dock must fit its viewport");
+    const auto fits = [&](const char *id, bool visible) {
+        auto *w = get<QWidget>(panel, id);
+        const QRect bounds(w->mapTo(&window, QPoint()), w->size());
+        check(w->isVisible() == visible && (!visible || (!bounds.isEmpty() && window.rect().contains(bounds))),
+              qPrintable(QString("Dock bounds for %1 at %2 × %3").arg(id).arg(window.width()).arg(window.height())));
+    };
+    for (const auto *name : {"primary", "suppression", "percentage", "monitorOutput", "openSettings", "toggleDock"})
+        fits(name, true);
+    for (const auto *name : {"inputMicrophone", "noiseFilter", "echoCancellation", "hideToTray", "vocumCredit",
+                             "brandCredit", "vocumVersion"})
+        fits(name, !compact);
+}
+
+void testDockGeometry(VocumWindow &window) {
+    const bool live = currentStyle().developer();
+    const auto theme = themeSlug(currentStyle().id);
+    const auto activate = [](QWidget *widget) {
+        if (QGuiApplication::platformName() == "wayland") {
+            check(QTest::qWaitForWindowActive(widget), "test window activated");
+            // Allow the native surface to present after the activation event.
+            QTest::qWait(50);
+        }
+        settle();
+    };
+    activate(&window);
+    if (live) {
+        press(&window, "primary");
+        check(QTest::qWaitFor([&] { return get(&window, "monitorOutput")->isEnabled(); }), "live Dock fixture");
+    }
+    auto *d = settings(window);
+    activate(d);
+    press(d, "layoutDock");
+    press(d, "saveSettings");
+    activate(&window);
+    // Checking immediately inside QDialog::finished misses KWin's next configure.
+    for (bool compact : {false, true}) {
+        if (compact) press(&window, "toggleDock");
+        const QSize target(808, compact ? 82 : 301);
+        check(window.size() == target, "Dock matches the design size after activation");
+        checkDockBounds(window, compact);
+        grab(&window, (compact ? "strip-" : "desktop-") + theme);
+        d = settings(window);
+        activate(d);
+        check(window.size() == target, "Settings did not resize the inactive Dock");
+        press(d, "cancelSettings");
+        activate(&window);
+        check(window.size() == target, "Dock survived second focus handoff");
+        checkDockBounds(window, compact);
+    }
+    window.hide();
+    settle();
+    window.show();
+    activate(&window);
+    check(window.size() == QSize(808, 82), "compact Dock still folded after reopening");
+    press(&window, "toggleDock");
+    check(window.size() == QSize(808, 301), "expanded Dock restored");
+    d = settings(window);
+    activate(d);
+    press(d, "saveSettings");
+    activate(&window);
+    check(window.size() == QSize(808, 301), "saving Settings preserved the expanded Dock");
+    checkDockBounds(window, false);
+    for (const QSize size : {QSize(438, 650), QSize(525, 840)}) {
+        window.resize(size);
+        checkDockBounds(window, false);
+        check(window.size() == size, "taller custom Dock height respected");
+        grab(&window, "narrow-" + theme + "-" + QString::number(size.width()));
+        press(&window, "toggleDock");
+        check(window.width() == size.width() && window.height() < 145, "two-row compact Dock");
+        checkDockBounds(window, true);
+        press(&window, "toggleDock");
+        check(window.size() == size, "restore custom Dock geometry");
+    }
+    // A saved height may be larger than a new display after a scale change.
+    const int displayHeight = window.screen()->availableGeometry().height();
+    window.resize(525, displayHeight + 40);
+    press(&window, "toggleDock");
+    press(&window, "toggleDock");
+    check(window.width() == 525 && window.height() <= displayHeight, "expanded Dock fits a shorter screen");
+    checkDockBounds(window, false);
+    window.resize(808, 301);
+    checkDockBounds(window, false);
+    check(get(&window, "monitorOutput")->isEnabled() == live, "session preserved across all Dock sizes");
+    d = settings(window);
+    activate(d);
+    press(d, "layoutOrbit");
+    press(d, "saveSettings");
+    activate(&window);
+    check(window.size() == QSize(438, 650) && !get(&window, "toggleDock")->isVisible(),
+          qPrintable(QString("return to Orbit at %1 × %2").arg(window.width()).arg(window.height())));
+    QFile done(QDir::homePath() + "/passed-" + theme);
+    check(done.open(QFile::WriteOnly), "Dock test result");
+}
+
 void testTray(VocumWindow &window) {
     check(!window.close() && !window.isVisible(), "X hides active filter");
     auto *tray = window.findChild<QSystemTrayIcon *>();
@@ -272,7 +372,7 @@ int main(int argc, char **argv) {
     app.setStyle("Fusion");
     app.setQuitOnLastWindowClosed(false);
     const auto scenario = app.arguments().value(1);
-    trayPresent = scenario != "--return" && scenario != "--no-tray";
+    trayPresent = scenario != "--return" && scenario != "--no-tray" && scenario != "--dock-geometry";
     VocumWindow window(QIcon(":/vocum/vocum.svg"), false,
                        scenario == "--tray-host" ? +[] { return QSystemTrayIcon::isSystemTrayAvailable(); }
                                                  : &simulatedTrayAvailable);
@@ -308,6 +408,11 @@ int main(int argc, char **argv) {
             return;
         }
         check(QTest::qWaitFor([&] { return start->isEnabled(); }), "initial scan");
+        if (scenario == "--dock-geometry") {
+            testDockGeometry(window);
+            app.quit();
+            return;
+        }
         check(slider->value() == 85, "stable preferences leaked");
         if (scenario == "--tray-host") {
             // Optional integration pass on a disposable StatusNotifierWatcher bus.

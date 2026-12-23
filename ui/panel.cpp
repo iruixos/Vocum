@@ -259,7 +259,7 @@ class DeviceChoice final : public QComboBox {
         const QFontMetrics fm(f);
         int x = compact ? 3 : 11;
         const int edge = compact ? 3 : 11;
-        if (!compact && (mic_ || fm.horizontalAdvance(text) + 62 <= width())) {
+        if (!compact && (mic_ || fm.horizontalAdvance(text) + 26 <= face.right() - edge - 20 - x)) {
             glyph(mic_ ? Glyph::Mic : Glyph::Waveform, s.hotInk).paint(&p, QRect(x, y - 9, 18, 18));
             x += 26;
         }
@@ -414,8 +414,9 @@ QFrame *rule() {
 class Identity final : public QWidget {
   public:
     Identity() { setAccessibleName("Vocum Beta"); }
-    void setDock(bool dock) {
+    void setDock(bool dock, bool narrow) {
         dock_ = dock;
+        narrow_ = narrow;
         setSizePolicy(dock ? QSizePolicy::Fixed : QSizePolicy::Expanding, QSizePolicy::Fixed);
         updateGeometry();
         update();
@@ -429,6 +430,7 @@ class Identity final : public QWidget {
     }
     QSize sizeHint() const override {
         const QFontMetrics fm(sized(font(), dock_ ? 19 : 22, QFont::Bold));
+        if (narrow_) return {qMax(fm.horizontalAdvance("Vocum") + 52, 126), 52};
         return {qMax(fm.horizontalAdvance("Vocum") + (dock_ ? 69 : 175), dock_ ? 149 : 235), dock_ ? 52 : 39};
     }
     QSize minimumSizeHint() const override { return {dock_ ? sizeHint().width() : 218, sizeHint().height()}; }
@@ -449,9 +451,9 @@ class Identity final : public QWidget {
         p.drawText(QRect(w + 8, y - 17, width() - w - 8, 34), Qt::AlignVCenter, "Vocum");
         const int edge = w + 8 + p.fontMetrics().horizontalAdvance("Vocum") + 15;
         p.setPen(QPen(s.softLine, s.developer() ? 2 : 1));
-        if (dock_)
+        if (dock_ && !narrow_)
             p.drawLine(width() - 1, 10, width() - 1, height() - 10);
-        else
+        else if (!dock_)
             p.drawLine(edge, y - 10, edge, y + 10);
         const auto left = dock_ ? w + 11 : edge + 18;
         const auto cy = dock_ ? 41 : y;
@@ -469,12 +471,13 @@ class Identity final : public QWidget {
 
   private:
     QString text_;
-    bool dock_ = false, running_ = false;
+    bool dock_ = false, running_ = false, narrow_ = false;
 };
 
 class SignalArt final : public QWidget {
   public:
     SignalArt() { setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding); }
+    QSize sizeHint() const override { return {246, 98}; }
     QSize minimumSizeHint() const override { return {110, 78}; }
     void setEnvelope(double level) {
         envelope_ = level;
@@ -485,7 +488,8 @@ class SignalArt final : public QWidget {
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         const auto &s = currentStyle();
-        paintSound(p, rect(), s, false, envelope_);
+        const qreal h = qMin<qreal>(height(), width() * .52);
+        paintSound(p, QRectF(0, (height() - h) * .5, width(), h), s, false, envelope_);
         const qreal w = std::min({width() * .49, height() * 1.3, 136.});
         paintMark(p, QRectF((width() - w) * .5, (height() - w * .66) * .5, w, w * .66), s);
     }
@@ -610,7 +614,7 @@ void Panel::setAppearance(const Appearance &look, QWidget *version) {
     version_ = version;
     const auto &s = currentStyle();
     const auto &c = s.colors;
-    identity_->setDock(look.dock);
+    if (!look.dock) narrow_ = false;
     output_->setFont(look.dock ? sized(font(), qMax(16, fontMetrics().height() - 3), QFont::Medium) : font());
     static_cast<Suppression *>(strength)->setDock(look.dock);
     for (auto *combo : {input, model})
@@ -637,15 +641,29 @@ void Panel::setAppearance(const Appearance &look, QWidget *version) {
     update();
 }
 
+bool Panel::fitWidth(int available) {
+    if (!look_.dock) return false;
+    // Measure the row before it wraps. Leave room for the refresh action
+    // and for a vertical scrollbar on displays with limited height.
+    if (!narrow_) wideDockMinimum_ = qMax(690, minimumSizeHint().width() + (refresh->isHidden() ? 60 : 15));
+    const bool narrow = available < wideDockMinimum_;
+    if (narrow_ == narrow) return false;
+    narrow_ = narrow;
+    arrange();
+    return true;
+}
+
 void Panel::arrange() {
     // Rebuild only the layout. Reusing the widgets preserves playback,
     // connections and temporary locks when switching with a live filter.
+    auto *focus = focusWidget();
     delete layout();
     for (auto *child : findChildren<QWidget *>(Qt::FindDirectChildrenOnly))
         child->hide();
     auto *page = new QVBoxLayout(this);
     page->setSpacing(0);
     page->setContentsMargins(0, 0, 0, 0);
+    identity_->setDock(look_.dock, narrow_);
     header(page);
     if (look_.dock)
         dock(page);
@@ -675,15 +693,26 @@ void Panel::arrange() {
     refresh->setVisible(!status_->text().isEmpty() && refresh->isEnabled());
     hideButton->setEnabled(trayAvailable_);
     page->activate();
+    if (focus && focus->isVisible() && focus->isEnabled()) focus->setFocus(Qt::OtherFocusReason);
 }
 
 void Panel::header(QVBoxLayout *page) {
     auto *row = new QHBoxLayout;
     const bool dock = look_.dock;
-    row->setContentsMargins(dock ? 18 : 22, dock ? 15 : 12, dock ? 15 : 17, dock ? 15 : 2);
-    row->setSpacing(dock ? 10 : 3);
+    if (narrow_)
+        row->setContentsMargins(14, 8, 14, 0);
+    else
+        row->setContentsMargins(dock ? 18 : 22, dock ? 15 : 12, dock ? 15 : 17, dock ? 15 : 2);
+    row->setSpacing(narrow_ ? 6 : dock ? 10 : 3);
     row->addWidget(identity_, dock ? 0 : 1);
+    QHBoxLayout *levels = row;
     if (dock) {
+        if (narrow_) {
+            row->addStretch();
+            levels = new QHBoxLayout;
+            levels->setContentsMargins(15, 5, 15, 9);
+            levels->setSpacing(18);
+        }
         auto *amount = new QVBoxLayout;
         amount->setSpacing(1);
         auto *caption = new QHBoxLayout;
@@ -694,19 +723,20 @@ void Panel::header(QVBoxLayout *page) {
         amount->addLayout(caption);
         amount->addWidget(strength);
         amount->addStretch();
-        row->addLayout(amount, 2);
-        row->addSpacing(7);
-        row->addWidget(mini_, 1);
-        row->addSpacing(6);
+        levels->addLayout(amount, 2);
+        if (!narrow_) levels->addSpacing(7);
+        levels->addWidget(mini_, 1);
+        if (!narrow_) row->addSpacing(6);
         row->addWidget(monitor);
         row->addWidget(start);
-        row->addWidget(separator_);
+        if (!narrow_) row->addWidget(separator_);
         row->addWidget(collapse);
     } else
         row->addWidget(hideButton);
-    row->addWidget(refresh);
+    levels->addWidget(refresh);
     row->addWidget(settings);
     page->addLayout(row);
+    if (narrow_) page->addLayout(levels);
 }
 
 void Panel::orbit(QVBoxLayout *page) {
@@ -738,12 +768,13 @@ void Panel::orbit(QVBoxLayout *page) {
 void Panel::dock(QVBoxLayout *page) {
     if (look_.compact) return;
     page->addWidget(divider_);
-    auto *route = new QHBoxLayout;
-    route->setContentsMargins(24, 15, 24, 14);
-    route->setSpacing(10);
+    auto *route = new QBoxLayout(narrow_ ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    const int margin = narrow_ ? 18 : 24;
+    route->setContentsMargins(margin, 15, margin, 14);
+    route->setSpacing(narrow_ ? 6 : 10);
     const auto device = [&](QLabel *title, QWidget *name, Level *meter) {
         auto *col = new QVBoxLayout;
-        col->setSpacing(7);
+        col->setSpacing(narrow_ ? 3 : 7);
         col->addStretch();
         col->addWidget(title);
         col->addWidget(name);
@@ -754,13 +785,15 @@ void Panel::dock(QVBoxLayout *page) {
     device(source_, input, raw_);
     auto *middle = new QVBoxLayout;
     middle->setSpacing(0);
-    middle->addWidget(signal_, 1);
+    middle->addStretch();
+    middle->addWidget(signal_);
     auto *selector = new QHBoxLayout;
     selector->addStretch(1);
-    selector->addWidget(model, 4);
+    selector->addWidget(model, narrow_ ? 2 : 4);
     selector->addStretch(1);
     middle->addLayout(selector);
-    route->addLayout(middle, 1);
+    middle->addStretch();
+    route->addLayout(middle, narrow_ ? 0 : 1);
     device(destination_, output_, filtered_);
     page->addLayout(route, 1);
 }
@@ -768,16 +801,24 @@ void Panel::dock(QVBoxLayout *page) {
 void Panel::footer(QVBoxLayout *page) {
     auto *foot = new QVBoxLayout;
     foot->setSpacing(0);
-    foot->setContentsMargins(20, look_.dock ? 0 : 7, 20, look_.dock ? 7 : 9);
+    const int margin = narrow_ ? 9 : 20;
+    foot->setContentsMargins(margin, look_.dock ? 0 : 7, margin, look_.dock ? 7 : 9);
     auto *row = new QHBoxLayout;
-    row->setSpacing(look_.dock ? 16 : 6);
+    row->setSpacing(narrow_ ? 6 : look_.dock ? 16 : 6);
     if (look_.dock) {
         foot->addWidget(line_);
         foot->addSpacing(6);
         row->addWidget(echo);
         row->addStretch();
-        row->addWidget(hideButton);
-        row->addSpacing(1);
+        if (narrow_) {
+            row->addWidget(version_);
+            foot->addLayout(row);
+            row = new QHBoxLayout;
+            row->setSpacing(6);
+        } else {
+            row->addWidget(hideButton);
+            row->addSpacing(1);
+        }
     } else {
         auto *route = new QHBoxLayout;
         route->addWidget(output_);
@@ -790,12 +831,13 @@ void Panel::footer(QVBoxLayout *page) {
         row->addStretch();
     }
     row->addWidget(vocum_);
-    if (!look_.dock) row->addWidget(separator_);
+    if (!look_.dock || narrow_) row->addWidget(separator_);
     row->addWidget(iruixos_);
-    if (look_.dock)
+    if (look_.dock && !narrow_)
         row->addWidget(version_);
     else
         row->addStretch();
+    if (narrow_) row->addWidget(hideButton);
     foot->addLayout(row);
     page->addLayout(foot);
 }
@@ -851,11 +893,14 @@ void Panel::updateAction() {
     start->setMinimumHeight(look_.dock ? 39 : 45);
 }
 
-QSize Panel::preferredSize() const {
-    QSize base = !look_.dock ? QSize(438, 650) : QSize(808, look_.compact ? 82 : 301);
-    if (look_.dock && look_.compact && !status_->text().isEmpty())
-        base.rheight() += qBound(38, status_->heightForWidth(qMax(260, width() - 18)) + 6, 180);
-    return base.expandedTo(minimumSizeHint() + QSize(6, 0));
+QSize Panel::preferredSize(int availableWidth) const {
+    const QSize minimum = minimumSizeHint() + QSize(6, 0);
+    if (!look_.dock) return QSize(438, 650).expandedTo(minimum);
+    QSize base(qMax(808, wideDockMinimum_), look_.compact ? 82 : 301);
+    base = base.expandedTo(minimum);
+    if (!status_->text().isEmpty())
+        base.setHeight(qMax(base.height(), layout()->totalHeightForWidth(qMin(base.width(), availableWidth))));
+    return base;
 }
 
 void Panel::paintEvent(QPaintEvent *) {

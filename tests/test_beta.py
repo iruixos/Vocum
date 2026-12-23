@@ -45,6 +45,7 @@ class Beta(unittest.TestCase):
     def test_versions(self):
         self.assertEqual("beta-1.3.0-1", release_tag("1.3.0beta1"))
         self.assertEqual("beta-1.3.0-2", release_tag("1.3.0beta2"))
+        self.assertEqual("beta-1.3.0-3", release_tag("1.3.0beta3"))
         self.assertEqual("beta-1.3.0-10", release_tag("1.3.0beta10"))
         self.assertEqual("beta-1.3.0-1-r2", release_tag("1.3.0beta1", 2))
         self.assertEqual("release-1.2.4", release_tag("1.2.4"))

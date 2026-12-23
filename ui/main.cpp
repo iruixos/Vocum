@@ -23,6 +23,7 @@
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
@@ -169,6 +170,48 @@ class VocumWindow : public QWidget {
     }
 
   protected:
+    void showEvent(QShowEvent *event) override {
+        QWidget::showEvent(event);
+        configuredSize_ = size();
+        previousLayoutSize_ = {};
+        displacedSize_ = {};
+    }
+
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        // On focus changes KWin may replay the last native size or a layout
+        // we just left (e.g. the expanded Dock). Restore only on activation
+        // change. A new compositor size from a drag or tile takes precedence.
+        displacedSize_ = {};
+        if (event->spontaneous() && QGuiApplication::platformName() == "wayland") {
+            if (size() == configuredSize_ || size() == previousLayoutSize_)
+                displacedSize_ = event->oldSize();
+            else
+                previousLayoutSize_ = {};
+            configuredSize_ = size();
+        }
+        // Reflow first. Adjust only a strip or an undersized route after Qt
+        // finishes this resize, without overriding a taller user window.
+        const bool reflow = panel_->fitWidth(width());
+        const bool wrap = !lastMessage_.isEmpty() && width() != event->oldSize().width();
+        if (look_.dock && !displacedSize_.isValid() && (reflow || wrap)) {
+            QTimer::singleShot(0, this, [this] {
+                if (look_.dock && !displacedSize_.isValid() && windowState() == Qt::WindowNoState &&
+                    (look_.compact || height() < panel_->preferredSize(width()).height()))
+                    fitLayout(true);
+            });
+        }
+    }
+
+    void changeEvent(QEvent *event) override {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::ActivationChange && displacedSize_.isValid()) {
+            const auto restore = displacedSize_;
+            displacedSize_ = {};
+            if (isVisible() && windowState() == Qt::WindowNoState) resize(restore);
+        }
+    }
+
     void closeEvent(QCloseEvent *event) override {
         if (updateExit_ || quitAfterStop_) return event->ignore();
         // Never strand a running microphone in an unreachable window. An
@@ -190,16 +233,22 @@ class VocumWindow : public QWidget {
   private:
     void fitLayout(bool keepWidth = false) {
         const auto space = screen()->availableGeometry().size() - QSize(16, 48);
-        const auto preferred = panel_->preferredSize();
+        const int available = keepWidth ? qMin(width(), space.width()) : space.width();
+        panel_->fitWidth(available);
+        const auto preferred = panel_->preferredSize(available);
         const bool compact = look_.dock && look_.compact;
-        const auto minWidth = panel_->minimumSizeHint().width() + style()->pixelMetric(QStyle::PM_ScrollBarExtent);
-        setMinimumSize(QSize(minWidth, compact ? 82 : look_.dock ? 215 : 350).boundedTo(space));
+        const int minWidth = look_.dock ? 400
+                                       : panel_->minimumSizeHint().width() +
+                                             style()->pixelMetric(QStyle::PM_ScrollBarExtent);
         auto target = preferred;
         if (keepWidth) {
             target.setWidth(width());
             if (!compact) target.setHeight(qMax(preferred.height(), expandedHeight_));
         }
-        resize(target.boundedTo(space));
+        target = target.boundedTo(space);
+        if (isVisible() && target != size()) previousLayoutSize_ = size();
+        setMinimumSize(QSize(minWidth, compact ? 82 : look_.dock ? 215 : 350).boundedTo(space));
+        resize(target);
     }
 
     void selectInput() {
@@ -620,7 +669,7 @@ class VocumWindow : public QWidget {
         panel_->setState(state, button, info, message, active, hasTray());
         if (message != lastMessage_) {
             lastMessage_ = message;
-            if (look_.dock && look_.compact) fitLayout(true);
+            if (look_.dock && (look_.compact || !message.isEmpty())) fitLayout(true);
         }
         syncDialog();
         if (tray_) {
@@ -638,6 +687,7 @@ class VocumWindow : public QWidget {
     vocum::SettingsDialog *dialog_ = nullptr;
     bool playbackConnected_ = false, closeToTray_ = false;
     int updateExit_ = 0, expandedHeight_ = 0;
+    QSize configuredSize_, previousLayoutSize_, displacedSize_;
     QTimer trayCheck_;
     QSystemTrayIcon *tray_ = nullptr;
     QAction *trayStop_ = nullptr;
