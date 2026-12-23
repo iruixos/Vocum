@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="resources/vocum-icon.png" alt="Vocum icon" width="180" height="180" />
+  <img src="resources/vocum-icon.png" alt="Vocum icon" width="104" height="104" />
 </p>
 
 <h1 align="center">Vocum</h1>
@@ -10,10 +10,30 @@
 
 <p align="center">
   <a href="https://vocum.app/"><img src="https://img.shields.io/badge/website-vocum.app-00a884?style=flat-square" alt="Visit vocum.app" /></a>
-  <a href="https://github.com/iruixos/Vocum/releases/latest"><img src="https://img.shields.io/github/v/release/iruixos/Vocum?style=flat-square&amp;color=00a884&amp;display_name=release" alt="Latest Vocum release" /></a>
+  <a href="https://github.com/iruixos/Vocum/releases/latest"><img src="https://img.shields.io/github/v/release/iruixos/Vocum?style=flat-square&amp;color=00a884&amp;display_name=release" alt="Latest stable Vocum release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/iruixos/Vocum?style=flat-square&amp;color=f07832" alt="MIT license" /></a>
   <a href="https://github.com/iruixos/Vocum/releases"><img src="https://img.shields.io/github/downloads/iruixos/Vocum/total?style=flat-square&amp;color=00a884" alt="Total downloads of GitHub release assets" /></a>
 </p>
+
+<p align="center">
+  <a href="https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-1">
+    <img src="resources/readme-header-beta.png" alt="Download Vocum 1.3.0 Beta 1 on GitHub" width="100%" />
+  </a>
+</p>
+
+<p align="center">
+  <strong>Vocum 1.3.0 Beta 1 is ready to test.</strong><br />
+  Type while you talk. Does <strong>Temporal</strong> cut keyboard noise without clipping your voice?
+</p>
+
+<p align="center">
+  <a href="https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-1"><strong>Download&nbsp;Beta&nbsp;1</strong></a> ·
+  <a href="https://github.com/iruixos/Vocum/blob/beta-1.3.0-1/README.md#quick-start">Quick&nbsp;start</a> ·
+  <a href="https://github.com/iruixos/Vocum/issues/new?title=%5Bbeta-1.3.0-1%5D%20">Share&nbsp;feedback</a> ·
+  <a href="#install">Install&nbsp;stable</a>
+</p>
+
+---
 
 <p align="center">
   <img src="resources/preview.png" alt="Vocum control panel with noise suppression set to 85% and separate input and filtered audio meters." width="550" />
