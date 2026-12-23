@@ -277,7 +277,7 @@ public:
         return result;
     }
 
-    void connect_audio(const std::string& id) {
+    void connect_audio(const std::string& id, bool listen_only) {
         if (source_exists)
             throw std::runtime_error("Vocum Microphone already exists. Stop the other Vocum session first.");
         auto matches = [&](const auto& item) { return item.second.device.id == id; };
@@ -296,6 +296,7 @@ public:
             PW_KEY_NODE_GROUP, "vocum.processing", PW_KEY_NODE_LATENCY, "480/48000", nullptr);
         add_stream(capture, capture_hook, capture_events, "Vocum capture", capture_props, PW_DIRECTION_INPUT,
                    PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_DONT_RECONNECT);
+        if (listen_only) return;
         auto* source_props = pw_properties_new(
             PW_KEY_NODE_NAME, source_name, PW_KEY_NODE_DESCRIPTION, "Vocum Microphone",
             PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_CLASS, "Audio/Source",
@@ -307,7 +308,8 @@ public:
 
     bool initialized_audio() const {
         return pw_stream_get_state(capture, nullptr) == PW_STREAM_STATE_STREAMING &&
-               pw_stream_get_state(output.stream, nullptr) >= PW_STREAM_STATE_PAUSED && input_received;
+               (!output.stream || pw_stream_get_state(output.stream, nullptr) >= PW_STREAM_STATE_PAUSED) &&
+               input_received;
     }
     int underruns() const { return output.state.underruns; }
     Queue captured;
@@ -636,13 +638,13 @@ std::vector<InputDevice> list_inputs() {
 
 int run_audio(const std::string& input_id, const std::function<void(const float*, const float*, float*)>& process,
                const std::function<void()>& ready, const std::atomic_bool& stop, MonitorControl& monitor,
-               bool cancel_echo) {
+               const std::atomic_bool& cancel_echo, bool listen_only) {
     Connection session;
     session.open();
     std::unique_lock guard(session);
     session.sync();
     if (stop.load()) return 0;
-    session.connect_audio(input_id);
+    session.connect_audio(input_id, listen_only);
     auto deadline = Clock::now() + std::chrono::seconds(5);
     while (!session.initialized_audio()) {
         session.raise_error();
@@ -663,7 +665,7 @@ int run_audio(const std::string& input_id, const std::function<void(const float*
             monitor.changed(update->enabled, update->error);
             guard.lock();
         }
-        session.update_reference(cancel_echo);
+        session.update_reference(!listen_only && cancel_echo.load(std::memory_order_relaxed));
         if (session.captured.size() < frame_size) {
             if (Clock::now() - session.last_input > std::chrono::seconds(5))
                 throw std::runtime_error("The selected microphone stopped sending audio.");

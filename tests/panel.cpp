@@ -3,6 +3,7 @@
 #define main vocum_gui_main
 #include "../ui/main.cpp"
 #undef main
+#include <QAbstractItemView>
 #include <QDesktopServices>
 #include <QLabel>
 #include <QLineEdit>
@@ -157,6 +158,33 @@ void testThemes(VocumWindow &window) {
     check(!QSettings().contains("developerHighlight"), "draft not persisted");
 }
 
+void testAeroSelection(QComboBox *combo, const QString &name) {
+    combo->showPopup();
+    auto *view = combo->view();
+    check(QTest::qWaitFor([&] { return view->isVisible(); }), "Aero drop-down opened");
+    const auto item = view->model()->index(1, 0);
+    view->setCurrentIndex(item);
+    view->scrollTo(item);
+    settle();
+    grab(view, name);
+    const auto rect = view->visualRect(item);
+    const auto image = view->viewport()->grab(rect).toImage();
+    int blue = 0, ink = 0;
+    for (int y = 2; y < image.height() - 2; ++y) {
+        for (int x = 2; x < image.width() - 2; ++x) {
+            auto color = image.pixelColor(x, y);
+            if (color.blue() > 234 && color.green() > 205 && color.red() > 155 && color.red() < 230) ++blue;
+            if (color.red() < 50 && color.green() < 80 && color.blue() < 110) ++ink;
+        }
+    }
+    if (blue <= image.width() * image.height() / 3 || ink < 10)
+        std::fprintf(stderr, "%s %d x %d, %d light blue pixels, %d dark pixels\n",
+                     qPrintable(name), image.width(), image.height(), blue, ink);
+    check(blue > image.width() * image.height() / 3 && ink >= 10, "Aero list has a light selection and dark text");
+    combo->hidePopup();
+    settle();
+}
+
 void testAero(VocumWindow &window, bool blur) {
     auto verify = [&](QWidget &w, bool expected) {
         check(QTest::qWaitFor([&] { return aeroBlur(w) == expected; }), "compositor support and theme agree");
@@ -178,7 +206,11 @@ void testAero(VocumWindow &window, bool blur) {
     check(currentStyle().id == Theme::Aero, "starts in Aero");
     verify(window, blur);
     snapshot(window, "aero-orbit");
+    testAeroSelection(get<QComboBox>(&window, "noiseFilter"), "aero-panel-popup");
     auto *dialog = settings(window);
+    press(dialog, "navVoice");
+    testAeroSelection(get<QComboBox>(dialog, "voiceSensitivity"), "aero-sensitivity-popup");
+    testAeroSelection(get<QComboBox>(dialog, "settingsModel"), "aero-model-popup");
     press(dialog, "navThemes");
     verify(*dialog, blur);
     snapshot(*dialog, "aero-settings");
@@ -214,9 +246,126 @@ void testAero(VocumWindow &window, bool blur) {
                    : "PASS fully opaque Aero fallback, switching, cancel, hide and Dock");
 }
 
+void testPreview(VocumWindow &window) {
+    auto *monitor = get<QCheckBox>(&window, "monitorOutput");
+    auto *mic = get<QComboBox>(&window, "inputMicrophone");
+    auto *model = get<QComboBox>(&window, "noiseFilter");
+    auto *strength = get<QSlider>(&window, "suppression");
+    auto *echo = get(&window, "echoCancellation");
+    auto waitListen = [&](bool wanted) {
+        check(QTest::qWaitFor([&] { return monitor->isEnabled() && monitor->isChecked() == wanted; }),
+              "monitor acknowledgement");
+    };
+    auto open = [&] {
+        auto *d = settings(window);
+        press(d, "navVoice");
+        return d;
+    };
+    auto *d = open();
+    check(get(d, "settingsListen")->isEnabled(), "listen available on standby");
+    press(d, "navMicrophone");
+    get<QComboBox>(d, "settingsInput")->setCurrentIndex(1);
+    press(d, "openVoice");
+    get<QSlider>(d, "voiceVolume")->setValue(8);
+    press(d, "settingsListen");
+    waitListen(true);
+    check(!QSettings().contains("input"), "standby preview never saves the microphone");
+    press(d, "cancelSettings");
+    check(QTest::qWaitFor([&] { return mic->isEnabled(); }) && mic->currentData() == "sample" &&
+          !monitor->isChecked() && !QSettings().contains("voiceProcessing"), "standby preview closed");
+    press(&window, "primary");
+    waitListen(false);
+    d = open();
+    press(d, "callPreset");
+    get<QSlider>(d, "voiceVolume")->setValue(6);
+    get<QSlider>(d, "settingsStrength")->setValue(51);
+    get<QComboBox>(d, "settingsModel")->setCurrentIndex(1);
+    press(d, "settingsEcho");
+    press(d, "voiceLowCut");
+    press(d, "settingsListen");
+    waitListen(true);
+    check(strength->value() == 51 && echo->isChecked() && model->currentData() == "classic", "live draft");
+    check(!QSettings().contains("voiceProcessing") && !QSettings().contains("model") &&
+          !QSettings().contains("strength") && !QSettings().contains("cancelEcho"), "draft stays out of storage");
+    check(QTest::qWaitFor([&] { return get<QLabel>(d, "voiceStatus")->text().contains("Gain +4"); }),
+          "preview receives level events");
+    grab(d, "voice-listening");
+    d->close();
+    settle();
+    waitListen(false);
+    check(strength->value() == 85 && !echo->isChecked() && model->currentData() == "temporal",
+          "X restores the live filter");
+    monitor->click();
+    waitListen(true);
+    d = open();
+    check(get(d, "settingsListen")->isChecked(), "settings reflects existing monitor");
+    press(d, "settingsListen");
+    waitListen(false);
+    get<QSlider>(d, "voiceVolume")->setValue(-12);
+    QTest::keyClick(d, Qt::Key_Escape);
+    settle();
+    waitListen(true);
+    check(!QSettings().contains("voiceProcessing"), "Escape keeps saved voice options");
+    d = open();
+    press(d, "settingsListen");
+    waitListen(false);
+    get<QSlider>(d, "voiceVolume")->setValue(9);
+    press(d, "resetVolume");
+    check(get<QSlider>(d, "voiceVolume")->value() == 0, "volume reset");
+    get<QSlider>(d, "voiceVolume")->setValue(-4);
+    press(d, "callPreset");
+    get<QSlider>(d, "settingsStrength")->setValue(78);
+    get<QComboBox>(d, "settingsModel")->setCurrentIndex(1);
+    press(d, "settingsEcho");
+    grab(d, "voice-aero-live");
+    press(d, "saveSettings");
+    const auto stored = QSettings().value("voiceProcessing").toByteArray();
+    auto saved = parseVoice(QJsonDocument::fromJson(stored).object());
+    check(saved && saved->volumeDb == -4 && saved->autoGain && QSettings().value("cancelEcho").toBool() &&
+           QSettings().value("model") == "classic" && QSettings().value("strength").toInt() == 78,
+          "save commits already-previewed audio");
+    d = open();
+    press(d, "restoreDefaults");
+    check(strength->value() == 85 && !echo->isChecked(), "defaults preview");
+    press(d, "cancelSettings");
+    check(strength->value() == 78 && echo->isChecked() && model->currentData() == "classic" &&
+          QSettings().value("voiceProcessing").toByteArray() == stored, "cancel restores committed draft");
+    d = open();
+    get(d, "settingsListen")->click();
+    d->reject(); // no event processing between request and closing the window
+    settle();
+    waitListen(false);
+    press(&window, "primary");
+    check(QTest::qWaitFor([&] { return mic->isEnabled(); }), "live preview stopped");
+    d = open();
+    press(d, "navMicrophone");
+    get<QComboBox>(d, "settingsInput")->setCurrentIndex(1);
+    press(d, "openVoice");
+    press(d, "settingsListen");
+    waitListen(true);
+    get<QSlider>(d, "voiceVolume")->setValue(-9);
+    press(d, "saveSettings");
+    check(QTest::qWaitFor([&] { return mic->isEnabled(); }) && !monitor->isChecked(),
+          "saving ends a standby preview");
+    saved = parseVoice(QJsonDocument::fromJson(QSettings().value("voiceProcessing").toByteArray()).object());
+    check(saved && saved->volumeDb == -9 && mic->currentData() == "other" && QSettings().value("input") == "other",
+          "standby Save commits the staged microphone and voice settings");
+    d = open();
+    get<QSlider>(d, "voiceVolume")->setValue(12);
+    get(d, "settingsListen")->click();
+    d->reject(); // Quit during startup, before the worker can send ready.
+    settle();
+    check(QTest::qWaitFor([&] { return mic->isEnabled(); }) && !monitor->isChecked(),
+          "cancel during standby startup releases the microphone");
+    d = open();
+    check(get<QSlider>(d, "voiceVolume")->value() == -9, "early cancel preserves the last saved volume");
+    press(d, "cancelSettings");
+    std::puts("PASS standby Listen, draft, live model, echo, gain, volume, X, Escape, save, late acknowledgement and early cancel");
+}
+
 void testSettings(VocumWindow &window) {
     auto *d = settings(window);
-    for (const auto &page : {"Microphone", "Filter", "Voice", "Startup", "Updates", "About"}) {
+    for (const auto &page : {"Microphone", "Voice", "Startup", "Updates", "About"}) {
         press(d, QString("nav") + page);
         grab(d, "settings-" + QString(page).toLower());
     }
@@ -236,8 +385,7 @@ void testSettings(VocumWindow &window) {
     get<QSlider>(d, "voiceTarget")->setValue(-24);
     press(d, "voiceLowCut");
     grab(d, "settings-voice-manual");
-    press(d, "voiceFilter");
-    check(get(d, "settingsEcho")->isVisible(), "voice links to speaker echo");
+    check(get(d, "settingsEcho")->isVisible() && !d->findChild<QWidget *>("navFilter"), "shared Voice and Filter page");
     press(d, "navMicrophone");
     press(d, "refreshInputs");
     check(QTest::qWaitFor([d] { return get(d, "refreshInputs")->isEnabled(); }), "refresh returned");
@@ -245,7 +393,7 @@ void testSettings(VocumWindow &window) {
     check(source->count() == 2, "microphone list");
     source->setCurrentIndex(1);
     grab(d, "long-input");
-    press(d, "navFilter");
+    press(d, "navVoice");
     get<QComboBox>(d, "settingsModel")->setCurrentIndex(1);
     press(d, "settingsEcho");
     get<QSlider>(d, "settingsStrength")->setValue(12);
@@ -298,9 +446,9 @@ void testDial(QSlider *strength) {
 
 void testDock(VocumWindow &window) {
     auto *d = settings(window);
-    press(d, "navFilter");
-    check(!get<QComboBox>(d, "settingsModel")->isEnabled() && !get(d, "settingsEcho")->isEnabled(),
-          "settings filter lock");
+    press(d, "navVoice");
+    check(get<QComboBox>(d, "settingsModel")->isEnabled() && get(d, "settingsEcho")->isEnabled(),
+          "live filter controls");
     get<QSlider>(d, "settingsStrength")->setValue(76);
     press(d, "navVoice");
     press(d, "callPreset");
@@ -484,6 +632,7 @@ int main(int argc, char **argv) {
     app.setOrganizationName("Vocum");
     app.setApplicationVersion(VOCUM_VERSION);
     app.setStyle("Fusion");
+    const auto windowIcons = vocum::waylandIcons();
     app.setQuitOnLastWindowClosed(false);
     const auto scenario = app.arguments().value(1);
     trayPresent = scenario != "--return" && scenario != "--no-tray" && scenario != "--dock-geometry";
@@ -534,7 +683,7 @@ int main(int argc, char **argv) {
                 check(!model->isEnabled() && watchdog->isActive(), "startup watchdog armed");
             };
             auto recovered = [&](const char *reason) {
-                check(QTest::qWaitFor([&] { return model->isEnabled() && start->isEnabled(); }), "helper released");
+                check(QTest::qWaitFor([&] { return !watchdog->isActive() && model->isEnabled() && start->isEnabled(); }), "helper released");
                 check(window.isVisible() && !monitor->isEnabled() && !monitor->isChecked() &&
                           !watchdog->isActive() && !listening->isActive(), "idle state restored");
                 check(message->text().contains(reason) && message->isVisible() == (*reason != 0), reason);
@@ -599,6 +748,11 @@ int main(int argc, char **argv) {
             return;
         }
         check(QTest::qWaitFor([&] { return start->isEnabled(); }), "initial scan");
+        if (scenario == "--preview") {
+            testPreview(window);
+            app.quit();
+            return;
+        }
         if (scenario == "--aero") {
             testAero(window, app.arguments().contains("--blur"));
             app.quit();
@@ -620,7 +774,7 @@ int main(int argc, char **argv) {
             check(hidden.open(QFile::WriteOnly), "tray test marker");
             hidden.close();
             check(QTest::qWaitFor([&] { return window.isVisible(); }), "desktop activation showed panel");
-            check(monitor->isEnabled() && !model->isEnabled(), "same filtering session");
+            check(monitor->isEnabled() && model->isEnabled(), "same filtering session");
             QFile opened(QDir::homePath() + "/opened");
             check(opened.open(QFile::WriteOnly), "activation marker");
             return;
@@ -651,7 +805,7 @@ int main(int argc, char **argv) {
             check(currentStyle().id == Theme::Dark && currentStyle().slug == QString("dark"),
                   "retired theme fallback");
             auto *d = settings(window);
-            check(static_cast<SettingsDialog *>(d)->choices().voice == VoiceSettings{}, "bad voice preference ignored");
+            check(static_cast<SettingsDialog *>(d)->choices().audio.voice == VoiceSettings{}, "bad voice preference ignored");
             press(d, "saveSettings");
             check(QSettings().value("theme").toString() == app.arguments().value(2),
                   "future/retired setting preserved");
@@ -684,7 +838,7 @@ int main(int argc, char **argv) {
         testSettings(window);
         start->click();
         check(QTest::qWaitFor([&] { return monitor->isEnabled(); }), "Temporal started");
-        check(!model->isEnabled() && !echo->isEnabled(), "running state");
+        check(model->isEnabled() && echo->isEnabled(), "live model and echo");
         grab(&window, "temporal");
         testDock(window);
         testTray(window);

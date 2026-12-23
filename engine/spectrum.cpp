@@ -39,6 +39,20 @@ Spectrum::~Spectrum() {
     freePlan(inverse);
 }
 
+void Spectrum::resetModelHistory() {
+    // Keep the previous hop and overlap-add tail. The new mask fades in
+    // through the same analysis window, without a gap in the stream.
+    started = false;
+    previousReal.fill(0);
+    previousImag.fill(0);
+    oldEnergy.fill(0);
+    previousLog.fill(0);
+    recentPitch = 0;
+    lastMask.fill(1.f);
+    runningMin.fill(std::numeric_limits<float>::max());
+    counter = oldest = 0;
+}
+
 struct Pitch { float period, confidence; };
 
 static Pitch estimatePitch(const std::array<float, windowSize>& frame) {

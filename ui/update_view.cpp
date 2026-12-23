@@ -1,4 +1,5 @@
 #include "update_view.hpp"
+#include "theme.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -218,6 +219,7 @@ UpdateDialog::UpdateDialog(QWidget *parent) : AeroDialog(parent) {
     auto *row = new QHBoxLayout;
     auto *caption = new QLabel("Repeat");
     interval = new QComboBox;
+    styleChoices(interval);
     interval->setObjectName("updateInterval");
     interval->setAccessibleName("Automatic update schedule");
     caption->setBuddy(interval);

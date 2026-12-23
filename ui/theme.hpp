@@ -6,6 +6,7 @@
 #include <span>
 
 class QIcon;
+class QComboBox;
 class QPainter;
 class QRect;
 class QWidget;
@@ -61,6 +62,7 @@ QColor contrastInk(const QColor &fill);
 QIcon trayIcon(Theme theme, const QIcon &defaultIcon);
 bool allowsMotion(const QWidget &widget);
 void applyTheme(const Appearance &look);
+void styleChoices(QComboBox *combo);
 void applyBlocks(QWidget *root);
 void paintThemeBackdrop(QPainter &painter, const QRect &bounds, Theme theme);
 

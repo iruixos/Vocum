@@ -42,12 +42,35 @@ class Beta(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Too few"):
             lag(np.zeros_like(data))
 
+    def test_delay_during_gate_closure(self):
+        import numpy as np
+
+        if __package__:
+            from .graph import lag
+        else:
+            from graph import lag
+
+        rng = np.random.default_rng(6)
+        direct = rng.normal(0, .04, 144000)
+        delayed = np.pad(direct, (3168, 0))[:len(direct)]
+        # A fading syllable leaves a tiny tail with no useful timing data.
+        delayed[77496:] = rng.normal(0, 1.e-9, len(delayed) - 77496)
+        result = lag(np.column_stack((direct, delayed)).astype("f"))
+        self.assertEqual(result["samples"], [3168] * 5)
+
+        # A real one-quantum shift after the gap must still be detected.
+        delayed[96000:] = direct[96000 - 4192:-4192]
+        result = lag(np.column_stack((direct, delayed)).astype("f"))
+        self.assertEqual(result["samples"], [3168] * 5 + [4192] * 3)
+        self.assertEqual(result["spread_samples"], 1024)
+
     def test_versions(self):
         self.assertEqual("beta-1.3.0-1", release_tag("1.3.0beta1"))
         self.assertEqual("beta-1.3.0-2", release_tag("1.3.0beta2"))
         self.assertEqual("beta-1.3.0-3", release_tag("1.3.0beta3"))
         self.assertEqual("beta-1.3.0-4", release_tag("1.3.0beta4"))
         self.assertEqual("beta-1.3.0-5", release_tag("1.3.0beta5"))
+        self.assertEqual("beta-1.3.0-6", release_tag("1.3.0beta6"))
         self.assertEqual("beta-1.3.0-10", release_tag("1.3.0beta10"))
         self.assertEqual("beta-1.3.0-1-r2", release_tag("1.3.0beta1", 2))
         self.assertEqual("release-1.2.4", release_tag("1.2.4"))
@@ -93,6 +116,9 @@ class Beta(unittest.TestCase):
             "ui/aero.hpp",
             "ui/wayland_blur.cpp",
             "ui/wayland_blur.hpp",
+            "ui/wayland_icons.cpp",
+            "ui/wayland_icons.hpp",
+            "resources/Wayland-icons-COPYING",
             "ui/ext-background-effect-v1.xml",
             "engine/voice.cpp",
             "service/voice_options.hpp",

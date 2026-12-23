@@ -101,7 +101,7 @@ struct Denoiser::Impl {
         if (context) driver.destroy(context);
     }
 
-    void initialize() {
+    void initialize(bool switchable) {
         driver.check(driver.init(0), "Initializing CUDA (check nvidia-smi and the kernel driver)");
         int count = 0;
         driver.check(driver.count(&count), "Counting CUDA devices");
@@ -119,7 +119,10 @@ struct Denoiser::Impl {
             break;
         }
         if (!context) throw std::runtime_error("No available NVIDIA CUDA GPU with compute capability 5.2 or newer.");
-        if (model == Model::Temporal) return initializeTemporal();
+        // Both networks share this context and the overlap-add buffer. Load
+        // and verify the kernels before the graph starts, never on a switch.
+        if (switchable || model == Model::Temporal) initializeTemporal();
+        if (!switchable && model == Model::Temporal) return;
         Handle module;
         driver.check(driver.load(&module,spectralMaskPtx), "Compiling the denoising network on the NVIDIA driver");
         driver.check(driver.function(&kernel,module,"spectral_mask"), "Loading denoising kernel");
@@ -195,9 +198,21 @@ struct Denoiser::Impl {
     }
 };
 
-Denoiser::Denoiser(Model model) : impl(std::make_unique<Impl>(model)) { impl->initialize(); }
+Denoiser::Denoiser(Model model, bool switchable) : impl(std::make_unique<Impl>(model)) {
+    impl->initialize(switchable);
+}
 Denoiser::~Denoiser() = default;
 std::string Denoiser::gpuName() const { return impl->deviceName; }
+void Denoiser::setModel(Model model) {
+    if (impl->model == model) return;
+    if (!impl->memory || !impl->kernel) throw std::logic_error("This denoiser was built for one model.");
+    if (model == Model::Temporal) {
+        static constexpr temporal::Memory empty{};
+        impl->driver.check(impl->driver.upload(impl->memory, &empty, sizeof(empty)), "Resetting Temporal state");
+    }
+    impl->spectrum.resetModelHistory();
+    impl->model = model;
+}
 VoiceFrame Denoiser::frame() const { return impl->spectrum.view(impl->masks); }
 void Denoiser::process(const float* input, float* output, float strength, const Gains* echo) {
     bool recurrent = impl->model == Model::Temporal;

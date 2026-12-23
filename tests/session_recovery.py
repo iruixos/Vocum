@@ -2,9 +2,11 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 import json
+import math
 import os
 from pathlib import Path
 import selectors
+import struct
 import subprocess as sp
 import tempfile
 import time
@@ -41,6 +43,75 @@ def event(proc, kind, timeout=12):
     raise RuntimeError(f"Timed out waiting for {kind}")
 
 
+def live_controls(engine, run, command, wait):
+    """Use only the private sine source, the null sink and the real 48 kHz engine."""
+    def graph():
+        return {node["info"]["props"].get("node.name"): node["info"]["props"]["object.serial"]
+                for node in json.loads(command("pw-dump")) if node["type"] == "PipeWire:Interface:Node"}
+
+    def launch(*extra):
+        worker = run(engine, "--input", "vocum.test.source", "--strength", "0", *extra,
+                     stdin=sp.PIPE, stdout=sp.PIPE, bufsize=0)
+        event(worker, "ready")
+        return worker
+
+    def change(**values):
+        proc.stdin.write(json.dumps(values).encode() + b"\n")
+
+    def levels(**expected):
+        for _ in range(15):
+            row = event(proc, "levels")
+            if all(row[key] == value for key, value in expected.items()):
+                return row
+        raise AssertionError((expected, row))
+
+    def stop():
+        change(stop=True)
+        stats = event(proc, "timing")
+        assert proc.wait(4) == 0
+        wait(lambda: not {"vocum.microphone", "vocum.monitor", "vocum.echo-reference"} & graph().keys(),
+             "Leaked preview audio node")
+        return stats["underruns"]
+
+    proc = launch("--listen-only")
+    change(monitor=True, echo=True)
+    assert event(proc, "monitor")["enabled"]
+    assert levels()["output"] > .01
+    nodes = graph()
+    assert "vocum.monitor" in nodes and not {"vocum.microphone", "vocum.echo-reference"} & nodes.keys()
+    stop()
+    print("PASS standby Listen captures and plays without publishing a microphone or tapping playback", flush=True)
+
+    proc = launch()
+    original = graph()["vocum.microphone"]
+    v = dict(sensitivity="open", threshold=-48, lowCut=False, autoGain=False, target=-22)
+    for db, model in ((12, "classic"), (-24, "temporal"), (-6, "classic"), (0, "temporal")):
+        change(voice=dict(v, volumeDb=db), model=model)
+        levels(model=model, volumeDb=db)
+        # Discard the peak window spanning the live change and the gain ramp.
+        event(proc, "levels")
+        peak = levels(model=model, volumeDb=db)["output"]
+        assert abs(20 * math.log10(peak / .04) - db) < .15, (db, model, peak)
+    change(voice=dict(v, volumeDb=13), model="bad", echo="bad")
+    for _ in range(2):
+        row = event(proc, "levels")
+        assert row["model"] == "temporal" and row["volumeDb"] == 0
+    for _ in range(3):
+        change(echo=True, strength=85)
+        wait(lambda: "vocum.echo-reference" in graph(), "Live echo missing")
+        change(monitor=True)
+        assert event(proc, "monitor")["enabled"]
+        wait(lambda: "vocum.echo-reference" not in graph(), "Listening left echo enabled")
+        change(monitor=False)
+        assert not event(proc, "monitor")["enabled"]
+        wait(lambda: "vocum.echo-reference" in graph(), "Echo did not resume")
+        change(echo=False)
+        wait(lambda: "vocum.echo-reference" not in graph(), "Live echo did not stop")
+        assert graph()["vocum.microphone"] == original
+    print("PASS live volume +12/-24/-6/0 dB, both models, echo and Listen on one virtual mic.",
+          "Underruns", stop(), flush=True)
+
+
 def check(engine, home, disconnect):
     env = dict(HOME=str(home), PATH=os.defpath, LANG="C.UTF-8", XDG_RUNTIME_DIR=str(home),
                XDG_CONFIG_HOME=str(home / "config"), XDG_STATE_HOME=str(home / "state"),
@@ -70,9 +141,13 @@ def check(engine, home, disconnect):
                 "node.name=vocum.test.sink media.class=Audio/Sink object.linger=true audio.position=[ MONO ] }")
 
         def generator():
+            tone = stack.enter_context(tempfile.TemporaryFile(dir=home))
+            cycle = struct.pack("<48f", *(.04 * math.sin(math.tau * i / 48) for i in range(48)))
+            tone.write(cycle * 60000)
+            tone.seek(0)
             return run("pw-cat", "-p", "--raw", "--rate", "48000", "--format", "f32", "--target", "0",
                        "--channels", "1", "-P", "{ node.name = vocum.test.source media.class = Audio/Source "
-                       "node.virtual = true }", "-", stdin=stack.enter_context(open("/dev/zero", "rb")))
+                       "node.virtual = true }", "-", stdin=tone)
 
         def start():
             return run(engine, "--input", "vocum.test.source", "--strength", "85", "--model", "temporal",
@@ -83,6 +158,8 @@ def check(engine, home, disconnect):
 
         source = generator()
         wait(lambda: "vocum.test.source" in nodes(), "Missing source")
+        if not disconnect:
+            live_controls(engine, run, command, wait)
         proc = start()
         event(proc, "ready")
         event(proc, "levels")

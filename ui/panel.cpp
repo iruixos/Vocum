@@ -234,6 +234,7 @@ void controlBox(QPainter &p, QRectF r, bool hovered, bool focus, bool selected =
 class DeviceChoice final : public QComboBox {
   public:
     explicit DeviceChoice(bool mic) : mic_(mic) {
+        styleChoices(this);
         setObjectName(mic ? "inputMicrophone" : "noiseFilter");
         setAccessibleName(mic ? "Input microphone" : "Noise filter");
         setProperty("painted", true);
@@ -292,7 +293,7 @@ class AudioToggle final : public QCheckBox {
     explicit AudioToggle(bool echo) : echo_(echo) {
         setObjectName(echo ? "echoCancellation" : "monitorOutput");
         setAccessibleName(echo ? "Cancel speaker echo" : "Listen to filtered microphone");
-        setToolTip(echo ? "Cancel sound from computer speakers. Pauses while listening. Stop filtering to change."
+        setToolTip(echo ? "Cancel sound from computer speakers. Pauses while listening."
                         : "Listen to the filtered microphone. Use headphones to avoid feedback.");
         setFocusPolicy(Qt::StrongFocus);
         setCursor(Qt::PointingHandCursor);
@@ -572,7 +573,7 @@ Panel::Panel(QWidget *parent) : QWidget(parent) {
     model = new DeviceChoice(false);
     model->addItem("Temporal", "temporal");
     model->addItem("Classic", "classic");
-    model->setToolTip("Temporal uses recent audio. Classic uses the 1.2.4 filter. Stop filtering to switch.");
+    model->setToolTip("Switch live between Temporal and the Classic 1.2.4 filter.");
     strength = new Suppression;
     percentage_ = caption("85%");
     percentage_->setObjectName("percentage");

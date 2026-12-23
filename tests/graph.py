@@ -32,8 +32,12 @@ def lag(data):
         corr = np.fft.irfft(spectrum, len(y))[: len(y) - len(x) + 1]
         # Normalize before selecting the peak. A louder neighbouring pitch
         # period can otherwise beat the exact match on a rising syllable.
-        energy = np.concatenate(([0.0], np.cumsum(y * y)))
-        norms = np.sqrt(np.maximum(0, energy[len(x) :] - energy[: -len(x)]))
+        # All candidate windows overlap at len(x). Sum the energy on either
+        # side of that boundary, starting there. Subtracting two cumulative
+        # totals can erase a gate's tiny tail and give a correlation above 1.
+        left = np.cumsum(y[: len(x)][::-1] ** 2)[::-1]
+        right = np.concatenate(([0.0], np.cumsum(y[len(x) :] ** 2)))
+        norms = np.sqrt(left[: len(corr)] + right)
         corr /= np.linalg.norm(x) * norms + 1e-10
         offset = int(np.argmax(corr))
         if corr[offset] > 0.8:

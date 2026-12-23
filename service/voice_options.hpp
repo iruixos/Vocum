@@ -14,6 +14,7 @@ inline QJsonObject voiceOptions(const VoiceSettings& v) {
             {"threshold", int(v.threshold)},
             {"autoGain", v.autoGain},
             {"target", int(v.target)},
+            {"volumeDb", int(v.volumeDb)},
             {"lowCut", v.lowCut}};
 }
 
@@ -30,11 +31,15 @@ inline std::optional<VoiceSettings> parseVoice(const QJsonObject& obj) {
         return std::nullopt;
     const int threshold = obj.value("threshold").toInt(0);
     const int target = obj.value("target").toInt(0);
+    // Beta 5 saved the other five fields. Preserve them at unity volume.
+    const int volume = obj.contains("volumeDb") ? obj.value("volumeDb").toInt(v.maxVolume + 1) : 0;
     if (threshold < v.minThreshold || threshold > v.maxThreshold || target < v.minTarget ||
-        target > v.maxTarget || !obj.value("autoGain").isBool() || !obj.value("lowCut").isBool())
+        target > v.maxTarget || volume < v.minVolume || volume > v.maxVolume ||
+        !obj.value("autoGain").isBool() || !obj.value("lowCut").isBool())
         return std::nullopt;
     v.threshold = threshold;
     v.target = target;
+    v.volumeDb = volume;
     v.autoGain = obj.value("autoGain").toBool();
     v.lowCut = obj.value("lowCut").toBool();
     return v;

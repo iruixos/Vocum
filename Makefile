@@ -14,6 +14,7 @@ compile = $(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -I.
 gui_libs = Qt6Widgets Qt6DBus Qt6Svg KF6WindowSystem
 gui_sources = ui/main.cpp ui/autostart.cpp ui/loginportal.cpp ui/brandcredit.cpp ui/art.cpp ui/aero.cpp ui/panel.cpp ui/preferences.cpp ui/instance.cpp ui/theme.cpp ui/updates.cpp ui/update_view.cpp
 gui_resources = $(BUILD)/qrc_vocum.cpp
+gui_sources += ui/wayland_icons.cpp
 gui_moc = $(BUILD)/moc_loginportal.cpp
 engine_libs = Qt6Core libpipewire-0.3 gstreamer-fft-1.0
 filter_sources = engine/denoiser.cpp engine/spectrum.cpp engine/temporal.cpp
@@ -22,15 +23,30 @@ echo_sources = engine/echo.cpp engine/echo_evidence.cpp engine/echo_model.cpp
 engine_sources = service/main.cpp audio/routing.cpp $(echo_sources) $(filter_sources) $(voice_sources)
 voice_headers = service/voice_options.hpp engine/voice_settings.hpp
 
+qt_root = $(shell $(PKG_CONFIG) --variable=includedir Qt6Gui)
+qt_version = $(shell $(PKG_CONFIG) --modversion Qt6Gui)
+qt_private = $(foreach m,QtCore QtGui,-I$(qt_root)/$(m)/$(qt_version) -I$(qt_root)/$(m)/$(qt_version)/$(m))
 # Debian 13's KF6 predates ext-background-effect-v1. Only the two AppImages
 # shipping this exact Qt build use its matching native surface interface.
 ifeq ($(BUNDLED_WAYLAND_BLUR),1)
 gui_libs += wayland-client
-qt_root = $(shell $(PKG_CONFIG) --variable=includedir Qt6Gui)
-qt_version = $(shell $(PKG_CONFIG) --modversion Qt6Gui)
-qt_private = $(foreach m,QtCore QtGui,-I$(qt_root)/$(m)/$(qt_version) -I$(qt_root)/$(m)/$(qt_version)/$(m))
-glass_flags = -DVOCUM_BUNDLED_BLUR -I$(BUILD) $(qt_private)
-glass_sources = ui/wayland_blur.cpp $(BUILD)/background-effect.o
+glass_flags += -DVOCUM_BUNDLED_BLUR -I$(BUILD) $(qt_private)
+glass_sources += ui/wayland_blur.cpp $(BUILD)/background-effect.o
+endif
+
+# Qt 6.8 cannot send window icons to a Wayland compositor. Use the same
+# protocol as DiskLens with matching native headers. New Qt handles it directly.
+ifneq ($(filter 6.8.%,$(qt_version)),)
+wayland_data := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
+icon_xml := $(wayland_data)/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml
+shell_xml := $(wayland_data)/stable/xdg-shell/xdg-shell.xml
+ifneq ($(and $(wildcard $(qt_root)/QtGui/$(qt_version)/QtGui/qpa/qplatformnativeinterface.h),$(wildcard $(icon_xml)),$(wildcard $(shell_xml)),$(shell $(PKG_CONFIG) --exists wayland-client wayland-scanner && echo yes)),)
+gui_libs += wayland-client
+glass_flags += -DVOCUM_WAYLAND_ICONS -I$(BUILD) $(qt_private)
+glass_sources += $(BUILD)/xdg-icon.o $(BUILD)/xdg-shell.o
+else ifeq ($(PORTABLE),1)
+$(error Qt 6.8 portable builds require qt6-base-private-dev, libwayland-dev, libwayland-bin and wayland-protocols)
+endif
 endif
 
 .PHONY: all install install-docs
@@ -38,6 +54,19 @@ all: $(BUILD)/vocum $(BUILD)/vocum-engine
 
 $(BUILD):
 	mkdir -p "$@"
+
+$(BUILD)/xdg-icon.h: $(icon_xml) | $(BUILD)
+	wayland-scanner client-header "$<" "$@"
+
+$(BUILD)/xdg-icon.c: $(icon_xml) | $(BUILD)
+	wayland-scanner private-code "$<" "$@"
+
+$(BUILD)/xdg-shell.c: $(shell_xml) | $(BUILD)
+	wayland-scanner private-code "$<" "$@"
+
+$(BUILD)/xdg-icon.o: $(BUILD)/xdg-icon.h
+$(BUILD)/xdg-%.o: $(BUILD)/xdg-%.c
+	$(CC) $(CFLAGS) -fPIC $(shell $(PKG_CONFIG) --cflags wayland-client) -c "$<" -o "$@"
 
 $(BUILD)/background-effect.h: ui/ext-background-effect-v1.xml | $(BUILD)
 	wayland-scanner client-header "$<" "$@"

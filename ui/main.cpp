@@ -6,6 +6,7 @@
 #include "instance.hpp"
 #include "theme.hpp"
 #include "updates.hpp"
+#include "wayland_icons.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -28,6 +29,7 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScreen>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QSettings>
 #include <QSlider>
@@ -80,7 +82,9 @@ class VocumWindow : public QWidget {
         vocum::prepareAero(*this);
         setObjectName("vocumWindow");
         setWindowTitle("Vocum Beta");
-        setWindowIcon(vocum::trayIcon(look_.theme, defaultIcon_));
+        const auto themedIcon = vocum::trayIcon(look_.theme, defaultIcon_);
+        QApplication::setWindowIcon(themedIcon);
+        setWindowIcon(themedIcon);
 
         auto *shell = new QVBoxLayout(this);
         shell->setContentsMargins(0, 0, 0, 0);
@@ -126,23 +130,24 @@ class VocumWindow : public QWidget {
             else
                 stopFilter();
         });
-        connect(panel_->model, &QComboBox::currentIndexChanged, this,
-                [this] { settings_.setValue("model", panel_->model->currentData()); });
+        connect(panel_->model, &QComboBox::currentIndexChanged, this, [this] {
+            if (applyingAudio_) return;
+            const auto model = panel_->model->currentData().toString();
+            settings_.setValue("model", model);
+            if (mode_ == Mode::Running) command({{"model", model}});
+        });
         connect(panel_->echo, &QCheckBox::toggled, this, [this](bool enabled) {
+            if (applyingAudio_) return;
             settings_.setValue("cancelEcho", enabled);
+            if (mode_ == Mode::Running) command({{"echo", enabled}});
             updateEchoState();
         });
         connect(panel_->strength, &QSlider::valueChanged, this, [this](int value) {
+            if (applyingAudio_) return;
             settings_.setValue("strength", value);
             if (mode_ == Mode::Running) command({{"strength", value}});
         });
-        connect(panel_->monitor, &QCheckBox::clicked, this, [this](bool enabled) {
-            monitorPending_ = true;
-            monitorMessage_.clear();
-            monitorTimer_.start(8000);
-            command({{"monitor", enabled}});
-            renderState();
-        });
+        connect(panel_->monitor, &QCheckBox::clicked, this, &VocumWindow::requestMonitor);
         connect(panel_->hideButton, &QPushButton::clicked, this, [this] {
             if (hasTray())
                 hide();
@@ -234,6 +239,7 @@ class VocumWindow : public QWidget {
 
     void closeEvent(QCloseEvent *event) override {
         if (updateExit_ || quitAfterStop_) return event->ignore();
+        if (dialog_) dialog_->reject();
         // Never strand a running microphone in an unreachable window. An
         // explicit Quit or a verified updater restart bypasses this option.
         if (closeToTray_ && hasTray() && !qApp->isSavingSession()) {
@@ -294,12 +300,92 @@ class VocumWindow : public QWidget {
     }
 
     void applyLook(const vocum::Appearance &look) {
+        const auto previousTheme = vocum::currentStyle().id;
+        const auto previousColour = vocum::currentStyle().selection;
         vocum::applyTheme(look);
-        const auto icon = vocum::trayIcon(look.theme, defaultIcon_);
-        setWindowIcon(icon);
-        if (tray_) tray_->setIcon(icon);
+        // Sending an icon to Wayland allocates a shared buffer for every
+        // size. Reuse it while previewing unrelated settings.
+        if (previousTheme != look.theme || previousColour != vocum::currentStyle().selection) {
+            const auto icon = vocum::trayIcon(look.theme, defaultIcon_);
+            QApplication::setWindowIcon(icon);
+            setWindowIcon(icon);
+            if (tray_) tray_->setIcon(icon);
+        }
         updates_->setTheme(look.theme);
         panel_->setAppearance(look, updates_->button());
+    }
+
+    vocum::AudioSettings currentAudio() const {
+        return {panel_->model->currentData().toString(), panel_->strength->value(), voice_, panel_->echo->isChecked()};
+    }
+
+    void sendAudioChanges(const vocum::AudioSettings &before, const vocum::AudioSettings &value) {
+        if (mode_ != Mode::Running) return;
+        QJsonObject changed;
+        if (before.model != value.model) changed.insert("model", value.model);
+        if (before.strength != value.strength) changed.insert("strength", value.strength);
+        if (before.echo != value.echo) changed.insert("echo", value.echo);
+        if (before.voice != value.voice) changed.insert("voice", vocum::voiceOptions(value.voice));
+        if (!changed.isEmpty()) command(changed);
+    }
+
+    void applyAudio(const vocum::AudioSettings &value) {
+        const auto before = currentAudio();
+        if (before == value) return;
+        // Keep the panel and live session in sync, but never write a draft
+        // into QSettings. Its delayed flush can outlive this dialog.
+        const QScopedValueRollback guard(applyingAudio_, true);
+        panel_->model->setCurrentIndex(panel_->model->findData(value.model));
+        panel_->strength->setValue(value.strength);
+        panel_->echo->setChecked(value.echo);
+        voice_ = value.voice;
+        sendAudioChanges(before, value);
+        updateEchoState();
+        syncListening();
+    }
+
+    void requestMonitor(bool enabled) {
+        if (mode_ != Mode::Running) return;
+        panel_->monitor->setChecked(enabled);
+        monitorPending_ = true;
+        monitorMessage_.clear();
+        monitorTimer_.start(8000);
+        command({{"monitor", enabled}});
+        renderState();
+    }
+
+    void listenInSettings(bool enabled) {
+        if (listenOnly_) {
+            if (!enabled) stopFilter();
+        } else if (mode_ == Mode::Idle && enabled) {
+            cancelLoginStart();
+            startFilter(true);
+        } else if (mode_ == Mode::Running && !monitorPending_) {
+            listeningEdited_ = true;
+            requestMonitor(enabled);
+        }
+        syncListening();
+    }
+
+    void syncListening() {
+        if (!dialog_) return;
+        const bool running = mode_ == Mode::Running;
+        const bool listening = listenOnly_ || panel_->monitor->isChecked();
+        const bool available = mode_ == Mode::Idle ? !scanning_ && !dialog_->selectedInput().isEmpty()
+                               : listenOnly_ ? mode_ != Mode::Stopping
+                                             : running && !monitorPending_;
+        QString message;
+        if (!issue_.isEmpty()) message = issue_;
+        else if (!monitorMessage_.isEmpty()) message = monitorMessage_;
+        else if (mode_ == Mode::Starting) message = "Opening the microphone…";
+        else if (mode_ == Mode::Stopping) message = "Releasing the microphone…";
+        else if (monitorPending_) message = "Switching headphone playback…";
+        else if (listening) message = listenOnly_ ? "Headphone preview only. Closing settings stops listening."
+                                                  : "Your call hears changes live. Echo cancellation pauses while listening.";
+        else if (!available) message = scanning_ ? "Looking for microphones…" : "Choose a microphone to listen.";
+        else message = running ? "Your call hears changes live. Save to keep them. Listen with headphones."
+                               : "Use headphones to preview your voice. Save to keep your changes.";
+        dialog_->syncListen(listening, available, message);
     }
 
     void openSettings() {
@@ -314,16 +400,15 @@ class VocumWindow : public QWidget {
         saved.look = look_;
         saved.closeToTray = closeToTray_;
         saved.input = panel_->input->currentData().toString();
-        saved.model = panel_->model->currentData().toString();
-        saved.strength = panel_->strength->value();
-        saved.echo = panel_->echo->isChecked();
-        saved.voice = voice_;
+        saved.audio = currentAudio();
+        listeningBeforeSettings_ = panel_->monitor->isChecked();
+        listeningEdited_ = false;
         saved.login = vocum::loginMode();
         saved.updates = updates_->preferences();
         dialog_ = new vocum::SettingsDialog(
             this, saved, *updates_,
             [this](vocum::Appearance look) {
-                // Preview colours and motion live. Leave geometry and audio alone until Save.
+                // Preview colours and motion now. Resize on Save.
                 look.dock = look_.dock;
                 look.compact = look_.compact;
                 applyLook(look);
@@ -331,13 +416,22 @@ class VocumWindow : public QWidget {
             [this] {
                 cancelLoginStart();
                 discover();
-            });
+            },
+            [this](const vocum::AudioSettings &value) { applyAudio(value); },
+            [this](bool enabled) { listenInSettings(enabled); });
         syncDialog();
         dialog_->setAttribute(Qt::WA_DeleteOnClose);
         connect(dialog_, &QDialog::finished, this, [this, saved](int result) {
             auto *closed = dialog_;
             dialog_ = nullptr;
-            if (result != QDialog::Accepted) return applyLook(look_);
+            if (listenOnly_) stopFilter();
+            if (result != QDialog::Accepted) {
+                applyAudio(saved.audio);
+                if (listeningEdited_ && !listenOnly_ && mode_ == Mode::Running &&
+                    panel_->monitor->isChecked() != listeningBeforeSettings_)
+                    requestMonitor(listeningBeforeSettings_);
+                return applyLook(look_);
+            }
             saveSettings(saved, closed->choices(), closed->themeChosen());
             if (closed->openUpdates()) QTimer::singleShot(0, updates_, &vocum::Updates::open);
         });
@@ -348,6 +442,7 @@ class VocumWindow : public QWidget {
         if (dialog_) dialog_->syncSession(*panel_, scanning_, loginChangePending_, hasTray(), gpu_);
         if (mode_ != Mode::Running) voiceLevels_ = {};
         if (dialog_) dialog_->setVoiceLevels(voiceLevels_);
+        syncListening();
     }
 
     void saveSettings(const vocum::Preferences &old, const vocum::Preferences &value, bool themeChosen) {
@@ -365,22 +460,20 @@ class VocumWindow : public QWidget {
         settings_.setValue("minimiseToTray", closeToTray_);
         applyLook(look_);
         if (resizePanel) fitLayout();
-        if (mode_ == Mode::Idle) {
+        if (mode_ == Mode::Idle || listenOnly_) {
             const int input = panel_->input->findData(value.input);
             if (!scanning_ && input >= 0 && value.input != old.input) {
                 panel_->input->setCurrentIndex(input);
                 selectInput();
             }
-            const int model = panel_->model->findData(value.model);
-            if (model >= 0) panel_->model->setCurrentIndex(model);
-            panel_->echo->setChecked(value.echo);
         }
-        if (panel_->strength->isEnabled()) panel_->strength->setValue(value.strength);
-        if (voice_ != value.voice) {
-            voice_ = value.voice;
-            const auto options = vocum::voiceOptions(voice_);
+        applyAudio(value.audio);
+        if (old.audio.model != value.audio.model) settings_.setValue("model", value.audio.model);
+        if (old.audio.echo != value.audio.echo) settings_.setValue("cancelEcho", value.audio.echo);
+        if (old.audio.strength != value.audio.strength) settings_.setValue("strength", value.audio.strength);
+        if (old.audio.voice != value.audio.voice) {
+            const auto options = vocum::voiceOptions(value.audio.voice);
             settings_.setValue("voiceProcessing", QJsonDocument(options).toJson(QJsonDocument::Compact));
-            if (mode_ == Mode::Running) command({{"voice", options}});
         }
         if (old.login != value.login && !loginChangePending_ && !scanning_) changeLogin(value.login);
         if (old.updates != value.updates && !updates_->setPreferences(value.updates))
@@ -567,7 +660,7 @@ class VocumWindow : public QWidget {
         if (quitAfterStop_ || updateExit_) return;
         // Only the supervisor's final, digest-matched request can reach this
         // path. Never restart the monitor output or change the login mode.
-        const bool active = mode_ == Mode::Running || mode_ == Mode::Starting;
+        const bool active = !listenOnly_ && (mode_ == Mode::Running || mode_ == Mode::Starting);
         const bool waiting = loginPending_ && !preferredInput_.isEmpty();
         cancelLoginStart();
         if (resume && active) settings_.setValue("input", panel_->input->currentData());
@@ -624,20 +717,24 @@ class VocumWindow : public QWidget {
         search_.start(enginePath(), {"--list"});
     }
 
-    void startFilter() {
-        if (panel_->input->currentIndex() < 0 || scanning_ || mode_ != Mode::Idle) return;
+    void startFilter(bool listenOnly = false) {
+        if (scanning_ || mode_ != Mode::Idle || (listenOnly && !dialog_)) return;
+        const QString source = listenOnly ? dialog_->selectedInput() : panel_->input->currentData().toString();
+        if (source.isEmpty() || panel_->input->findData(source) < 0) return;
+        listenOnly_ = listenOnly;
         issue_.clear();
         workerLog_.clear();
         gpu_.clear();
         mode_ = Mode::Starting;
         renderState();
-        QStringList args{"--input",    panel_->input->currentData().toString(),
+        QStringList args{"--input",    source,
                          "--strength", QString::number(panel_->strength->value()),
                          "--model",    panel_->model->currentData().toString()};
-        startingVoice_ = voice_;
+        startingAudio_ = currentAudio();
         if (voice_.enabled())
             args << "--voice" << QString::fromUtf8(QJsonDocument(vocum::voiceOptions(voice_)).toJson(QJsonDocument::Compact));
-        if (panel_->echo->isChecked()) args.append("--echo");
+        if (listenOnly_) args.append("--listen-only");
+        else if (panel_->echo->isChecked()) args.append("--echo");
         workerTimer_.start(30000);
         worker_.start(enginePath(), args);
     }
@@ -682,16 +779,27 @@ class VocumWindow : public QWidget {
                 failSession(message.isEmpty() ? "The audio helper reported an error." : message.left(1200));
             } else if (type == "ready" && mode_ == Mode::Starting) {
                 mode_ = Mode::Running;
-                if (voice_ != startingVoice_) command({{"voice", vocum::voiceOptions(voice_)}});
+                sendAudioChanges(startingAudio_, currentAudio());
                 workerTimer_.start(12000);
                 gpu_ = evt.value("gpu").toString();
-                settings_.setValue("input", panel_->input->currentData());
+                if (listenOnly_) requestMonitor(true);
+                else settings_.setValue("input", panel_->input->currentData());
                 renderState();
             } else if (type == "monitor" && mode_ == Mode::Running && evt.value("enabled").isBool()) {
+                // Closing Settings can reverse an in-flight monitor request.
+                // Ignore a stale success until the requested state is confirmed.
+                const bool enabled = evt.value("enabled").toBool();
+                if (monitorPending_ && enabled != panel_->monitor->isChecked() &&
+                    evt.value("message").toString().isEmpty()) continue;
                 monitorTimer_.stop();
                 monitorPending_ = false;
-                panel_->monitor->setChecked(evt.value("enabled").toBool());
+                panel_->monitor->setChecked(enabled);
                 monitorMessage_ = evt.value("message").toString();
+                if (listenOnly_ && !enabled) {
+                    failSession(monitorMessage_.isEmpty() ? "Could not start listening. Check your audio output."
+                                                         : monitorMessage_);
+                    continue;
+                }
                 renderState();
             } else if (type == "levels" && mode_ == Mode::Running &&
                        evt.value("input").isDouble() && evt.value("output").isDouble()) {
@@ -723,6 +831,7 @@ class VocumWindow : public QWidget {
     }
 
     void endSession() {
+        listenOnly_ = listeningBeforeSettings_ = listeningEdited_ = false;
         playbackConnected_ = false;
         workerTimer_.stop();
         monitorTimer_.stop();
@@ -744,11 +853,11 @@ class VocumWindow : public QWidget {
 
     void renderState() {
         const bool idle = mode_ == Mode::Idle;
-        updates_->setFiltering(loginPending_ || mode_ == Mode::Starting || mode_ == Mode::Running);
+        updates_->setFiltering(loginPending_ || (!listenOnly_ && (mode_ == Mode::Starting || mode_ == Mode::Running)));
         panel_->input->setEnabled(idle && !scanning_ && panel_->input->count() > 0);
         panel_->refresh->setEnabled(idle && !scanning_);
-        panel_->model->setEnabled(idle);
-        panel_->echo->setEnabled(idle);
+        panel_->model->setEnabled(idle || mode_ == Mode::Running);
+        panel_->echo->setEnabled(idle || mode_ == Mode::Running);
         updateEchoState();
         panel_->strength->setEnabled(idle || mode_ == Mode::Running);
         panel_->monitor->setEnabled(mode_ == Mode::Running && !monitorPending_);
@@ -769,9 +878,10 @@ class VocumWindow : public QWidget {
             info = "Opening the microphone and starting CUDA…";
             break;
         case Mode::Running:
-            state = "Filtering";
-            button = "Stop filtering";
-            info = "Select Vocum Microphone in your calling or recording app.";
+            state = listenOnly_ ? "Listening" : "Filtering";
+            button = listenOnly_ ? "Stop listening" : "Stop filtering";
+            info = listenOnly_ ? "Headphone preview only. Vocum Microphone is off."
+                               : "Select Vocum Microphone in your calling or recording app.";
             if (!gpu_.isEmpty()) info += "\nProcessing on " + gpu_ + ".";
             break;
         case Mode::Stopping:
@@ -790,6 +900,7 @@ class VocumWindow : public QWidget {
         syncDialog();
         if (tray_) {
             tray_->setToolTip("Vocum Beta · " + state);
+            trayStop_->setText(listenOnly_ ? "Stop listening" : "Stop filtering");
             trayStop_->setEnabled(active || mode_ == Mode::Starting);
         }
     }
@@ -798,7 +909,10 @@ class VocumWindow : public QWidget {
     const QIcon defaultIcon_;
     bool (*trayAvailable_)();
     vocum::Appearance look_;
-    vocum::VoiceSettings voice_, startingVoice_;
+    vocum::VoiceSettings voice_;
+    vocum::AudioSettings startingAudio_;
+    bool applyingAudio_ = false, listenOnly_ = false;
+    bool listeningBeforeSettings_ = false, listeningEdited_ = false;
     QJsonObject voiceLevels_;
     vocum::Panel *panel_;
     vocum::Updates *updates_;
@@ -864,8 +978,8 @@ int main(int argc, char **argv) {
     QApplication::setDesktopFileName(desktopId);
     auto *instance = vocum::claimGuiInstance();
     app.setStyle("Fusion");
-    const QIcon icon = QIcon::fromTheme(desktopId, QIcon(":/vocum/vocum.svg"));
-    app.setWindowIcon(icon);
+    const QIcon icon(":/vocum/vocum.svg");
+    const auto windowIcons = vocum::waylandIcons();
     const bool loginFilter = app.arguments().contains("--login-filter");
     VocumWindow window(icon, loginFilter);
     vocum::connectGuiActivation(instance, window);

@@ -19,12 +19,19 @@ class QVBoxLayout;
 
 namespace vocum {
 
-struct Preferences {
-    Appearance look;
-    QString input, model;
+struct AudioSettings {
+    QString model = "temporal";
     int strength = 85;
     VoiceSettings voice;
-    bool echo = false, closeToTray = false;
+    bool echo = false;
+    bool operator==(const AudioSettings &) const = default;
+};
+
+struct Preferences {
+    Appearance look;
+    QString input;
+    AudioSettings audio;
+    bool closeToTray = false;
     LoginMode login = LoginMode::Off;
     UpdatePreferences updates;
 };
@@ -35,23 +42,26 @@ class VoiceMeter;
 class SettingsDialog final : public AeroDialog {
   public:
     SettingsDialog(QWidget *parent, Preferences saved, Updates &updates,
-                   std::function<void(const Appearance &)> preview, std::function<void()> refresh);
+                   std::function<void(const Appearance &)> preview, std::function<void()> refresh,
+                   std::function<void(const AudioSettings &)> previewAudio, std::function<void(bool)> listen);
     void syncSession(const Panel &panel, bool scanning, bool loginBusy, bool trayAvailable, const QString &gpu);
+    void syncListen(bool listening, bool available, const QString &message);
+    QString selectedInput() const;
     void setVoiceLevels(const QJsonObject &levels);
     Preferences choices() const;
     bool themeChosen() const { return themeChosen_; }
     bool openUpdates() const { return openUpdates_; }
 
   private:
-    enum Page { AppearancePage, Themes, Microphone, Filter, Voice, Startup, UpdatePage, About };
+    enum Page { AppearancePage, Themes, Microphone, Voice, Startup, UpdatePage, About };
     QVBoxLayout *page(Page index, const QString &summary);
     void buildAppearance();
     void buildThemes();
     void buildMicrophone();
-    void buildFilter();
     void buildVoice();
-    void setVoice(const VoiceSettings &voice);
-    void describeVoice();
+    AudioSettings audio() const;
+    void setAudio(const AudioSettings &value);
+    void audioChanged(bool send = true);
     void buildStartup();
     void buildUpdates();
     void buildAbout();
@@ -66,17 +76,22 @@ class SettingsDialog final : public AeroDialog {
     Updates &updates_;
     std::function<void(const Appearance &)> preview_;
     std::function<void()> refresh_;
+    std::function<void(const AudioSettings &)> previewAudio_;
+    std::function<void(bool)> listen_;
     QButtonGroup *navigation_, *layouts_, *themes_, *modes_;
     QStackedWidget *stack_;
-    QLabel *name_, *device_, *filterHint_, *audioLock_, *filterLock_, *trayHint_, *gpu_, *percentage_, *logo_;
+    QLabel *name_, *device_, *audioLock_, *trayHint_, *gpu_, *percentage_, *logo_;
     QComboBox *meters_, *input_, *model_, *interval_;
     QCheckBox *reduced_, *echo_, *close_, *automatic_, *previews_;
     QSlider *strength_;
     QComboBox *sensitivity_;
     QCheckBox *autoGain_, *lowCut_;
-    QSlider *threshold_, *target_;
+    QSlider *threshold_, *target_, *volume_;
     QLabel *sensitivityHint_, *opening_, *targetLevel_, *voiceStatus_, *voiceWarning_;
-    VoiceMeter *voiceMeter_;
+    QLabel *listenHint_, *outputLevel_;
+    QPushButton *listenButton_, *volumeReset_;
+    VoiceMeter *voiceMeter_, *outputMeter_;
+    bool loadingAudio_ = false;
     int clipWarning_ = 0;
     QPushButton *refreshButton_, *highlight_;
     QWidget *highlightRow_;

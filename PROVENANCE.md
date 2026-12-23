@@ -1,6 +1,10 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 5.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 6.
+
+## Beta 6 live controls and window icons
+
+The combined [Voice & Filter page](engine/VOICE.md) adds live preview, temporary headphone playback and software microphone volume. It uses the existing speech, echo and denoising models. The [Qt 6.8 window icon fallback](ui/wayland_icons.cpp) adapts the MIT-licensed implementation in [DiskLens](https://github.com/iruixos/DiskLens) by iruixos. The build generates Wayland client bindings from the system protocol definitions. See the [protocol notices](resources/Wayland-icons-COPYING).
 
 ## Beta 5 voice processing
 

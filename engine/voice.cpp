@@ -95,7 +95,10 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
                                     float echoDominance) {
     const float echo = previousEcho; // The previous hop is the one being emitted.
     previousEcho = echoDominance;
-    if (!options.enabled() && !previous.enabled()) return {};
+    if (!options.enabled() && !previous.enabled()) {
+        headroom = 1.f;
+        return {};
+    }
     const bool silent =
         std::all_of(frame.samples.begin(), frame.samples.begin() + hop, [](float x) { return x == 0; });
     if (silent) z1 = z2 = 0;
@@ -150,13 +153,19 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
     const int ramp = rejected ? 96 : hop;
     float gain = amplitude(appliedDb);
     const float step = (amplitude(nextGain) - gain) / ramp;
+    // Post-gain trim leaves the gate and speech target independent of the
+    // user's preferred loudness. Smooth even large changes over this hop.
+    const float from = previous.volumeDb ? amplitude(previous.volumeDb) : 1.f;
+    const float to = options.volumeDb ? amplitude(options.volumeDb) : 1.f;
+    const float volumeStep = (to - from) / hop;
     for (int i = 0; i < hop; ++i) {
         if (i < ramp) gain += step;
         envelope = result.open ? std::min(1.f, envelope + 1.f / 72) : std::max(0.f, envelope - 1.f / 2880);
         output[i] *= gain * envelope * envelope * (3.f - 2.f * envelope);
+        output[i] *= from + (i + 1) * volumeStep;
     }
     result.gain = appliedDb = nextGain;
-    if (options.autoGain) {
+    if (options.autoGain || options.volumeDb > 0 || previous.volumeDb > 0 || previous.autoGain) {
         limit(output);
         result.limiting = headroom < .999f;
     } else

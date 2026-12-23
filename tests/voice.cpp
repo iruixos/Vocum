@@ -54,15 +54,23 @@ void testOptions() {
                 VoiceSettings v{mode, true, true};
                 v.target = target;
                 v.threshold = threshold;
-                ok &= parseVoice(voiceOptions(v)) == v;
+                for (int volume : {VoiceSettings::minVolume, 0, VoiceSettings::maxVolume}) {
+                    v.volumeDb = volume;
+                    ok &= parseVoice(voiceOptions(v)) == v;
+                }
             }
         }
     }
     expect(ok, "all voice modes and range boundaries round trip");
+    auto legacy = voiceOptions(automatic);
+    legacy.remove("volumeDb");
+    expect(parseVoice(legacy) == automatic, "Beta 5 settings keep sensitivity and AGC at unity volume");
     ok = !parseVoice({}).has_value();
     for (auto bad :
          {QJsonObject{{"sensitivity", "always"}}, QJsonObject{{"threshold", -73}},
           QJsonObject{{"threshold", -19}}, QJsonObject{{"target", -30}}, QJsonObject{{"target", -15}},
+          QJsonObject{{"volumeDb", -25}}, QJsonObject{{"volumeDb", 13}}, QJsonObject{{"volumeDb", false}},
+          QJsonObject{{"volumeDb", 1.5}}, QJsonObject{{"volumeDb", "0"}}, QJsonObject{{"volumeDb", QJsonValue::Null}},
           QJsonObject{{"target", -22.5}}, QJsonObject{{"lowCut", 1}}, QJsonObject{{"autoGain", "false"}}}) {
         auto o = voiceOptions(automatic);
         o.insert(bad.begin().key(), bad.begin().value());
@@ -124,6 +132,50 @@ float tone(int hz) {
     return 10 * std::log10(power / (20 * hop * .005));
 }
 
+void testVolume() {
+    Fixture f;
+    VoiceSettings v;
+    f.input.fill(.04f);
+    f.output = f.input;
+    f.tick(v);
+    bool smooth = true;
+    float prev = f.output.back();
+    for (int db : {12, -24, 6, -6, 0}) {
+        v.volumeDb = db;
+        f.output = f.input;
+        f.tick(v);
+        for (float x : f.output) {
+            smooth &= std::abs(x - prev) < .00035f;
+            prev = x;
+        }
+        smooth &= std::abs(prev - .04f * std::pow(10.f, db / 20.f)) < 1e-6f;
+    }
+    expect(smooth, "volume reaches both extremes and unity smoothly within a hop");
+    v.volumeDb = 12;
+    f.output.fill(.8f);
+    const auto peak = f.tick(v);
+    expect(peak.limiting && f.peak() <= .88001f, "boost limits peaks with automatic gain off");
+    f.input.fill(0);
+    f.tick(v);
+    f.tick(v);
+    expect(f.peak() == 0, "boost preserves digital mute");
+    Fixture reference, quiet;
+    quiet.voiced(.012f);
+    reference.voiced(.012f);
+    VoiceSettings lower = automatic;
+    lower.volumeDb = -12;
+    bool independent = true;
+    for (int i = 0; i < 160; ++i) {
+        reference.output = reference.input;
+        quiet.output = quiet.input;
+        auto a = reference.tick(automatic), b = quiet.tick(lower);
+        independent &= a.open == b.open && a.gain == b.gain && a.level == b.level;
+    }
+    expect(independent && reference.peak() > .01f &&
+           std::abs(20 * std::log10(quiet.peak() / reference.peak()) + 12) < .01,
+           "automatic gain and sensitivity preserve the requested reduction");
+}
+
 void testGain() {
     Fixture f;
     f.voiced(.01f);
@@ -168,6 +220,7 @@ void testGain() {
 int main() {
     testOptions();
     testManual();
+    testVolume();
     testGain();
     expect(tone(20) < -20 && std::abs(tone(200)) < .15, "70 Hz low cut rejects rumble and preserves 200 Hz");
     return failures ? 1 : 0;

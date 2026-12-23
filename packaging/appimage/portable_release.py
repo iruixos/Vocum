@@ -23,6 +23,8 @@ def build_environment(runtime):
         raise SystemExit("Expected a separate Debian 13 amd64 build root.")
     for path in ("usr/bin/make", "usr/bin/qmake6", "usr/bin/mksquashfs", "usr/bin/openssl",
                  "usr/bin/wayland-scanner", "usr/include/wayland-client.h",
+                 "usr/share/wayland-protocols/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml",
+                 "usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml", "usr/share/pipewire/client.conf",
                  "usr/bin/python3", "usr/bin/readelf", "usr/bin/patchelf", "usr/bin/dpkg-query", "var/lib/dpkg/status",
                  "usr/lib/x86_64-linux-gnu/libQt6Widgets.so.6", "usr/lib/x86_64-linux-gnu/libKF6DBusAddons.so.6",
                  "usr/lib/x86_64-linux-gnu/libpipewire-0.3.so.0", "usr/lib/x86_64-linux-gnu/libgstfft-1.0.so.0"):

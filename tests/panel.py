@@ -148,7 +148,8 @@ def main():
             env["QT_SCALE_FACTOR"] = str(args.scale)
         for options in ([], ["--no-tray"], ["--quit"], ["--return"]):
             subprocess.run([image, *options], env=env, check=True, timeout=45)
-        voice = {"sensitivity": "auto", "autoGain": True, "lowCut": True, "target": -22, "threshold": -48}
+        voice = {"sensitivity": "auto", "autoGain": True, "lowCut": True, "target": -22, "threshold": -48,
+                 "volumeDb": 0}
         options = json.dumps(voice, separators=(',', ':'), sort_keys=True)
         assert (root / "invocations").read_text().splitlines() == [
             "--input sample --strength 85 --model temporal",
@@ -156,7 +157,8 @@ def main():
         ]
         commands = [json.loads(s) for s in (root / "commands").read_text().splitlines()]
         assert commands == [
-            {"strength": 76}, {"voice": voice}, {"strength": 85}, {"stop": True},
+            {"strength": 76}, {"voice": dict(voice, lowCut=False)}, {"voice": voice}, {"strength": 85},
+            {"voice": dict(voice, autoGain=False)}, {"voice": voice}, {"stop": True},
             {"monitor": True}, {"stop": True}, {"stop": True}, {"stop": True},
         ], commands
         beta = config / "Vocum/VocumBeta.conf"
@@ -189,6 +191,26 @@ def main():
             else:
                 calls = (root / "invocations").read_bytes()[len(before):].splitlines()
                 assert len(calls) == 8 and all(b"--input other --strength 85 " in row for row in calls), calls
+        beta.write_text("[General]\ntheme=aero\n")
+        before = (root / "invocations").read_bytes()
+        offset = len((root / "commands").read_bytes())
+        subprocess.run([image, "--preview"], env=env, check=True, timeout=40)
+        calls = (root / "invocations").read_bytes()[len(before):].splitlines()
+        assert len(calls) == 4 and calls[0].startswith(b"--input other ") and calls[0].endswith(b"--listen-only"), calls
+        assert calls[1] == b"--input sample --strength 85 --model temporal", calls
+        assert all(row.startswith(b"--input other ") and row.endswith(b"--listen-only") and b"--echo" not in row
+                   for row in calls[2:]), calls
+        events = [json.loads(s) for s in (root / "commands").read_bytes()[offset:].splitlines()]
+        assert events[-3] == {"monitor": True} and events[-2]["voice"]["volumeDb"] == -9
+        assert events[-1] == {"stop": True}, events
+        events = events[:-3]
+        assert events[:2] == [{"monitor": True}, {"stop": True}], events
+        assert events[-3:] == [{"monitor": True}, {"monitor": False}, {"stop": True}], events
+        defaults = dict(voice, lowCut=False, autoGain=False, sensitivity="open")
+        restore = dict(voice=defaults, strength=85, echo=False, model="temporal")
+        assert events.count(restore) == 2, events
+        assert dict(voice=dict(voice, volumeDb=-4, lowCut=False), strength=78, echo=True, model="classic") in events
+        assert [e["model"] for e in events if "model" in e] == ["classic", "temporal", "classic", "temporal", "classic"]
         assert all(p.read_text() == text for p, text in old.items())
         if args.screenshots:
             args.screenshots.mkdir(exist_ok=True, parents=True)

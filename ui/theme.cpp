@@ -16,6 +16,7 @@
 #include <QPixmap>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QStyledItemDelegate>
 #include <QStyle>
 #include <QStyleHints>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
@@ -281,6 +282,43 @@ QString styleSheet(const ThemeSpec &s) {
     return css;
 }
 
+// A popup can inherit a dark desktop's highlight after Qt has applied our
+// palette. Paint the Aero row and its text as one unit, including keyboard focus.
+class ChoiceDelegate final : public QStyledItemDelegate {
+  public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *p, const QStyleOptionViewItem &item, const QModelIndex &index) const override {
+        const auto &s = currentStyle();
+        if (s.id != Theme::Aero) return QStyledItemDelegate::paint(p, item, index);
+        QStyleOptionViewItem option(item);
+        initStyleOption(&option, index);
+        const auto bounds = option.rect;
+        p->save();
+        p->setClipRect(bounds, Qt::IntersectClip);
+        p->fillRect(bounds, s.surface);
+        if (option.state & QStyle::State_Selected) {
+            QLinearGradient light(bounds.topLeft(), bounds.bottomLeft());
+            light.setColorAt(0, QColor("#edfaff"));
+            light.setColorAt(.5, QColor("#cceeff"));
+            light.setColorAt(1, QColor("#b6e1fc"));
+            p->setBrush(light);
+            p->setPen(QColor("#5899c2"));
+            p->drawRoundedRect(bounds.adjusted(0, 0, -1, -1), 2, 2);
+        }
+        p->setFont(option.font);
+        p->setPen(option.state & QStyle::State_Enabled ? s.colors.ink : s.colors.muted);
+        const auto text = bounds.adjusted(8, 0, -8, 0);
+        p->drawText(text, Qt::AlignLeading | Qt::AlignVCenter | Qt::TextSingleLine,
+                    option.fontMetrics.elidedText(option.text, Qt::ElideRight, text.width()));
+        p->restore();
+    }
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        auto size = QStyledItemDelegate::sizeHint(option, index);
+        if (currentStyle().id == Theme::Aero) size += QSize(12, 8);
+        return size;
+    }
+};
+
 class BlockShadow final : public QGraphicsDropShadowEffect {
   public:
     BlockShadow(QWidget *owner, bool panel) : QGraphicsDropShadowEffect(owner) {
@@ -298,6 +336,8 @@ class BlockShadow final : public QGraphicsDropShadowEffect {
     }
 };
 } // namespace
+
+void styleChoices(QComboBox *combo) { combo->setItemDelegate(new ChoiceDelegate(combo)); }
 
 void applyBlocks(QWidget *root) {
     for (auto *widget : root->findChildren<QWidget *>()) {

@@ -27,6 +27,7 @@ public:
     Spectrum(const Spectrum&) = delete;
     Spectrum& operator=(const Spectrum&) = delete;
     void analyze(const float* input, temporal::Input* recurrent = nullptr);
+    void resetModelHistory();
     void reconstruct(const Gains& gains, float strength, float* output,
                      const Gains* echo = nullptr, bool recurrent = false);
     Features observations{};

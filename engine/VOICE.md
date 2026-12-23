@@ -2,7 +2,11 @@
 
 [Set up a voice call](../README.md#voice-calls-and-discord) · [Temporal](TEMPORAL.md) · [Classic](MODEL.md) · [Recording credits](../THIRD-PARTY.md#temporal-training-and-evaluation)
 
-**Start with Temporal at 85% and Settings → Voice → Use call settings → Save settings.** The preset enables automatic sensitivity and gain at −22 dBFS. Voice options start off. They can change while the filter runs. Enable speaker echo separately with the filter stopped, only when desktop playback reaches the mic.
+**Start with Temporal at 85% and Settings → Voice & Filter → Use call settings.** The preset enables automatic sensitivity and gain at −22 dBFS. With headphones on, choose **Listen** and adjust **Microphone volume** while speaking. Stop listening before trying speaker echo cancellation.
+
+**In standby**, Listen opens the selected input and a headphone playback stream. The `--listen-only` worker never creates Vocum Microphone or captures a speaker reference. Closing Settings stops that worker, including during startup.
+
+**While filtering**, your call hears edits immediately. **Save settings** commits them. **Cancel**, Escape or × restores the previous controls and listening state. The app never saves Listen as a startup preference. Beta 5 profiles load with volume at 0 dB.
 
 Vocum processes sound locally. It retains no voice profile or recording. A second person in the room can open the gate. The gate is a convenience for calls, so use a physical mute for privacy. A call service can still gate, compress or transmit the incoming sound according to its own settings.
 
@@ -20,15 +24,18 @@ Capture and the virtual microphone share a PipeWire scheduling group. Listen and
 | Activity and level | Inspect the speech mask before strength blending, the analysis samples and recent history. Measure the filtered signal in dBFS before gain. |
 | Sensitivity | Keep the signal open, open on a manual level, or require speech evidence and a level above the estimated room floor. |
 | Optional automatic gain | Estimate speech level, smooth changes, limit peaks and avoid boosting likely key strikes or speaker playback. The physical input volume stays unchanged. |
+| Microphone volume and peak protection | Adjust the output by −24 to +12 dB after the gate and automatic gain. A change ramps across one 10 ms block. The limiter protects boosted samples. |
 
-The UI reports the loudest 10 ms RMS level in each 100 ms interval, the latest gate decision, threshold and gain, plus any limiting during that interval. This can show a peak beside a closed gate. The Voice page shows the current saved processing until you save the new settings. A clipping warning uses the original microphone peak. Digital gain cannot restore a clipped microphone signal.
+The UI reports the loudest 10 ms RMS level in each 100 ms interval, the latest gate decision, threshold and gain, plus any limiting during that interval. This can show a peak beside a closed gate. The sensitivity meter shows the filtered signal before gain. The output meter reports the peak after volume and limiting. Both track live edits. A clipping warning uses the original microphone peak. Digital gain cannot restore a clipped microphone signal.
+
+The worker prepares both CUDA models at startup so it can switch without rebuilding the PipeWire graph. It runs the selected model on each block. Switching clears model history while retaining the overlap between blocks. Echo cancellation opens and releases the playback reference independently.
 
 ### Sensitivity and gain
 
 - **Always open** is the default. **Manual** uses a threshold from −72 to −20 dBFS, initially −48. It can pass any loud sound.
 - **Automatic** estimates the background during likely non-speech blocks. The opening level follows it by 8 dB, limited to −68 through −38 dBFS. Activity, impulse and echo evidence also affect the decision. A confident start opens immediately. Ambiguous starts require confirmation.
 - An opening ramps up over 1.5 ms. A tentative start holds for up to 40 ms. Confirmed speech uses 5 dB of hysteresis and a 180 ms hold followed by a 60 ms fade. Quiet consonants can still be late. Compare **Always open** first if word starts sound clipped.
-- Gain follows sustained speech, with a target between −28 and −16 dBFS. Correction stays within −18 to +15 dB. Noise limits the boost. When automatic gain is enabled, the in-block limiter caps sample peaks at 0.88 full scale. Its 2 ms backward pass stays within the block being processed. The ceiling applies to samples. Inter-sample peaks and perceived loudness can differ.
+- Gain follows sustained speech, with a target between −28 and −16 dBFS. Correction stays within −18 to +15 dB. Noise limits the boost. When automatic gain or a positive volume adjustment is active, the in-block limiter caps sample peaks at 0.88 full scale. Its 2 ms backward pass stays within the block being processed. The ceiling applies to samples. Inter-sample peaks and perceived loudness can differ.
 
 ### Echo cancellation
 
@@ -51,7 +58,7 @@ The two small classifiers run on the CPU. They share a bounded normalization pas
 
 The speech training labels use clean energy in the emitted hop and the other half of the available window. The echo experiment uses 1,080 training and 120 validation rooms with speech. Labels compare local and reflected energy, including interruptions and non-speech sounds. Another 128 training and 16 validation mixtures use synthetic broadband interruptions at known times, with playback delays up to 910 ms. The selection criterion is minimum validation log loss. Scores describe frame classification on these mixtures. The actual gate uses separate thresholds and timing, so these scores cannot predict how often a call transmits.
 
-## Regression results
+## Beta 5 regression results
 
 The following results use local files and simulated rooms. The clips informed development. They measure specific cases and cannot establish parity with a calling app or predict every microphone.
 
@@ -69,7 +76,7 @@ A harder second-microphone test used 32 quiet passages with typing. In 16 the ga
 
 ## Reproducing the checks
 
-From the source root with the [native build dependencies](../README.md#build-from-source), Qt’s offscreen plugin, Python and NumPy, run `make -j3 all test`. Core tests use deterministic signals and a temporary UI profile. For GPU and private audio graph checks, use a public 48 kHz mono clip with PipeWire, WirePlumber and the NVIDIA driver available.
+From the source root with the [native build dependencies](../README.md#build-from-source), Qt’s offscreen plugin, Python and NumPy, run `make -j3 all test`. Core tests use deterministic signals and a temporary UI profile. The `tests/session_recovery.py` check exercises standby Listen, live model and echo switches, and volume changes at +12, −24, −6 and 0 dB on one virtual microphone. For GPU and private audio graph checks, use a public 48 kHz mono clip with PipeWire, WirePlumber and the NVIDIA driver available.
 
 ```bash
 make -j3 build/activity-inputs build/echo-inputs build/call-reference

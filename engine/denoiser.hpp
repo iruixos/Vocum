@@ -12,12 +12,13 @@ enum class Model { Temporal, Classic };
 
 class Denoiser {
 public:
-    explicit Denoiser(Model model = Model::Temporal);
+    explicit Denoiser(Model model = Model::Temporal, bool switchable = false);
     ~Denoiser();
     Denoiser(const Denoiser&) = delete;
     Denoiser& operator=(const Denoiser&) = delete;
 
     std::string gpuName() const;
+    void setModel(Model model);
     void process(const float* input, float* output, float strength, const Gains* echo = nullptr);
     VoiceFrame frame() const;
 
