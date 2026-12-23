@@ -174,7 +174,7 @@ public:
 
 }
 
-UpdateDialog::UpdateDialog(QWidget *parent) : QDialog(parent) {
+UpdateDialog::UpdateDialog(QWidget *parent) : AeroDialog(parent) {
     setObjectName("vocumUpdates");
     setWindowTitle("Vocum updates");
     setModal(true);
@@ -240,6 +240,8 @@ UpdateDialog::UpdateDialog(QWidget *parent) : QDialog(parent) {
     preferenceError->hide();
     body->addWidget(preferenceError);
     scroll_->setWidget(content);
+    content->setAutoFillBackground(false);
+    scroll_->viewport()->setAutoFillBackground(false);
     layout->addWidget(scroll_, 1);
 
     auto *buttons = new QHBoxLayout;
@@ -291,7 +293,7 @@ void fitResult(QDialog *dialog) {
 }
 
 QDialog *updateResult(QWidget *parent, const QString &version, const QString &result) {
-    auto *dialog = new QDialog(parent);
+    auto *dialog = new AeroDialog(parent);
     dialog->setObjectName("updateConfirmation");
     dialog->setWindowTitle("Vocum update");
     dialog->setModal(true);

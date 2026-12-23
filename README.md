@@ -19,23 +19,23 @@
 
 Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording, and streaming on Linux. The speech model runs on your NVIDIA GPU. Audio stays on your machine, and the model ships with the app.
 
-**Vocum 1.3.0 Beta 4** brings the bundled AppImage to Ubuntu 24.04 and newer, Debian 13, Fedora 44 and 45, and current Arch-based desktops. It runs on baseline x86-64 with glibc 2.39 or newer. [Check your Linux desktop](#install).
+**Vocum 1.3.0 Beta 5** adds automatic input sensitivity, speech gain and a rumble filter. Speaker echo cancellation checks whether the microphone picks up playback. [Set up Discord](#voice-calls-and-discord) · [Preview Aero glass](#aero-glass) · [Check your Linux desktop](#install)
 
-[**Download the portable AppImage**](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage) · [Checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage.sha256) · [What changed](RELEASE_NOTES_1.3.0beta4.md)
+[**Download the portable AppImage**](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-5/Vocum-1.3.0beta5-x86_64.AppImage) · [Checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-5/Vocum-1.3.0beta5-x86_64.AppImage.sha256) · [What changed](RELEASE_NOTES_1.3.0beta5.md)
 
 **Orbit** is the default. Drag the centre of the dial or turn the ring to change suppression. For a horizontal panel, select **Settings → Appearance → Dock** and save. The up arrow folds it into a compact strip. You can switch layouts while filtering.
 
 [![Dock showing the filter and a sample microphone](resources/preview-dock.png)](resources/preview-dock.png)
 
-The models are unchanged. **Temporal** targets typing noise during speech. Choose **Classic** for the 1.2.4 model. Both filters can let nearby voices through. **Cancel speaker echo** can help when voices come through your computer speakers.
+**Temporal** targets typing noise during speech. Choose **Classic** for the 1.2.4 noise model. Both work with the new [local speech and echo detectors](engine/VOICE.md). Nearby voices can still come through.
 
-[Beta 4 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-4) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta4.md) · [Measurements](engine/TEMPORAL.md) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
+[Beta 5 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-5) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta5.md) · [Measurements](engine/TEMPORAL.md) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
 
 ## Quick start
 
-1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
+1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-5/Vocum-1.3.0beta5-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-5/Vocum-1.3.0beta5-x86_64.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
 2. Stop filtering in any other Vocum window. Select your **Input microphone**, leave **Temporal** at **85%** and select **Start filtering**. Choose **Vocum Microphone** in your voice chat app.
-3. With headphones connected, click **Listen**. Type a short sentence while reading it aloud. Try **100%**, then stop filtering and repeat with **Classic** at the same strength.
+3. Try **Settings → Voice → Use call settings → Save settings**. With headphones connected, click **Listen**. Read a sentence while typing, pause and start again quietly. Try **Always open** to compare the beginning of each word.
 4. Listen for the start and end of words, quiet syllables, harsh key releases and pauses that still contain noise. [Share feedback](https://github.com/iruixos/Vocum/issues) with the chosen filter, strength, mic, GPU and PipeWire buffer size if known. Keep recordings private unless everyone in them agreed to share them.
 
 The beta has separate preferences and a separate login entry. All copies use the same virtual microphone. To go back, turn off any beta login action, stop the beta and open your stable copy. A new beta profile starts with automatic updates, listening and speaker echo off.
@@ -44,7 +44,7 @@ The beta has separate preferences and a separate login entry. All copies use the
 
 Use the **bundled x86-64 AppImage** on a Linux desktop with glibc 2.39 or newer, Fontconfig, OpenGL/EGL, a PipeWire session with WirePlumber, and a working NVIDIA CUDA driver. The kernel targets compute capability 5.2 or newer. Run `getconf GNU_LIBC_VERSION` and `nvidia-smi -L` to check the host. The AppImage supplies Qt, KDE and the audio client libraries. Your system supplies the graphics driver, sound server and device access.
 
-| Desktop | Beta 4 coverage |
+| Desktop | Compatibility checks from the Beta 4 packaging work |
 | --- | --- |
 | [Ubuntu](https://ubuntu.com/about/release-cycle) 24.04 LTS, 26.04 LTS and 26.10 | Tested the bundled build with each release’s libraries and PipeWire server. Use it on Mint 22.x with an Ubuntu 24.04 base too. |
 | [Debian 13](https://www.debian.org/releases/trixie/) | Build environment for all three files. Tested both bundled and system library loading. |
@@ -56,10 +56,10 @@ The isolated environments exercised X11 and Wayland windows, the updater’s fil
 
 ### Bundled AppImage (recommended)
 
-Save the [AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64.AppImage.sha256) to a folder you own. In that folder, run the following commands.
+Save the [AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-5/Vocum-1.3.0beta5-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-5/Vocum-1.3.0beta5-x86_64.AppImage.sha256) to a folder you own. In that folder, run the following commands.
 
 ```sh
-app=Vocum-1.3.0beta4-x86_64.AppImage
+app=Vocum-1.3.0beta5-x86_64.AppImage
 sha256sum -c "$app.sha256" &&
   chmod +x "$app" &&
   "./$app" --check-runtime &&
@@ -73,9 +73,9 @@ If [FUSE is unavailable](https://docs.appimage.org/user-guide/troubleshooting/fu
 
 ### AppImage with system libraries
 
-The [smaller system-libs file](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64-system-libs.AppImage) and [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64-system-libs.AppImage.sha256) are for desktops that already provide compatible Qt 6.8+ with SVG and the appropriate Wayland or XCB plugins, KDE Frameworks 6 (KDBusAddons and KWindowSystem), GStreamer FFT, PipeWire and a recent C++ runtime. Test it with `--check-runtime`. If any library is missing, use the bundled build. On a read-only system such as Bazzite, keep the bundled file in your home directory.
+The [smaller system-libs file](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-5/Vocum-1.3.0beta5-x86_64-system-libs.AppImage) and [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-5/Vocum-1.3.0beta5-x86_64-system-libs.AppImage.sha256) are for desktops that already provide compatible Qt 6.8+ with SVG and the appropriate Wayland or XCB plugins, KDE Frameworks 6 (KDBusAddons and KWindowSystem), GStreamer FFT, PipeWire and a recent C++ runtime. Test it with `--check-runtime`. If any library is missing, use the bundled build. On a read-only system such as Bazzite, keep the bundled file in your home directory.
 
-Existing `x86_64-v3` installations can still update. The [v3 download](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-x86_64-v3.AppImage) contains the same baseline code and libraries as the recommended bundle and keeps its own updater identity. New installations only need one AppImage.
+Existing `x86_64-v3` installations can still update. The [v3 download](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-5/Vocum-1.3.0beta5-x86_64-v3.AppImage) contains the same baseline code and libraries as the recommended bundle and keeps its own updater identity. New installations only need one AppImage.
 
 ### AppImage updates
 
@@ -97,16 +97,34 @@ Flatpak, pacman, RPM and source installs use their usual upgrade method. The ver
 
 On first use, Vocum prefers the desktop’s default input if PipeWire reports an available match. Check the selection before pressing **Start filtering**. A saved microphone takes priority. If it disappears, reconnect it and refresh, or choose another input explicitly. Vocum excludes its own output and ambiguous duplicate device IDs.
 
-**Noise filter** and **Cancel speaker echo** are available while stopped. Change suppression strength and monitoring during a session. At 0%, the noise filter passes the original signal with its normal delay. Turn echo cancellation off too for a dry comparison.
+Stop filtering to change the noise model or speaker echo cancellation. You can change strength, listening and the Voice page during a session. For a dry comparison use 0% suppression, Always open, and turn off automatic gain, low cut and speaker echo. The usual processing delay remains.
 
 - **Temporal** looks at recent spectral and timing patterns to reduce clicks, fans and other non-speech sounds. Start at 85%. Increase it for a loud keyboard or lower it to protect very quiet speech.
 - **Classic** runs the earlier model through the beta audio routing. Keep the stable AppImage for a comparison with the original routing as well.
 - **Cancel speaker echo** uses a local copy of playback from your default output while filtering. It helps with audio that speakers feed back into your mic. Vocum discards the reference stream while you listen and resumes it afterwards. If playback is unavailable the noise filter still runs. To test echo cancellation, keep listening off and check the virtual microphone in a recording app.
 - The optional desktop reference stays in memory. Vocum saves your device choice and settings. The app does not record conversations or enroll voices.
 
+### Voice calls and Discord
+
+1. In Vocum, start with **Temporal at 85%**. Open **Settings → Voice**, select **Use call settings**, then **Save settings**. This switches on automatic sensitivity and automatic gain at −22 dBFS. It leaves your physical input volume, rumble filter and speaker echo setting alone.
+2. With headphones, leave speaker echo off. For speakers, stop filtering, select **Settings → Filter → Cancel speaker echo**, save and start again. Turn **Listen** off. Use your normal desktop output for the call so Vocum receives the right reference.
+3. In Discord’s **Voice & Video** settings, select **Vocum Microphone** as the input. Set **Noise Suppression** to **None** and turn **Echo Cancellation** and **Automatic Gain Control** off where available. This avoids applying the same processing twice. [Discord voice settings](https://support.discord.com/hc/en-us/articles/360045138471-Discord-Voice-and-Video-Troubleshooting-Guide) · [Krisp FAQ](https://support.discord.com/hc/en-us/articles/360040843952-Krisp-FAQ)
+4. For **Voice Activity**, turn off **Automatically determine input sensitivity**. Move the manual threshold low enough for your quietest words to trigger. Check the mic test and ask a friend whether the starts of words arrive clearly. Discord still controls when it transmits. **Push to Talk** is another option. [Discord input modes](https://support.discord.com/hc/en-us/articles/211376518-Voice-Input-Modes-101-Push-to-Talk-Voice-Activated)
+
+[![Voice settings showing the level, opening threshold and current gain using example audio](resources/preview-voice.png)](resources/preview-voice.png)
+
+| Voice control | How to adjust it |
+| --- | --- |
+| Input sensitivity | **Always open** is the default. **Automatic** listens for speech and follows the room level. **Manual** opens by level alone, even for a loud key. Move the threshold left to let quieter sounds through. |
+| Live meter | Read the level after noise filtering and before gain. The marker shows the active opening threshold. The meter reflects saved settings. A closed gate fades to silence. Use a hardware mute for privacy. |
+| Automatic gain control | Choose a speech target from −28 to −16 dBFS. Vocum limits peaks and adds at most 15 dB. If the input clips, lower gain on the microphone or audio interface. |
+| Reduce low rumble | Try the 70 Hz filter for desk vibration or low-frequency hum. Turn it off if you prefer the bass in your voice. |
+
+The new controls start off for existing users too. Saving applies them to the current session. Cancel discards the edits. Lowering the opening threshold cannot recover sounds already removed by the noise model.
+
 ### Startup and appearance
 
-Open the gear for **Settings**. Save your changes or cancel to restore your previous look. The audio controls remain locked during filtering except for strength and listening.
+Open the gear for **Settings**. Save your changes or cancel to restore your previous look.
 
 | Page | What to try |
 | --- | --- |
@@ -114,6 +132,7 @@ Open the gear for **Settings**. Save your changes or cancel to restore your prev
 | Themes | Preview **Dark**, **Skyline**, **The Developer**, **Retro Terminal**, **Aero**, **Vapourwave**, **Synthesizer** or **Northern Lights**. |
 | Microphone | Refresh your physical input list and check the name of the virtual microphone. |
 | Filter | Compare models, adjust suppression and choose whether to cancel speaker echo. |
+| [Voice](#voice-calls-and-discord) | Adjust sensitivity, speech gain and low rumble while filtering. |
 | Startup | Choose a login action and decide whether closing the window hides Vocum in the tray. |
 | Updates | Set the check interval, opt into pre-releases or open the update window. |
 | [About](resources/preview-about.png) | See the running version, audio backend, credits and the [Latin origin of Vocum](https://en.wiktionary.org/wiki/vox#Latin). |
@@ -126,6 +145,16 @@ Open the gear for **Settings**. Save your changes or cancel to restore your prev
 
 [![The Developer and the theme gallery](resources/preview-themes.png)](resources/preview-themes.png)
 
+#### Aero glass
+
+Choose **Settings → Themes → Aero**, then **Save settings**. The glass frame picks up the colours behind the window. Orbit adds a reflective dial, and Dock keeps the glass when folded. The device controls sit on a light panel for legibility.
+
+[![Aero in Orbit on a KDE Wayland test desktop with background blur](resources/preview-aero.png)](resources/preview-aero.png)
+
+Vocum requests background blur from the compositor. On KDE, enable the **Blur** desktop effect. If the desktop cannot provide blur, Vocum paints an opaque blue frame. Your desktop controls the title bar. [See Dock](resources/preview-aero-dock.png) · [See Settings](resources/preview-aero-settings.png)
+
+#### Startup
+
 **At login.** Choose **Don’t start** (the default), **Open Vocum** or **Start filtering**. Automatic filtering waits up to about 20 seconds for the saved microphone. The beta has its own login entry and settings. Native beta builds and beta AppImages share a profile. Flatpak keeps its own settings.
 
 **Closing the window.** By default × exits. Enable **Minimise to tray when closing** to keep Vocum running. The tray icon restores the window. **Stop filtering** releases the microphone and GPU. **Quit Vocum Beta** stops filtering and exits. Closing still exits if there is no tray. Vocum reopens the window if the tray disappears while the window is hidden.
@@ -136,12 +165,15 @@ The footer links open [Vocum.app](https://vocum.app/), [iruixos](https://iruixos
 
 Both filters process 48 kHz audio locally in 10 ms steps. A quiet keyboard between words and a click directly over a consonant are different tests. Results vary with the voice, keyboard and microphone position. People talking nearby, music and loud impacts can still pass through. The offline speaker experiment is separate from the app.
 
-[Temporal training and evaluation](engine/TEMPORAL.md) · [Classic model](engine/MODEL.md)
+[Voice controls and echo tests](engine/VOICE.md) · [Temporal training and evaluation](engine/TEMPORAL.md) · [Classic model](engine/MODEL.md)
 
 ## Troubleshooting
 
 | Symptom | First check |
 | --- | --- |
+| Quiet words start late | Compare Always open, then lower suppression. If Vocum sounds clear locally, lower the calling app’s activation threshold. |
+| Volume rises and falls | Disable the calling app’s gain control. Compare with automatic gain off in Vocum. Avoid boosting a mic that already clips. |
+| A caller hears themselves | Turn Listen off, check the default speaker output and look for Playback connected. Lower speaker volume if it distorts. |
 | AppImage fails to open | Run it in a terminal with `--check-runtime`. For a FUSE error use `--appimage-extract-and-run --check-runtime`. For missing Qt or KDE libraries use the bundled edition. |
 | `libOpenGL.so.0` missing | Check `libopengl0` on Debian or Ubuntu, `libglvnd-opengl` on Fedora, or `libglvnd` on Arch and CachyOS. The AppImages rely on the desktop’s graphics libraries. |
 | `GLIBCXX` or `CXXABI` version missing | Use the bundled download for its C++ runtime. For a `GLIBC` error, check the desktop’s glibc version against the 2.39 minimum. |
@@ -162,7 +194,7 @@ make -j2
 
 Run `make test` with Qt Test, Python 3, NumPy and OpenSSL installed. The panel tests use an isolated profile, sample audio events and local browser-link checks. They do not need a microphone.
 
-Beta 4 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
+Beta 5 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
 
 ### Rebuild the portable packages
 

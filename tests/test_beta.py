@@ -47,6 +47,7 @@ class Beta(unittest.TestCase):
         self.assertEqual("beta-1.3.0-2", release_tag("1.3.0beta2"))
         self.assertEqual("beta-1.3.0-3", release_tag("1.3.0beta3"))
         self.assertEqual("beta-1.3.0-4", release_tag("1.3.0beta4"))
+        self.assertEqual("beta-1.3.0-5", release_tag("1.3.0beta5"))
         self.assertEqual("beta-1.3.0-10", release_tag("1.3.0beta10"))
         self.assertEqual("beta-1.3.0-1-r2", release_tag("1.3.0beta1", 2))
         self.assertEqual("release-1.2.4", release_tag("1.2.4"))
@@ -75,6 +76,26 @@ class Beta(unittest.TestCase):
             "engine/temporal.cu",
             "engine/temporal_ptx.hpp",
             "engine/training/temporal/fit.py",
+            "engine/training/temporal/activity.py",
+            "engine/training/activity_inputs.cpp",
+            "engine/training/call_reference.cpp",
+            "engine/activity_weights.hpp",
+            "engine/echo_weights.hpp",
+            "engine/echo_evidence.cpp",
+            "engine/training/echo_inputs.cpp",
+            "engine/training/temporal/echo_guard.py",
+            "engine/VOICE.md",
+            "resources/preview-voice.png",
+            "resources/preview-aero.png",
+            "resources/preview-aero-dock.png",
+            "resources/preview-aero-settings.png",
+            "ui/aero.cpp",
+            "ui/aero.hpp",
+            "ui/wayland_blur.cpp",
+            "ui/wayland_blur.hpp",
+            "ui/ext-background-effect-v1.xml",
+            "engine/voice.cpp",
+            "service/voice_options.hpp",
             "engine/training/speaker/study.py",
             "resources/KAD-COPYING",
             "resources/AXI-COPYING",

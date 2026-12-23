@@ -69,7 +69,8 @@ void Spectrum::extractTemporal(temporal::Input& data) {
         float energy = 0, dot = 0;
         for (int j=0; j<count; ++j, ++k) {
             const auto& [re, im] = coefficients[k];
-            energy += re*re + im*im;
+            power[k] = re*re + im*im;
+            energy += power[k];
             float correlation = re*previousReal[k] + im*previousImag[k];
             dot += (k%2 ? -correlation : correlation);
             previousReal[k] = re;
@@ -250,5 +251,9 @@ void Spectrum::reconstruct(const Gains& gains, float strength, float* output,
         output[i] = signal[i]*window[i]/windowSize + tail[i];
         tail[i] = signal[i+hop]*window[i+hop]/windowSize;
     }
+    // A digital mute must stay silent even at a join between two different
+    // echo masks. Match the emitted hop, not the one just captured.
+    if (echo && std::all_of(frame.begin(), frame.begin()+hop, [](float x){ return x == 0; }))
+        std::fill_n(output, hop, 0.f);
 }
 }

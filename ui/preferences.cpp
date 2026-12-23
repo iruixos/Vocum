@@ -12,6 +12,7 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QTextDocument>
@@ -38,6 +39,7 @@ struct Section {
 };
 constexpr Section sections[] = {{"Appearance", Glyph::Palette}, {"Themes", Glyph::Swatch},
                                 {"Microphone", Glyph::Mic},     {"Filter", Glyph::Waveform},
+                                {"Voice", Glyph::Listen},
                                 {"Startup", Glyph::Power},      {"Updates", Glyph::Update},
                                 {"About", Glyph::Info}};
 
@@ -245,7 +247,7 @@ class HighlightPicker final : public QDialog {
             b->setToolTip(QString("%1 · %2").arg(item.name, item.hex));
             buttons_[i] = b;
             grid->addWidget(b, i / columns, i % columns);
-            connect(b, &QPushButton::clicked, this, [this, i] { choose(highlights[i].hex); });
+            connect(b, &QPushButton::toggled, this, [this, i] { choose(highlights[i].hex); });
         }
         scroll->setWidget(content);
         body->addWidget(scroll, 1);
@@ -295,6 +297,7 @@ class HighlightPicker final : public QDialog {
         QString name = fill.isValid() ? "Custom" : "Use #RRGGBB";
         for (int i = 0; i < int(buttons_.size()); ++i) {
             const bool selected = fill == QColor(highlights[i].hex);
+            const QSignalBlocker guard(buttons_[i]);
             buttons_[i]->setChecked(selected);
             buttons_[i]->setIcon(colourChip(QColor(highlights[i].hex), selected));
             if (selected) name = highlights[i].name;
@@ -310,9 +313,43 @@ class HighlightPicker final : public QDialog {
 };
 } // namespace
 
+class VoiceMeter final : public QWidget {
+  public:
+    VoiceMeter() {
+        setAccessibleName("Level before sensitivity and gain");
+        setToolTip("The marker shows the active opening threshold. Save settings to apply changes.");
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setFixedHeight(18);
+    }
+    void showLevel(int db, int threshold, bool continuous) {
+        db_ = db;
+        threshold_ = threshold;
+        continuous_ = continuous;
+        setAccessibleDescription(db <= -100 ? "Silent" : QString::number(db) + " dBFS");
+        update();
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        const QRectF bar(2, 4, width() - 4, 10);
+        auto fraction = [](int db) { return std::clamp((db + 80.) / 80., 0., 1.); };
+        paintMeter(p, bar, false, fraction(db_), continuous_);
+        if (threshold_ >= -80) {
+            const auto x = qRound(bar.left() + bar.width() * fraction(threshold_));
+            p.fillRect(x - 2, 0, 5, height(), currentStyle().surface);
+            p.fillRect(x - 1, 0, 3, height(), currentStyle().colors.ink);
+        }
+    }
+
+  private:
+    int db_ = -100, threshold_ = -100;
+    bool continuous_ = false;
+};
+
 SettingsDialog::SettingsDialog(QWidget *parent, Preferences saved, Updates &updates,
                                std::function<void(const Appearance &)> preview, std::function<void()> refresh)
-    : QDialog(parent), saved_(std::move(saved)), look_(saved_.look), updates_(updates),
+    : AeroDialog(parent), saved_(std::move(saved)), look_(saved_.look), updates_(updates),
       preview_(std::move(preview)), refresh_(std::move(refresh)) {
     setObjectName("vocumSettings");
     setWindowTitle("Vocum Beta settings");
@@ -351,16 +388,23 @@ SettingsDialog::SettingsDialog(QWidget *parent, Preferences saved, Updates &upda
     sidebar->setFrameShape(QFrame::NoFrame);
     sidebar->setWidgetResizable(true);
     sidebar->setWidget(side);
+    glassSidebar_ = sidebar;
+    side->setAutoFillBackground(false);
+    sidebar->viewport()->setAutoFillBackground(false);
     sidebar->setFixedWidth(qMax(196, side->minimumSizeHint().width() + 10));
     body->addWidget(sidebar);
     stack_ = new QStackedWidget;
     body->addWidget(stack_, 1);
-    connect(navigation_, &QButtonGroup::idClicked, this, [this](int i) { select(Page(i)); });
+    // AT-SPI can toggle a checkable button without sending a click.
+    connect(navigation_, &QButtonGroup::idToggled, this, [this](int i, bool checked) {
+        if (checked && i != stack_->currentIndex()) select(Page(i));
+    });
 
     buildAppearance();
     buildThemes();
     buildMicrophone();
     buildFilter();
+    buildVoice();
     buildStartup();
     buildUpdates();
     buildAbout();
@@ -477,11 +521,14 @@ void SettingsDialog::buildThemes() {
     highlight_ = action({}, "chooseHighlight");
     highlight_->setIconSize({20, 20});
     picker->addWidget(highlight_);
-    connect(themes_, &QButtonGroup::idClicked, this, [this](int index) {
+    connect(themes_, &QButtonGroup::idToggled, this, [this](int index, bool checked) {
+        if (!checked || look_.theme == Theme(index)) return;
         look_.theme = Theme(index);
         themeChosen_ = true;
         preview();
     });
+    // Explicitly reselecting the fallback theme also replaces a retired preference.
+    connect(themes_, &QButtonGroup::idClicked, this, [this] { themeChosen_ = true; });
     connect(highlight_, &QPushButton::clicked, this, &SettingsDialog::chooseColour);
 }
 
@@ -549,6 +596,113 @@ void SettingsDialog::buildFilter() {
     connect(echo_, &QCheckBox::toggled, this, [this] { describe(); });
 }
 
+void SettingsDialog::buildVoice() {
+    auto *column = page(Voice, {});
+    auto *quick = row(column);
+    quick->addWidget(label("Set sensitivity and gain to automatic. Save to apply."), 1);
+    auto *calls = action("Use call settings", "callPreset");
+    calls->setToolTip("Select automatic sensitivity and a speech target of −22 dBFS. Leave speaker echo unchanged.");
+    quick->addWidget(calls);
+
+    auto *gate = card(column);
+    auto *mode = row(gate);
+    mode->addWidget(label("Input sensitivity", "section"), 1);
+    sensitivity_ = combo("Input sensitivity", "voiceSensitivity");
+    sensitivity_->addItems({"Always open", "Automatic", "Manual"});
+    mode->addWidget(sensitivity_);
+    gate->addWidget(sensitivityHint_ = label({}));
+    auto slider = [](const char *id, const char *name, int lo, int hi) {
+        auto *s = new QSlider(Qt::Horizontal);
+        s->setObjectName(id);
+        s->setAccessibleName(name);
+        s->setRange(lo, hi);
+        s->setPageStep(3);
+        return s;
+    };
+    auto *manual = row(gate);
+    manual->addWidget(opening_ = label({}, "percentage"));
+    threshold_ = slider("voiceThreshold", "Opening threshold in dBFS", VoiceSettings::minThreshold,
+                        VoiceSettings::maxThreshold);
+    manual->addWidget(threshold_, 1);
+    gate->addWidget(voiceMeter_ = new VoiceMeter);
+    gate->addWidget(voiceStatus_ = label({}, "voiceStatus"));
+    gate->addWidget(voiceWarning_ = label("Input may be clipping. Lower the microphone gain.", "voiceWarning"));
+
+    auto *gain = card(column);
+    autoGain_ = check("Automatic gain control", "voiceGain");
+    gain->addWidget(autoGain_);
+    gain->addWidget(label("Even out quiet and loud speech and limit peaks. Your microphone volume stays unchanged."));
+    auto *level = row(gain);
+    level->addWidget(targetLevel_ = label({}, "percentage"));
+    target_ = slider("voiceTarget", "Speech target in dBFS", VoiceSettings::minTarget, VoiceSettings::maxTarget);
+    level->addWidget(target_, 1);
+    lowCut_ = check("Reduce low rumble below 70 Hz", "voiceLowCut");
+    gain->addWidget(lowCut_);
+    auto *speakers = row(column);
+    speakers->addWidget(label("Using speakers? Turn on echo cancellation in Filter."), 1);
+    auto *filter = action("Open Filter", "voiceFilter");
+    speakers->addWidget(filter);
+    connect(filter, &QPushButton::clicked, this, [this] { select(Filter); });
+    connect(calls, &QPushButton::clicked, this, [this] {
+        sensitivity_->setCurrentIndex(int(Sensitivity::Automatic));
+        autoGain_->setChecked(true);
+        target_->setValue(VoiceSettings{}.target);
+    });
+    connect(sensitivity_, &QComboBox::currentIndexChanged, this, [this] { describeVoice(); });
+    connect(autoGain_, &QCheckBox::toggled, this, [this] { describeVoice(); });
+    for (auto *s : {target_, threshold_})
+        connect(s, &QSlider::valueChanged, this, [this] { describeVoice(); });
+    setVoice(saved_.voice);
+    setVoiceLevels({});
+}
+
+void SettingsDialog::setVoice(const VoiceSettings &voice) {
+    sensitivity_->setCurrentIndex(int(voice.sensitivity));
+    threshold_->setValue(voice.threshold);
+    autoGain_->setChecked(voice.autoGain);
+    target_->setValue(voice.target);
+    lowCut_->setChecked(voice.lowCut);
+    describeVoice();
+}
+
+void SettingsDialog::describeVoice() {
+    const auto mode = Sensitivity(sensitivity_->currentIndex());
+    const bool manual = mode == Sensitivity::Manual;
+    sensitivityHint_->setText(manual ? "Lower the threshold to let quieter speech through."
+        : mode == Sensitivity::Automatic ? "Open for speech and quiet the gaps. Nearby voices can still come through."
+        : "Keep the microphone open through pauses. Noise suppression still applies.");
+    opening_->setText(QString("Open at %1 dBFS").arg(threshold_->value()));
+    opening_->setVisible(manual);
+    threshold_->setVisible(manual);
+    targetLevel_->setText(QString("Target %1 dBFS").arg(target_->value()));
+    targetLevel_->setVisible(autoGain_->isChecked());
+    target_->setVisible(autoGain_->isChecked());
+}
+
+void SettingsDialog::setVoiceLevels(const QJsonObject &levels) {
+    const bool available = levels.value("levelDb").isDouble();
+    const auto db = qRound(levels.value("levelDb").toDouble(-100));
+    const auto threshold = qRound(levels.value("thresholdDb").toDouble(-100));
+    const auto gain = qRound(levels.value("gainDb").toDouble());
+    voiceMeter_->showLevel(db, threshold, look_.continuous);
+    QStringList details;
+    if (available) {
+        details << (db <= -100 ? "Silent" : QString("Level %1 dBFS").arg(db));
+        if (threshold > -100) {
+            details << (levels.value("gateOpen").toBool() ? "Open" : "Closed");
+            details << QString("Threshold %1 dBFS").arg(threshold);
+        }
+        if (saved_.voice.autoGain)
+            details << QString("Gain %1%2 dB").arg(gain > 0 ? "+" : "").arg(gain);
+        if (levels.value("limiting").toBool()) details << "Limiting";
+    } else details << "Start filtering to see the live level.";
+    voiceStatus_->setText(details.join("   ·   "));
+    if (!available) clipWarning_ = 0;
+    else if (levels.value("input").toDouble() >= .999) clipWarning_ = 20;
+    else if (clipWarning_) --clipWarning_;
+    voiceWarning_->setVisible(clipWarning_ > 0);
+}
+
 void SettingsDialog::buildStartup() {
     auto *column = page(Startup, "Choose what Vocum does at login and when you close the window.");
     auto *login = card(column);
@@ -569,7 +723,9 @@ void SettingsDialog::buildStartup() {
     modes_->button(int(saved_.login))->setChecked(true);
     device_ = label({});
     login->addWidget(device_);
-    connect(modes_, &QButtonGroup::idClicked, this, [this] { describe(); });
+    connect(modes_, &QButtonGroup::idToggled, this, [this](int, bool checked) {
+        if (checked) describe();
+    });
     auto *close = card(column);
     close->addWidget(label("When closing", "section"));
     close_ = check("Minimise to tray when closing", "minimiseToTray");
@@ -670,11 +826,12 @@ void SettingsDialog::buildAbout() {
 }
 
 void SettingsDialog::select(Page index) {
-    navigation_->button(index)->setChecked(true);
     stack_->setCurrentIndex(index);
+    navigation_->button(index)->setChecked(true);
     const auto &s = currentStyle();
     for (int i = 0; i < int(std::size(sections)); ++i) {
-        const auto ink = i == index && (s.developer() || s.id == Theme::Skyline) ? s.buttonInk() : s.hotInk;
+        const auto ink = s.id == Theme::Aero ? (i == index ? s.hotInk : QColor(Qt::white))
+                       : i == index && (s.developer() || s.id == Theme::Skyline) ? s.buttonInk() : s.hotInk;
         navigation_->button(i)->setIcon(glyph(sections[i].icon, ink));
     }
 }
@@ -775,6 +932,7 @@ void SettingsDialog::reset() {
     if (model_->isEnabled()) model_->setCurrentIndex(0);
     if (strength_->isEnabled()) strength_->setValue(85);
     if (echo_->isEnabled()) echo_->setChecked(false);
+    setVoice({});
     if (modes_->button(0)->isEnabled()) modes_->button(0)->setChecked(true);
     if (automatic_->isEnabled()) {
         automatic_->setChecked(false);
@@ -794,6 +952,11 @@ Preferences SettingsDialog::choices() const {
     if (model_->isEnabled()) value.model = model_->currentData().toString();
     if (strength_->isEnabled()) value.strength = strength_->value();
     if (echo_->isEnabled()) value.echo = echo_->isChecked();
+    value.voice.sensitivity = Sensitivity(sensitivity_->currentIndex());
+    value.voice.threshold = threshold_->value();
+    value.voice.autoGain = autoGain_->isChecked();
+    value.voice.target = target_->value();
+    value.voice.lowCut = lowCut_->isChecked();
     if (modes_->checkedButton()->isEnabled()) value.login = LoginMode(modes_->checkedId());
     value.updates = {automatic_->isChecked(), previews_->isChecked(), interval_->currentData().toInt()};
     return value;

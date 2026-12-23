@@ -1,8 +1,8 @@
-# Publishing Vocum 1.3.0 Beta 4
+# Publishing Vocum 1.3.0 Beta 5
 
-[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta4.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
+[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta5.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
 
-The preview is **`beta-1.3.0-4`**. Its application version is **`1.3.0beta4`**, packaging revision **1**. Mark it as a **pre-release** and keep stable as Latest. A new beta profile starts with automatic checks and **Include pre-releases** off.
+The preview is **`beta-1.3.0-5`**. Its application version is **`1.3.0beta5`**, packaging revision **1**. Mark it as a **pre-release** and keep stable as Latest. A new beta profile starts with automatic checks and **Include pre-releases** off.
 
 ## Beta assets
 
@@ -10,11 +10,11 @@ Upload these ten files with their exact names. The updater needs both manifest f
 
 | Files | Count | Purpose |
 | --- | ---: | --- |
-| `Vocum-1.3.0beta4-x86_64.AppImage` and its `.sha256` | 2 | Recommended bundled build |
-| `Vocum-1.3.0beta4-x86_64-v3.AppImage` and its `.sha256` | 2 | Same baseline payload, dedicated identity for earlier v3 installations |
-| `Vocum-1.3.0beta4-x86_64-system-libs.AppImage` and its `.sha256` | 2 | Host Qt, KDE and audio libraries |
-| `vocum-1.3.0beta4.tar.gz` | 1 | Vocum source, models, notices, tests and packaging recipes |
-| `Vocum-1.3.0beta4-third-party-sources.tar` | 1 | Source packages for bundled libraries and the Type 2 runtime |
+| `Vocum-1.3.0beta5-x86_64.AppImage` and its `.sha256` | 2 | Recommended bundled build |
+| `Vocum-1.3.0beta5-x86_64-v3.AppImage` and its `.sha256` | 2 | Same baseline payload, dedicated identity for earlier v3 installations |
+| `Vocum-1.3.0beta5-x86_64-system-libs.AppImage` and its `.sha256` | 2 | Host Qt, KDE and audio libraries |
+| `vocum-1.3.0beta5.tar.gz` | 1 | Vocum source, models, notices, tests and packaging recipes |
+| `Vocum-1.3.0beta5-third-party-sources.tar` | 1 | Source packages for bundled libraries and the Type 2 runtime |
 | `updates-v1.json` and `updates-v1.json.sig` | 2 | One signed preview manifest covering all three AppImages |
 
 Renaming a file cannot change its embedded identity. The v3 build carries a distinct, authenticated marker. Check [the source inventory](packaging/appimage/source-files.tsv) before changing any bundled dependencies.
@@ -27,7 +27,7 @@ On a Debian host with the current archive keyring and [mmdebstrap](https://manpa
 
 ```bash
 tools=build-essential,pkg-config,python3,python3-numpy,openssl,ca-certificates,binutils,dpkg-dev,patchelf,squashfs-tools
-qt=qt6-base-dev,qt6-base-dev-tools,qt6-qpa-plugins,qt6-svg-dev,qt6-svg-plugins,qt6-wayland,qmake6,qt6-xdgdesktopportal-platformtheme
+qt=qt6-base-dev,qt6-base-private-dev,qt6-base-dev-tools,qt6-qpa-plugins,qt6-svg-dev,qt6-svg-plugins,qt6-wayland,qmake6,qt6-xdgdesktopportal-platformtheme,libwayland-dev,libwayland-bin
 desktop=libkf6dbusaddons-dev,libkf6windowsystem-dev,fontconfig,fonts-dejavu-core,libegl1,libgl1,libopengl0,libgles2,libxcb-cursor0,dbus-daemon,desktop-file-utils
 audio=libgstreamer-plugins-base1.0-dev,libpipewire-0.3-dev,libpipewire-0.3-common,libpipewire-0.3-modules,libspa-0.2-modules
 mmdebstrap --mode=unshare --variant=minbase --architectures=amd64 \
@@ -46,8 +46,8 @@ Use the upstream [AppImage Type 2 runtime](https://github.com/AppImage/type2-run
 
 ```bash
 set -euo pipefail
-version=1.3.0beta4
-tag=beta-1.3.0-4
+version=1.3.0beta5
+tag=beta-1.3.0-5
 runtime=/path/to/runtime-x86_64
 build="$PWD/dist/local/$tag"
 python3 -IB packaging/appimage/portable_release.py --runtime "$runtime" --check
@@ -71,6 +71,7 @@ make -j3 all test
 python3 -IB tests/discovery.py build/vocum-engine
 python3 -IB tests/session_recovery.py build/vocum-engine
 python3 -IB tests/panel.py build/test-panel --wayland --scale 1.25
+python3 -IB tests/panel.py build/test-panel --blur
 python3 -B tests/upgrade_pilot.py --runtime "$runtime"
 python3 -B tests/upgrade_pilot.py --runtime "$runtime" --bundled
 for image in "$build"/*.AppImage; do
@@ -79,6 +80,10 @@ for image in "$build"/*.AppImage; do
     "$image" --appimage-extract-and-run --check-classic
 done
 ```
+
+The default panel test checks the opaque fallback. The additional `--blur` check requires KWin with OpenGL and background blur. Check the Wayland blur requests in the final bundled images too. Only the two portable bundles build `BUNDLED_WAYLAND_BLUR=1` using the matching Qt private headers and `wayland-scanner`. Use separate build directories for the two configurations.
+
+Exercise the call preset with the [voice checks](engine/VOICE.md#reproducing-the-checks). Use a public test recording and a private graph. Verify opening and closing, quiet word starts, live updates with no restart, and the separate speaker echo option.
 
 Run the upgrade pilots inside a compatible build environment. They compile temporary apps, sign with disposable keys, simulate GitHub and check update consent, rollback and recovery. No release key or live microphone is needed. Check Orbit and Dock at 100%, 125%, 150% and 200%, including focus after Settings closes. Repeat the hardware tests on each target desktop where possible.
 

@@ -12,11 +12,26 @@ KF6_INCLUDEDIR ?= $(shell $(PKG_CONFIG) --variable=prefix KF6WindowSystem)/inclu
 engine_relative_path = $(shell realpath -ms --relative-to="$(PREFIX)/bin" "$(LIBEXECDIR)/vocum-engine")
 compile = $(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -I.
 gui_libs = Qt6Widgets Qt6DBus Qt6Svg KF6WindowSystem
-gui_sources = ui/main.cpp ui/autostart.cpp ui/loginportal.cpp ui/brandcredit.cpp ui/art.cpp ui/panel.cpp ui/preferences.cpp ui/instance.cpp ui/theme.cpp ui/updates.cpp ui/update_view.cpp
+gui_sources = ui/main.cpp ui/autostart.cpp ui/loginportal.cpp ui/brandcredit.cpp ui/art.cpp ui/aero.cpp ui/panel.cpp ui/preferences.cpp ui/instance.cpp ui/theme.cpp ui/updates.cpp ui/update_view.cpp
 gui_resources = $(BUILD)/qrc_vocum.cpp
 gui_moc = $(BUILD)/moc_loginportal.cpp
 engine_libs = Qt6Core libpipewire-0.3 gstreamer-fft-1.0
-engine_sources = service/main.cpp audio/routing.cpp engine/echo.cpp engine/denoiser.cpp engine/spectrum.cpp engine/temporal.cpp
+filter_sources = engine/denoiser.cpp engine/spectrum.cpp engine/temporal.cpp
+voice_sources = engine/activity.cpp engine/activity_model.cpp engine/voice.cpp
+echo_sources = engine/echo.cpp engine/echo_evidence.cpp engine/echo_model.cpp
+engine_sources = service/main.cpp audio/routing.cpp $(echo_sources) $(filter_sources) $(voice_sources)
+voice_headers = service/voice_options.hpp engine/voice_settings.hpp
+
+# Debian 13's KF6 predates ext-background-effect-v1. Only the two AppImages
+# shipping this exact Qt build use its matching native surface interface.
+ifeq ($(BUNDLED_WAYLAND_BLUR),1)
+gui_libs += wayland-client
+qt_root = $(shell $(PKG_CONFIG) --variable=includedir Qt6Gui)
+qt_version = $(shell $(PKG_CONFIG) --modversion Qt6Gui)
+qt_private = $(foreach m,QtCore QtGui,-I$(qt_root)/$(m)/$(qt_version) -I$(qt_root)/$(m)/$(qt_version)/$(m))
+glass_flags = -DVOCUM_BUNDLED_BLUR -I$(BUILD) $(qt_private)
+glass_sources = ui/wayland_blur.cpp $(BUILD)/background-effect.o
+endif
 
 .PHONY: all install install-docs
 all: $(BUILD)/vocum $(BUILD)/vocum-engine
@@ -24,16 +39,25 @@ all: $(BUILD)/vocum $(BUILD)/vocum-engine
 $(BUILD):
 	mkdir -p "$@"
 
+$(BUILD)/background-effect.h: ui/ext-background-effect-v1.xml | $(BUILD)
+	wayland-scanner client-header "$<" "$@"
+
+$(BUILD)/background-effect.c: ui/ext-background-effect-v1.xml | $(BUILD)
+	wayland-scanner private-code "$<" "$@"
+
+$(BUILD)/background-effect.o: $(BUILD)/background-effect.c $(BUILD)/background-effect.h
+	$(CC) $(CFLAGS) -fPIC $(shell $(PKG_CONFIG) --cflags wayland-client) -c "$<" -o "$@"
+
 $(gui_resources): resources/vocum.qrc resources/skyline.png $(wildcard resources/*.svg) $(wildcard resources/vocum-ribbon*.png) | $(BUILD)
 	"$(RCC)" --name vocum "$<" -o "$@"
 
 $(gui_moc): ui/loginportal.hpp | $(BUILD)
 	"$(MOC)" "$<" -o "$@"
 
-$(BUILD)/vocum: Makefile PKGBUILD $(gui_sources) $(gui_resources) $(gui_moc) $(wildcard ui/*.hpp) | $(BUILD)
-	$(compile) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' -DVOCUM_ENGINE_RELATIVE_PATH='"$(engine_relative_path)"' $(shell $(PKG_CONFIG) --cflags $(gui_libs)) -I"$(KF6_INCLUDEDIR)/KDBusAddons" $(gui_sources) "$(gui_resources)" "$(gui_moc)" $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs)) -lKF6DBusAddons -o "$@"
+$(BUILD)/vocum: Makefile PKGBUILD $(gui_sources) $(glass_sources) $(gui_resources) $(gui_moc) $(wildcard ui/*.hpp) $(voice_headers) | $(BUILD)
+	$(compile) $(glass_flags) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' -DVOCUM_ENGINE_RELATIVE_PATH='"$(engine_relative_path)"' $(shell $(PKG_CONFIG) --cflags $(gui_libs)) -I"$(KF6_INCLUDEDIR)/KDBusAddons" $(gui_sources) $(glass_sources) "$(gui_resources)" "$(gui_moc)" $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs)) -lKF6DBusAddons -o "$@"
 
-$(BUILD)/vocum-engine: $(engine_sources) engine/temporal.f32 audio/routing.hpp $(wildcard engine/*.hpp) | $(BUILD)
+$(BUILD)/vocum-engine: Makefile $(engine_sources) engine/temporal.f32 audio/routing.hpp $(wildcard engine/*.hpp) $(voice_headers) | $(BUILD)
 	$(compile) $(shell $(PKG_CONFIG) --cflags $(engine_libs)) $(engine_sources) $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(engine_libs)) -ldl -pthread -o "$@"
 
 install: all install-docs
@@ -48,9 +72,9 @@ install-docs:
 	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum" "RELEASE_NOTES_$(VOCUM_VERSION).md"
 	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum/resources" "$(readme_header)" resources/preview*.png
 	install -Dm644 PROVENANCE.md "$(DESTDIR)$(PREFIX)/share/doc/vocum/PROVENANCE.md"
-	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/licenses/vocum" LICENSE THIRD-PARTY.md COPYING.LGPL-3.0 COPYING.GPL-3.0 resources/*-COPYING
+	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/licenses/vocum" LICENSE THIRD-PARTY.md COPYING.LGPL-3.0 COPYING.GPL-3.0 resources/*-COPYING ui/ext-background-effect-v1.xml
 	ln -sf ../../licenses/vocum/LICENSE ../../licenses/vocum/THIRD-PARTY.md "$(DESTDIR)$(PREFIX)/share/doc/vocum/"
-	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum/engine" engine/MODEL.md engine/TEMPORAL.md
+	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum/engine" engine/MODEL.md engine/TEMPORAL.md engine/VOICE.md
 
 # Reference runners never ship with the live microphone engine.
 reference_libs = $(shell $(PKG_CONFIG) --cflags --libs gstreamer-fft-1.0)
@@ -65,12 +89,25 @@ $(BUILD)/temporal-reference: $(temporal_sources) $(model_inputs) | $(BUILD)
 $(BUILD)/temporal-cuda: $(temporal_sources) $(model_inputs) engine/denoiser.cpp | $(BUILD)
 	$(compile) -DVOCUM_EVAL_CUDA $(temporal_sources) engine/denoiser.cpp $(reference_libs) -ldl -o "$@"
 
-$(BUILD)/test-echo: tests/echo.cpp engine/echo.cpp engine/spectrum.cpp $(wildcard engine/*.hpp) | $(BUILD)
-	$(compile) tests/echo.cpp engine/echo.cpp engine/spectrum.cpp $(reference_libs) -o "$@"
+$(BUILD)/activity-inputs: engine/training/activity_inputs.cpp $(filter_sources) engine/activity.cpp $(model_inputs) | $(BUILD)
+	$(compile) $(filter %.cpp,$^) $(reference_libs) -ldl -o "$@"
+
+$(BUILD)/echo-inputs: engine/training/echo_inputs.cpp $(echo_sources) $(model_inputs) | $(BUILD)
+	$(compile) $(filter %.cpp,$^) $(reference_libs) -o "$@"
+
+$(BUILD)/call-reference: engine/training/call_reference.cpp $(filter_sources) $(echo_sources) $(voice_sources) $(model_inputs) | $(BUILD)
+	$(compile) $(filter %.cpp,$^) $(reference_libs) -ldl -o "$@"
+
+$(BUILD)/test-echo: tests/echo.cpp $(echo_sources) engine/spectrum.cpp $(wildcard engine/*.hpp) | $(BUILD)
+	$(compile) $(filter %.cpp,$^) $(reference_libs) -o "$@"
+
+$(BUILD)/test-voice: tests/voice.cpp $(voice_sources) engine/spectrum.cpp $(voice_headers) $(wildcard engine/*.hpp) | $(BUILD)
+	$(compile) $(filter %.cpp,$^) $(reference_libs) $(shell $(PKG_CONFIG) --cflags --libs Qt6Core) -o "$@"
 
 .PHONY: test
-test: $(BUILD)/test-echo $(BUILD)/test-playout $(BUILD)/temporal-reference $(BUILD)/test-panel
+test: $(BUILD)/test-echo $(BUILD)/test-voice $(BUILD)/test-playout $(BUILD)/temporal-reference $(BUILD)/test-panel
 	$(BUILD)/test-echo
+	$(BUILD)/test-voice
 	$(BUILD)/test-playout
 	python3 -B tests/panel.py $(BUILD)/test-panel
 	python3 -B engine/training/check_filter.py $(BUILD)/temporal-reference
@@ -80,5 +117,5 @@ test: $(BUILD)/test-echo $(BUILD)/test-playout $(BUILD)/temporal-reference $(BUI
 $(BUILD)/test-playout: tests/playout.cpp audio/routing.cpp audio/routing.hpp | $(BUILD)
 	$(compile) tests/playout.cpp $(shell $(PKG_CONFIG) --cflags --libs libpipewire-0.3) -o "$@"
 
-$(BUILD)/test-panel: Makefile PKGBUILD tests/panel.cpp $(gui_sources) $(gui_resources) $(gui_moc) $(wildcard ui/*.hpp) | $(BUILD)
-	$(compile) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' -DVOCUM_ENGINE_RELATIVE_PATH='"$(engine_relative_path)"' $(shell $(PKG_CONFIG) --cflags $(gui_libs) Qt6Test) -I"$(KF6_INCLUDEDIR)/KDBusAddons" tests/panel.cpp $(filter-out ui/main.cpp,$(gui_sources)) "$(gui_resources)" "$(gui_moc)" $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs) Qt6Test) -lKF6DBusAddons -o "$@"
+$(BUILD)/test-panel: Makefile PKGBUILD tests/panel.cpp $(gui_sources) $(glass_sources) $(gui_resources) $(gui_moc) $(wildcard ui/*.hpp) $(voice_headers) | $(BUILD)
+	$(compile) $(glass_flags) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' -DVOCUM_ENGINE_RELATIVE_PATH='"$(engine_relative_path)"' $(shell $(PKG_CONFIG) --cflags $(gui_libs) Qt6Test) -I"$(KF6_INCLUDEDIR)/KDBusAddons" tests/panel.cpp $(filter-out ui/main.cpp,$(gui_sources)) $(glass_sources) "$(gui_resources)" "$(gui_moc)" $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs) Qt6Test) -lKF6DBusAddons -o "$@"

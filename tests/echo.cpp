@@ -2,9 +2,12 @@
 // Build and run with: make test
 #include "engine/echo.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <vector>
@@ -109,6 +112,102 @@ void expect(bool passed, const char* description, double value, const char* unit
     std::printf("%s  %-48s %6.1f %s\n", passed ? "pass" : "FAIL", description, value, unit);
     if (!passed) ++failures;
 }
+
+void changingPlayback() {
+    EchoCanceller filter;
+    Spectrum spectrum;
+    Gains unity;
+    unity.fill(1.f);
+    std::mt19937 random(504);
+    std::normal_distribution<float> noise(0.f, .085f);
+    using Block = std::array<float,hop>;
+    std::array<Block,4> delay{};
+    Block speaker{}, mic{}, cancelled{}, output{};
+    double muted = 0, before = 0, after = 0, loss = 0;
+    for (int b=0; b<800; ++b) {
+        auto& played = delay[b%delay.size()];
+        for (int i=0; i<hop; ++i) {
+            speaker[i] = noise(random);
+            mic[i] = played[i] * (b < 500 ? .58f : b < 600 ? .058f : b < 700 ? 0.f : .58f);
+        }
+        played = speaker;
+        if (b == 705) {
+            speaker[0] = std::numeric_limits<float>::quiet_NaN();
+            mic[1] = std::numeric_limits<float>::infinity();
+        }
+        filter.process(mic.data(), speaker.data(), cancelled.data());
+        spectrum.analyze(cancelled.data());
+        spectrum.reconstruct(unity, 0.f, output.data(), &filter.suppression);
+        for (int i=0; i<hop; ++i) {
+            if (!std::isfinite(output[i]) || !std::isfinite(cancelled[i])) {
+                expect(false, "echo output must stay finite", b, "hops");
+                return;
+            }
+            if (b>=500 && b<550) before += mic[i]*mic[i];
+            if (b>=501 && b<551) after += output[i]*output[i];
+            if (b>=600 && b<700) muted = std::max(muted,double(std::abs(cancelled[i])));
+            if (b>=601 && b<701) muted = std::max(muted,double(std::abs(output[i])));
+            if (b>=401 && b<499) loss += output[i]*output[i];
+        }
+    }
+    expect(loss<.01, "established echo path before level change", loss, "energy");
+    expect(after < .5*before, "20 dB speaker drop: no amplified echo", 10*std::log10(before/(after+1.e-15)), "dB");
+    expect(muted == 0, "muted mic with active speakers: exact silence", muted, "peak");
+}
+
+
+// Replay a non-integral 731 ms path, interrupt it, then switch to a fast
+// device during playback. Check the actual reconstructed audio, including
+// the previous microphone hop while the reference moves in the background.
+void changingDelay() {
+    EchoCanceller filter;
+    Spectrum spectrum;
+    Gains unity;
+    unity.fill(1.f);
+    using Block = std::array<float, hop>;
+    Block speaker{}, mic{}, local{}, previousVoice{}, previousMic{}, cancelled{}, output{};
+    std::vector<float> ring(100 * hop);
+    int cursor = 0;
+    std::mt19937 random(702);
+    std::normal_distribution<float> noise(0.f, .085f);
+    double micEnergy[2]{}, outputEnergy[2]{}, peak = 0, projected = 0, voiceEnergy = 0;
+    for (int b = 0; b < 1300; ++b) {
+        const int delay = b < 700 ? 73 * hop + 53 : 2 * hop + 91;
+        for (int i = 0; i < hop; ++i) {
+            speaker[i] = noise(random);
+            local[i] = b >= 500 && b < 620 ? .3f * noise(random) : 0;
+            ring[cursor] = speaker[i];
+            mic[i] = local[i] + .62f * ring[(cursor + ring.size() - delay) % ring.size()];
+            if (b >= 650 && b < 690) mic[i] = 0;
+            cursor = (cursor + 1) % ring.size();
+        }
+        filter.process(mic.data(), speaker.data(), cancelled.data());
+        spectrum.analyze(cancelled.data());
+        spectrum.reconstruct(unity, 0.f, output.data(), &filter.suppression);
+        for (int i = 0; i < hop; ++i) {
+            if (!std::isfinite(output[i])) {
+                expect(false, "finite audio during delay change", b, "hops");
+                return;
+            }
+            if ((b >= 400 && b < 500) || b >= 1100) {
+                const int path = b < 500 ? 0 : 1;
+                micEnergy[path] += previousMic[i] * previousMic[i];
+                outputEnergy[path] += output[i] * output[i];
+            }
+            if (b >= 651 && b < 691) peak = std::max(peak, double(std::abs(output[i])));
+            projected += previousVoice[i] * output[i];
+            voiceEnergy += previousVoice[i] * previousVoice[i];
+        }
+        previousVoice = local;
+        previousMic = mic;
+    }
+    auto reduction = [&](int path) { return 10 * std::log10(micEnergy[path] / (outputEnergy[path] + 1.e-15)); };
+    expect(reduction(0) > 18, "long playback delay", reduction(0), "dB");
+    expect(reduction(1) > 18, "return to short playback delay", reduction(1), "dB");
+    expect(peak == 0, "muted mic with delayed playback", peak, "peak");
+    const double gain = 20 * std::log10(projected / voiceEnergy);
+    expect(std::abs(gain) < 1.5, "local broadband signal keeps its timing", gain, "dB");
+}
 }
 
 int main() {
@@ -118,7 +217,7 @@ int main() {
     expect(clean.nearLoss <= 1.5, "clean speaker: near voice change in double talk", clean.nearLoss, "dB");
 
     const Result clipped = simulate(1.f);
-    expect(clipped.total >= 10, "clipping speaker: total echo reduction", clipped.total, "dB");
+    expect(clipped.total >= 24, "clipping speaker: total echo reduction", clipped.total, "dB");
     expect(clipped.total > clipped.linear, "clipping speaker: residual stage gain", clipped.total - clipped.linear, "dB");
     expect(clipped.nearLoss <= 1.5, "clipping speaker: near voice change in double talk", clipped.nearLoss, "dB");
 
@@ -133,5 +232,7 @@ int main() {
         for (int i = 0; i < hop; ++i) difference = std::max(difference, double(std::abs(output[i] - microphone[i])));
     }
     expect(difference == 0, "silent playback: largest sample change", difference, "");
+    changingPlayback();
+    changingDelay();
     return failures ? 1 : 0;
 }

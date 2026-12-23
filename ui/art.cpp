@@ -208,7 +208,8 @@ void paintSound(QPainter &p, const QRectF &area, const ThemeSpec &s, bool orbit,
         p.translate(area.left(), area.center().y());
         const auto scale = (orbit ? area.height() / 232. : area.height() / 100.) * (.9 + level * .14);
         p.scale(area.width() / 440., scale);
-        const auto gradient = ramp(QRectF(0, 0, 440, 100), s.colors.filteredMeter);
+        const auto gradient = ramp(QRectF(0, 0, 440, 100),
+                                   s.id == Theme::Aero && orbit ? s.colors.brand : s.colors.filteredMeter);
         for (int i = 0; i < 15; ++i) {
             p.setOpacity(.13 + (1 - i / 14.) * .63);
             QPen pen(gradient, i == 1 ? 1.55 : 1.);
@@ -252,16 +253,26 @@ void paintMeter(QPainter &p, const QRectF &r, bool filtered, double fraction, bo
     const auto &s = currentStyle();
     const auto &c = s.colors;
     const auto fill = ramp(r, filtered ? c.filteredMeter : c.inputMeter);
+    const bool aero = s.id == Theme::Aero;
+    const auto empty = aero && r.height() > 15 ? QColor("#7097ae") : c.meterEmpty;
+    QLinearGradient glass(r.topLeft(), r.bottomLeft());
+    if (aero) {
+        glass.setColorAt(0, QColor(255, 255, 255, 90));
+        glass.setColorAt(.48, QColor(255, 255, 255, 12));
+        glass.setColorAt(.51, QColor(0, 53, 96, 38));
+        glass.setColorAt(1, Qt::transparent);
+    }
     p.save();
     p.setPen(Qt::NoPen);
     if (continuous) {
-        p.fillRect(r, c.meterEmpty);
+        p.fillRect(r, empty);
         p.fillRect(QRectF(r.left(), r.top(), r.width() * fraction, r.height()), fill);
+        if (aero) p.fillRect(r, glass);
     } else {
         const int count = qMax(6, qRound(r.width() / (r.height() > 15 ? 6 : 7.6)));
         const auto step = r.width() / count;
         for (int i = 0; i < count; ++i) {
-            p.setBrush(i + .5 < count * fraction ? fill : QBrush(c.meterEmpty));
+            p.setBrush(i + .5 < count * fraction ? fill : QBrush(empty));
             const QRectF segment(r.x() + i * step, r.top(), qMax(1., step - 1.8), r.height());
             if (s.id == Theme::Synthesizer) {
                 for (int j = 0; j < 3; ++j)
@@ -269,6 +280,9 @@ void paintMeter(QPainter &p, const QRectF &r, bool filtered, double fraction, bo
                         QRectF(segment.x(), r.y() + j * r.height() / 3, segment.width(), r.height() / 3 - 1));
             } else if (s.id == Theme::NorthernLights) {
                 p.drawRoundedRect(segment, 2.4, 2.4);
+            } else if (aero) {
+                p.drawRect(segment);
+                p.fillRect(segment, glass);
             } else
                 p.drawRect(segment);
         }

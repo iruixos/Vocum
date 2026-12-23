@@ -12,6 +12,14 @@ namespace vocum {
 using Gains = std::array<float, bins>;
 using Features = std::array<std::array<float, features>, bins>;
 
+// Read-only view of the denoiser's existing 20 ms window. Reconstruction
+// emits the first half of this window. A view expires at the next analysis.
+struct VoiceFrame {
+    const std::array<float, windowSize>& samples;
+    const Gains& power;
+    const Gains& mask;
+};
+
 class Spectrum {
 public:
     Spectrum();
@@ -23,6 +31,7 @@ public:
                      const Gains* echo = nullptr, bool recurrent = false);
     Features observations{};
     Gains power{};
+    VoiceFrame view(const Gains& mask) const { return {frame, power, mask}; }
 
 private:
     std::array<float, windowSize> frame{}, signal{}, window{};

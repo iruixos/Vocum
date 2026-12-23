@@ -1,6 +1,8 @@
 #include "autostart.hpp"
+#include "aero.hpp"
 #include "panel.hpp"
 #include "preferences.hpp"
+#include "service/voice_options.hpp"
 #include "instance.hpp"
 #include "theme.hpp"
 #include "updates.hpp"
@@ -72,7 +74,10 @@ class VocumWindow : public QWidget {
         look_.continuous = settings_.value("meters").toString() == "continuous";
         look_.reduceMotion = settings_.value("reduceMotion").toString() == "true";
         closeToTray_ = settings_.value("minimiseToTray").toString() == "true";
+        const auto stored = QJsonDocument::fromJson(settings_.value("voiceProcessing").toByteArray());
+        voice_ = vocum::parseVoice(stored.object()).value_or(vocum::VoiceSettings{});
         vocum::applyTheme(look_);
+        vocum::prepareAero(*this);
         setObjectName("vocumWindow");
         setWindowTitle("Vocum Beta");
         setWindowIcon(vocum::trayIcon(look_.theme, defaultIcon_));
@@ -84,6 +89,11 @@ class VocumWindow : public QWidget {
         scroll->setFrameShape(QFrame::NoFrame);
         panel_ = new vocum::Panel;
         scroll->setWidget(panel_);
+        // QScrollArea enables background filling in setWidget. The panel
+        // paints its own backdrop, including the alpha channel in Aero.
+        panel_->setAutoFillBackground(false);
+        scroll->viewport()->setAutoFillBackground(false);
+        scroll->setAutoFillBackground(false);
         shell->addWidget(scroll);
         panel_->model->setCurrentIndex(settings_.value("model").toString() == "classic" ? 1 : 0);
         bool validStrength = false;
@@ -307,6 +317,7 @@ class VocumWindow : public QWidget {
         saved.model = panel_->model->currentData().toString();
         saved.strength = panel_->strength->value();
         saved.echo = panel_->echo->isChecked();
+        saved.voice = voice_;
         saved.login = vocum::loginMode();
         saved.updates = updates_->preferences();
         dialog_ = new vocum::SettingsDialog(
@@ -335,6 +346,8 @@ class VocumWindow : public QWidget {
 
     void syncDialog() {
         if (dialog_) dialog_->syncSession(*panel_, scanning_, loginChangePending_, hasTray(), gpu_);
+        if (mode_ != Mode::Running) voiceLevels_ = {};
+        if (dialog_) dialog_->setVoiceLevels(voiceLevels_);
     }
 
     void saveSettings(const vocum::Preferences &old, const vocum::Preferences &value, bool themeChosen) {
@@ -363,6 +376,12 @@ class VocumWindow : public QWidget {
             panel_->echo->setChecked(value.echo);
         }
         if (panel_->strength->isEnabled()) panel_->strength->setValue(value.strength);
+        if (voice_ != value.voice) {
+            voice_ = value.voice;
+            const auto options = vocum::voiceOptions(voice_);
+            settings_.setValue("voiceProcessing", QJsonDocument(options).toJson(QJsonDocument::Compact));
+            if (mode_ == Mode::Running) command({{"voice", options}});
+        }
         if (old.login != value.login && !loginChangePending_ && !scanning_) changeLogin(value.login);
         if (old.updates != value.updates && !updates_->setPreferences(value.updates))
             QMessageBox::information(
@@ -615,6 +634,9 @@ class VocumWindow : public QWidget {
         QStringList args{"--input",    panel_->input->currentData().toString(),
                          "--strength", QString::number(panel_->strength->value()),
                          "--model",    panel_->model->currentData().toString()};
+        startingVoice_ = voice_;
+        if (voice_.enabled())
+            args << "--voice" << QString::fromUtf8(QJsonDocument(vocum::voiceOptions(voice_)).toJson(QJsonDocument::Compact));
         if (panel_->echo->isChecked()) args.append("--echo");
         workerTimer_.start(30000);
         worker_.start(enginePath(), args);
@@ -660,6 +682,7 @@ class VocumWindow : public QWidget {
                 failSession(message.isEmpty() ? "The audio helper reported an error." : message.left(1200));
             } else if (type == "ready" && mode_ == Mode::Starting) {
                 mode_ = Mode::Running;
+                if (voice_ != startingVoice_) command({{"voice", vocum::voiceOptions(voice_)}});
                 workerTimer_.start(12000);
                 gpu_ = evt.value("gpu").toString();
                 settings_.setValue("input", panel_->input->currentData());
@@ -680,6 +703,8 @@ class VocumWindow : public QWidget {
                 }
                 panel_->setLevels(std::clamp(evt.value("input").toDouble(), 0., 1.),
                                   std::clamp(evt.value("output").toDouble(), 0., 1.));
+                voiceLevels_ = evt;
+                if (dialog_) dialog_->setVoiceLevels(voiceLevels_);
             }
         }
         if (worker_.bytesAvailable() >= maxLine) {
@@ -773,6 +798,8 @@ class VocumWindow : public QWidget {
     const QIcon defaultIcon_;
     bool (*trayAvailable_)();
     vocum::Appearance look_;
+    vocum::VoiceSettings voice_, startingVoice_;
+    QJsonObject voiceLevels_;
     vocum::Panel *panel_;
     vocum::Updates *updates_;
     vocum::SettingsDialog *dialog_ = nullptr;

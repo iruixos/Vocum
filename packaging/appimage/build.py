@@ -168,6 +168,7 @@ def build(args):
         # libraries inside Vocum and its helper, without exporting LD_LIBRARY_PATH.
         ldflags = "LDFLAGS=" if args.system_libs else "LDFLAGS=-Wl,--disable-new-dtags,-rpath,'$$ORIGIN/../lib:$$ORIGIN/..'"
         subprocess.run(["make", "-C", str(PROJECT), "-j2", f"BUILD={work / 'build'}", "PREFIX=/usr",
+                        f"BUNDLED_WAYLAND_BLUR={int(portable and not args.system_libs)}",
                         "LIBEXECDIR=/usr/lib/vocum", f"DESTDIR={appdir}", "CXXFLAGS=-O2 -march=x86-64 -mtune=generic",
                         ldflags, "install"], check=True)
         copy(HERE / "AppRun", appdir / "AppRun")

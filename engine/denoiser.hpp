@@ -19,6 +19,7 @@ public:
 
     std::string gpuName() const;
     void process(const float* input, float* output, float strength, const Gains* echo = nullptr);
+    VoiceFrame frame() const;
 
 private:
     struct Impl;

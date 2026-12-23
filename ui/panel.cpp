@@ -1,4 +1,5 @@
 #include "panel.hpp"
+#include "aero.hpp"
 #include "art.hpp"
 #include "brandcredit.hpp"
 
@@ -79,11 +80,15 @@ class Suppression final : public QSlider {
         const auto midpoint = center();
         const auto angle = -136. + 2.72 * value();
         const auto cap = s.developer() ? Qt::FlatCap : Qt::RoundCap;
-        paintSound(p, QRectF(0, midpoint.y() - 116 * size, width(), 232 * size), s, true, envelope_);
+        const int inset = s.id == Theme::Aero ? 9 : 0;
+        paintSound(p, QRectF(inset, midpoint.y() - 116 * size, width() - 2 * inset, 232 * size), s, true, envelope_);
         p.translate(midpoint);
         p.scale(size, size);
 
-        if (s.developer() || s.id == Theme::Skyline) {
+        const bool aero = s.id == Theme::Aero;
+        if (aero) {
+            paintAeroLens(p, hasFocus());
+        } else if (s.developer() || s.id == Theme::Skyline) {
             p.setPen(Qt::NoPen);
             p.setBrush(s.page);
             p.drawEllipse(QPointF(), 125, 125);
@@ -101,38 +106,41 @@ class Suppression final : public QSlider {
             p.setBrush(s.line);
             p.drawEllipse(QPointF(4, 4), 92, 92);
             p.setBrush(s.surface);
-        } else {
+        } else if (!aero) {
             QRadialGradient disc(-7, -91, 193);
             disc.setColorAt(0, s.raised);
             disc.setColorAt(1, s.page);
             p.setBrush(disc);
         }
-        p.setPen(QPen(hasFocus() ? c.focus : s.line, hasFocus() ? 2. : s.developer() ? 4. : .8));
-        p.drawEllipse(QPointF(), 90, 90);
+        if (!aero) {
+            p.setPen(QPen(hasFocus() ? c.focus : s.line, hasFocus() ? 2. : s.developer() ? 4. : .8));
+            p.drawEllipse(QPointF(), 90, 90);
+        }
         for (int i = 0; i <= 60; ++i) {
             const double a = -136. + i * 272. / 60.;
             QColor ink = a <= angle ? c.meterLabel : s.softLine;
+            if (aero) ink = a <= angle ? QColor("#f2feff") : QColor("#87cbdf");
             if (i % 5 && !s.developer()) ink.setAlphaF(.62);
             p.setPen(QPen(ink, i % 5 ? 1.3 : 1.9, Qt::SolidLine, cap));
             p.drawLine(radial(a, 111), radial(a, i % 5 ? 116 : 121));
         }
         const QRectF track(-100, -100, 200, 200);
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(c.meterEmpty, 7, Qt::SolidLine, cap));
+        p.setPen(QPen(aero ? QColor("#49758e") : c.meterEmpty, 7, Qt::SolidLine, cap));
         p.drawArc(track, 226 * 16, -272 * 16);
         if (value()) {
-            p.setPen(QPen(ramp(track, c.filteredMeter), 7, Qt::SolidLine, cap));
+            p.setPen(QPen(ramp(track, aero ? c.brand : c.filteredMeter), 7, Qt::SolidLine, cap));
             p.drawArc(track, 226 * 16, qRound(-2.72 * value() * 16));
         }
         const auto handle = radial(angle, 100);
-        p.setBrush(c.ink);
-        p.setPen(QPen(s.developer() ? s.line : s.page, 2.7));
+        p.setBrush(aero ? QColor(Qt::white) : c.ink);
+        p.setPen(QPen(aero ? QColor("#074871") : s.developer() ? s.line : s.page, 2.7));
         if (s.developer())
             diamond(p, handle, 10);
         else
             p.drawEllipse(handle, 7.5, 7.5);
-        glyph(Glyph::Waveform, s.hotInk, 24).paint(&p, QRect(-12, -56, 24, 24));
-        p.setPen(c.ink);
+        glyph(Glyph::Waveform, aero ? QColor(Qt::white) : s.hotInk, 24).paint(&p, QRect(-12, -56, 24, 24));
+        p.setPen(aero ? QColor(Qt::white) : c.ink);
         const QString number = QString::number(value());
         QFont digits = sized(font(), value() == 100 ? 49 : 56, QFont::Medium);
         digits.setLetterSpacing(QFont::AbsoluteSpacing, -2.);
@@ -143,12 +151,12 @@ class Suppression final : public QSlider {
         p.drawText(QPointF(left, 23), number);
         p.setFont(unit);
         p.drawText(QPointF(left + n, 23), "%");
-        p.setPen(c.muted);
+        p.setPen(aero ? QColor(Qt::white) : c.muted);
         p.setFont(sized(font(), 13));
         p.drawText(QRectF(-82, 36, 164, 22), Qt::AlignCenter, "Suppression");
         p.setFont(sized(font(), 11));
-        p.drawText(QRectF(-80, 83, 32, 18), Qt::AlignCenter, "0");
-        p.drawText(QRectF(48, 83, 32, 18), Qt::AlignCenter, "100");
+        p.drawText(QRectF(-80, aero ? 88 : 83, 32, 18), Qt::AlignCenter, "0");
+        p.drawText(QRectF(48, aero ? 88 : 83, 32, 18), Qt::AlignCenter, "100");
     }
 
     void mousePressEvent(QMouseEvent *e) override {
@@ -206,6 +214,7 @@ class Suppression final : public QSlider {
 
 void controlBox(QPainter &p, QRectF r, bool hovered, bool focus, bool selected = false) {
     const auto &s = currentStyle();
+    if (s.id == Theme::Aero) return paintAeroButton(p, r, hovered, focus, selected);
     const auto radius = s.radius();
     if (s.developer()) {
         p.setPen(Qt::NoPen);
@@ -909,6 +918,16 @@ QSize Panel::preferredSize(int availableWidth) const {
 void Panel::paintEvent(QPaintEvent *) {
     QPainter p(this);
     const auto &s = currentStyle();
+    if (s.id == Theme::Aero) {
+        const int top = look_.dock ? (look_.compact ? height() : divider_->y()) : strength->y();
+        const int bottom = look_.dock ? (look_.compact ? height() : line_->y()) : divider_->y();
+        paintAeroFrame(p, rect(), aeroBlur(*this), top, bottom);
+        if (!look_.dock) {
+            const QRect sky(9, top + 2, width() - 18, strength->height() - 2);
+            paintAeroSky(p, sky);
+        }
+        return;
+    }
     p.fillRect(rect(), s.page);
     paintThemeBackdrop(p, rect(), s.id);
     if (look_.dock) {

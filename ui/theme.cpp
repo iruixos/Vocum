@@ -1,4 +1,5 @@
 #include "theme.hpp"
+#include "aero.hpp"
 
 #include <QApplication>
 #include <QComboBox>
@@ -49,10 +50,10 @@ ThemeSpec themes[] = {
       {"#00c86d", "#00e882", "#8af9b5"}, {"#01150e", "#03251b", "#084631"}},
      "#011a0f", "#06271a", "#103a28", "#57856a", "#234b35", "#00e882", "#264f37", "#ffdeb2"},
     {Theme::Aero, "aero", "Aero",
-     {"#f6fcff", "#c9e0eb", "#ffefac", "#e2f3fb", "#c9e0eb", "#315b71", "#3585a9",
-      {"#7399af", "#b4d4e5", "#eefaff"}, {"#79dbff", "#8be4dc", "#bff195"},
-      {"#79dbff", "#8be4dc", "#bff195"}, {"#092e49", "#12587e", "#207d89"}},
-     "#10364e", "#1a435a", "#285a73", "#7399af", "#50788c", "#abedff", "#24658c", "#ffe6a6"},
+     {"#082336", "#204361", "#004c87", "#143952", "#073960", "#bfd6e5", "#0078ac",
+      {"#4372a2", "#3e96c4", "#235a91"}, {"#006399", "#008871", "#64af20"},
+      {"#44d8ff", "#84fff9", "#c9ff57"}, {"#063663", "#127390", "#028b70"}},
+     "#f6fbff", "#ffffff", "#e3f2ff", "#82a8bf", "#aecfe1", "#005d93", "#bde7fc", "#963608"},
     {Theme::Vapourwave, "vapourwave", "Vapourwave",
      {"#faf4ff", "#bfb2db", "#56eee8", "#ddd2f5", "#bfb2db", "#44345f", "#8357bb",
       {"#82729f", "#bfb2db", "#eee7ff"}, {"#ff71d8", "#b398ff", "#56eee8"},
@@ -114,6 +115,7 @@ QString styleSheet(const ThemeSpec &s) {
         QFrame#rule { background: @soft; border: 0px; }
         QLabel#muted, QLabel#status, QLabel#description, QLabel#vocumMeaning { color: @muted; }
         QLabel#percentage { color: @focus; font-weight: bold; }
+        QLabel#voiceWarning { color: @warning; font-weight: bold; }
         QLabel#audioIssue { color: @warning; }
         QLabel#section { font-weight: bold; }
         QCheckBox, QRadioButton { spacing: 9px; padding: 3px 0; }
@@ -193,6 +195,54 @@ QString styleSheet(const ThemeSpec &s) {
         QComboBox::down-arrow { image: url(:/vocum/chevron-blue.svg); }
         QFrame#navigation { border-right: 2px solid #dc0c02; }
         QPushButton[nav="true"]:checked { border-left: 3px solid #dc0c02; }
+    )");
+    if (s.id == Theme::Aero)
+        css += QStringLiteral(R"(
+        QDialog#vocumSettings, QDialog#vocumUpdates, QDialog#updateConfirmation,
+        QFrame#navigation, QFrame#footer { background: transparent; }
+        QWidget#settingsPage { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
+            stop:0 #e3f4ff, stop:.18 #ffffff, stop:1 #f7fcff); }
+        QFrame#navigation { border: none; }
+        QFrame#navigation QLabel, QFrame#navigation QPushButton[nav="true"] { color: #ffffff; }
+        QFrame#navigation QPushButton[nav="true"]:hover { background: #176e99; border-color: #d6f5ff; }
+        QFrame#navigation QPushButton[nav="true"]:checked {
+            color: #092b46; border-color: #5088aa;
+            background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #ffffff,stop:.48 #e7f9ff,
+                stop:.5 #bee6ff,stop:1 #e5f8ff);
+        }
+        QFrame#navigation QPushButton[nav="true"]:focus { border-color: #ffcf51; }
+        QFrame#card { border-color: #adc8db; }
+        QLabel#section { color: #064e7a; }
+        QComboBox::down-arrow { image: url(:/vocum/chevron-blue.svg); }
+        QPushButton, QComboBox {
+            border-color: #7795a8;
+            background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #ffffff,stop:.48 #f6fbfe,
+                stop:.5 #d8e8f4,stop:1 #ecf6fc);
+        }
+        QPushButton:hover, QComboBox:hover {
+            border-color: #1684b9;
+            background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #f0fcff,stop:.49 #d7f6ff,
+                stop:.5 #a1d8f0,stop:1 #c1eeff);
+        }
+        QPushButton:pressed { background: #abd9f1; }
+        QPushButton#primary, QPushButton#saveSettings {
+            border-color: #003e65;
+            background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #96d9f2,stop:.05 #3288b4,
+                stop:.48 #17678f,stop:.5 #004973,stop:.92 #00638b,stop:1 #28a6bc);
+        }
+        QPushButton#primary:hover, QPushButton#saveSettings:hover {
+            background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #bfedfe,stop:.1 #198bb4,
+                stop:.48 #096e97,stop:.5 #03537a,stop:.9 #0077a1,stop:1 #56daeb);
+        }
+        QPushButton#primary:pressed, QPushButton#saveSettings:pressed { background: #024668; }
+        QPushButton#primary:focus, QPushButton#saveSettings:focus { border: 2px solid #edab29; }
+        QSlider::groove:horizontal { background: #c8deee; border: 1px solid #5984a2; }
+        QSlider::sub-page:horizontal { background: #086d9d; }
+        QSlider::handle:horizontal {
+            background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #a3d5ee,stop:.45 #ffffff,
+                stop:1 #85c0dd); border: 1px solid #1e5983; border-radius: 4px;
+        }
+        QSlider::handle:horizontal:focus { border: 2px solid #004680; }
     )");
     const auto &stops = c.filteredMeter;
     const auto gradient = QStringLiteral("qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %1,stop:.5 %2,stop:1 %3)")
@@ -287,11 +337,13 @@ QColor ThemeSpec::buttonInk() const {
 }
 
 QColor ThemeSpec::good() const {
+    if (id == Theme::Aero) return QColor("#00432a");
     return QColor(id == Theme::Skyline ? "#006334" : developer() ? "#2fd38a" : "#75e6ab");
 }
 
 int ThemeSpec::radius(int normal) const {
     if (developer() || id == Theme::RetroTerminal || id == Theme::Synthesizer) return 0;
+    if (id == Theme::Aero) return qMin(4, normal);
     return id == Theme::Skyline ? 2 : normal;
 }
 
@@ -419,21 +471,7 @@ void paintThemeBackdrop(QPainter &p, const QRect &bounds, Theme theme) {
         }();
         p.drawTiledPixmap(bounds, scanlines);
     } else if (theme == Theme::Aero) {
-        QLinearGradient sky(bounds.topLeft(), bounds.bottomRight());
-        sky.setColorAt(0, QColor("#315f80"));
-        sky.setColorAt(.39, QColor("#183d55"));
-        sky.setColorAt(.7, QColor("#235b62"));
-        sky.setColorAt(1, QColor("#10364e"));
-        p.fillRect(bounds, sky);
-        // The site's aurora has a pair of translucent bands at the top right.
-        p.save();
-        p.setRenderHint(QPainter::Antialiasing);
-        QRectF ellipse(-bounds.width() * .3, -bounds.height() * .87, bounds.width() * 1.8, bounds.height() * 1.27);
-        p.setPen(QPen(QColor(143, 240, 217, 22), 8));
-        p.drawEllipse(ellipse);
-        p.setPen(QPen(QColor(124, 219, 245, 24), 3));
-        p.drawEllipse(ellipse.adjusted(-13, -13, 13, 13));
-        p.restore();
+        paintAeroSky(p, bounds);
     } else if (theme == Theme::Vapourwave) {
         const int horizon = bounds.top() + bounds.height() * .63;
         const int bottom = bounds.bottom();

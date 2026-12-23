@@ -6,6 +6,7 @@
 #include <QDesktopServices>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
 #include <QScrollBar>
 #include <QTest>
 #include <QTextBrowser>
@@ -88,6 +89,8 @@ void testPicker(QDialog *dialog, bool save) {
             check(!get(picker, "applyColour")->isEnabled(), "invalid hex must not save");
         }
         if (save) {
+            get(picker, "swatch1")->toggle();
+            check(QColor(edit->text()) == QColor(highlights[1].hex), "accessible highlight toggle");
             for (int i = 0; i < int(std::size(highlights)); ++i) {
                 press(picker, "swatch" + QString::number(i));
                 const auto &s = currentStyle();
@@ -116,12 +119,29 @@ void testThemes(VocumWindow &window) {
     press(d, "browseThemes");
     check(themeList().size() == 8, "eight themes");
     grab(d, "settings-themes");
+    get(d, "theme-aero")->toggle();
+    check(currentStyle().id == Theme::Aero, "accessible theme toggle previews glass");
+    get(d, "navVoice")->toggle();
+    check(get(d, "callPreset")->isVisible(), "accessible Voice toggle reveals controls");
+    get(d, "navThemes")->toggle();
+    check(get(d, "theme-aero")->isVisible(), "accessible Themes toggle reveals controls");
     for (const auto &s : themeList()) {
         press(d, "theme-" + themeSlug(s.id));
         check(currentStyle().id == s.id, "theme preview");
         check(get(d, "chooseHighlight")->isVisible() == s.developer(), "highlight visibility");
         grab(&window, "orbit-" + themeSlug(s.id));
         if (s.id == Theme::Skyline) grab(d, "settings-skyline");
+        if (s.id == Theme::Aero) {
+            check(window.testAttribute(Qt::WA_TranslucentBackground) &&
+                      d->testAttribute(Qt::WA_TranslucentBackground), "glass surfaces prepared");
+            check(!aeroBlur(window) && !aeroBlur(*d), "offscreen uses the opaque Aero fallback");
+            grab(d, "settings-aero");
+            press(d, "navVoice");
+            grab(d, "settings-aero-voice");
+            press(d, "navAppearance");
+            grab(d, "settings-aero-appearance");
+            press(d, "navThemes");
+        }
     }
     press(d, "theme-the-developer");
     grab(d, "settings-developer");
@@ -137,13 +157,87 @@ void testThemes(VocumWindow &window) {
     check(!QSettings().contains("developerHighlight"), "draft not persisted");
 }
 
+void testAero(VocumWindow &window, bool blur) {
+    auto verify = [&](QWidget &w, bool expected) {
+        check(QTest::qWaitFor([&] { return aeroBlur(w) == expected; }), "compositor support and theme agree");
+        settle();
+        auto shot = w.grab().toImage();
+        const int alpha = shot.pixelColor(shot.width() / 2, shot.height() - 5).alpha();
+        check(expected ? alpha >= 110 && alpha < 255 : alpha == 255, "glass alpha or opaque fallback");
+        check(shot.pixelColor(shot.width() / 2, shot.height() / 2).alpha() == 255, "opaque content");
+    };
+    auto snapshot = [](QWidget &w, const QString &name) {
+        grab(&w, name);
+        if (qEnvironmentVariableIsSet("TEST_VOCUM_SCENE")) {
+            QFile stamp(QDir::homePath() + "/scene-" + name);
+            check(stamp.open(QFile::WriteOnly), "scene marker");
+            stamp.close();
+            check(QTest::qWaitFor([&] { return !stamp.exists(); }, 10000), "scene captured");
+        }
+    };
+    check(currentStyle().id == Theme::Aero, "starts in Aero");
+    verify(window, blur);
+    snapshot(window, "aero-orbit");
+    auto *dialog = settings(window);
+    press(dialog, "navThemes");
+    verify(*dialog, blur);
+    snapshot(*dialog, "aero-settings");
+    for (const auto &s : themeList()) {
+        press(dialog, "theme-" + themeSlug(s.id));
+        verify(window, s.id == Theme::Aero && blur);
+        verify(*dialog, s.id == Theme::Aero && blur);
+    }
+    press(dialog, "cancelSettings");
+    check(currentStyle().id == Theme::Aero, "cancel restores Aero");
+    verify(window, blur);
+    window.hide();
+    settle();
+    check(!aeroBlur(window), "hidden windows release blur before the next show");
+    window.show();
+    verify(window, blur);
+    dialog = settings(window);
+    verify(*dialog, blur);
+    press(dialog, "layoutDock");
+    press(dialog, "saveSettings");
+    verify(window, blur);
+    snapshot(window, "aero-dock");
+    press(&window, "toggleDock");
+    snapshot(window, "aero-compact");
+    dialog = settings(window);
+    press(dialog, "navThemes");
+    press(dialog, "theme-dark");
+    press(dialog, "saveSettings");
+    verify(window, false);
+    QFile marker(QDir::homePath() + "/passed-aero");
+    check(marker.open(QFile::WriteOnly), "glass test marker");
+    std::puts(blur ? "PASS translucent surfaces, switching, cancel, hide, Dock and native blur"
+                   : "PASS fully opaque Aero fallback, switching, cancel, hide and Dock");
+}
+
 void testSettings(VocumWindow &window) {
     auto *d = settings(window);
-    for (const auto &page : {"Microphone", "Filter", "Startup", "Updates", "About"}) {
+    for (const auto &page : {"Microphone", "Filter", "Voice", "Startup", "Updates", "About"}) {
         press(d, QString("nav") + page);
         grab(d, "settings-" + QString(page).toLower());
     }
     testLinks(d);
+    press(d, "navVoice");
+    check(get<QComboBox>(d, "voiceSensitivity")->currentIndex() == 0 && !get(d, "voiceGain")->isChecked() &&
+          !get(d, "voiceLowCut")->isChecked(), "voice features opt in");
+    press(d, "callPreset");
+    check(get<QComboBox>(d, "voiceSensitivity")->currentIndex() == 1 && get(d, "voiceGain")->isChecked() &&
+          !get(d, "settingsEcho")->isChecked() && get<QSlider>(d, "voiceTarget")->value() == -22,
+          "call preset keeps playback disabled");
+    grab(d, "settings-calls");
+    get<QComboBox>(d, "voiceSensitivity")->setCurrentIndex(2);
+    auto *threshold = get<QSlider>(d, "voiceThreshold");
+    check(threshold->isVisible(), "manual opening threshold visible");
+    threshold->setValue(-51);
+    get<QSlider>(d, "voiceTarget")->setValue(-24);
+    press(d, "voiceLowCut");
+    grab(d, "settings-voice-manual");
+    press(d, "voiceFilter");
+    check(get(d, "settingsEcho")->isVisible(), "voice links to speaker echo");
     press(d, "navMicrophone");
     press(d, "refreshInputs");
     check(QTest::qWaitFor([d] { return get(d, "refreshInputs")->isEnabled(); }), "refresh returned");
@@ -164,6 +258,7 @@ void testSettings(VocumWindow &window) {
     press(d, "loginMode2");
     press(d, "minimiseToTray");
     press(d, "cancelSettings");
+    check(!QSettings().contains("voiceProcessing"), "voice draft cancelled");
     auto *sourceMain = get<QComboBox>(&window, "inputMicrophone");
     check(sourceMain->currentData() == "sample" && get<QSlider>(&window, "suppression")->value() == 85,
           "audio edits cancelled");
@@ -207,6 +302,9 @@ void testDock(VocumWindow &window) {
     check(!get<QComboBox>(d, "settingsModel")->isEnabled() && !get(d, "settingsEcho")->isEnabled(),
           "settings filter lock");
     get<QSlider>(d, "settingsStrength")->setValue(76);
+    press(d, "navVoice");
+    press(d, "callPreset");
+    press(d, "voiceLowCut");
     press(d, "navMicrophone");
     check(!get<QComboBox>(d, "settingsInput")->isEnabled() && !get(d, "refreshInputs")->isEnabled(),
           "settings input lock");
@@ -218,6 +316,19 @@ void testDock(VocumWindow &window) {
     auto *strength = get<QSlider>(&window, "suppression");
     check(strength->value() == 76, "save sends strength");
     strength->setValue(85);
+    const auto options = parseVoice(QJsonDocument::fromJson(QSettings().value("voiceProcessing").toByteArray()).object());
+    check(options == VoiceSettings{Sensitivity::Automatic, true, true}, "voice settings persisted");
+    d = settings(window);
+    press(d, "navVoice");
+    auto *status = get<QLabel>(d, "voiceStatus");
+    check(QTest::qWaitFor([&] { return status->text().contains("Threshold -53") &&
+                                       status->text().contains("Gain +4"); }), "live voice telemetry");
+    grab(d, "settings-voice-live");
+    auto *voice = static_cast<SettingsDialog *>(d);
+    voice->setVoiceLevels({{"levelDb", -4}, {"input", 1.}, {"gainDb", -6}, {"limiting", true}});
+    check(get<QLabel>(d, "voiceWarning")->isVisible() && status->text().contains("Limiting"), "peak warning");
+    press(d, "voiceGain");
+    press(d, "cancelSettings");
     grab(&window, "dock");
     testLinks(&window);
     const auto large = window.size();
@@ -488,6 +599,11 @@ int main(int argc, char **argv) {
             return;
         }
         check(QTest::qWaitFor([&] { return start->isEnabled(); }), "initial scan");
+        if (scenario == "--aero") {
+            testAero(window, app.arguments().contains("--blur"));
+            app.quit();
+            return;
+        }
         if (scenario == "--dock-geometry") {
             testDockGeometry(window);
             app.quit();
@@ -519,7 +635,11 @@ int main(int argc, char **argv) {
                   "saved startup options");
             check(get<QComboBox>(d, "meterStyle")->currentIndex() == 1 && get(d, "reduceMotion")->isChecked(),
                   "saved appearance");
+            check(get<QComboBox>(d, "voiceSensitivity")->currentIndex() == 1 && get(d, "voiceGain")->isChecked()
+                  && get(d, "voiceLowCut")->isChecked(), "saved voice options");
             press(d, "restoreDefaults");
+            check(get<QComboBox>(d, "voiceSensitivity")->currentIndex() == 0 && !get(d, "voiceGain")->isChecked()
+                  && !get(d, "voiceLowCut")->isChecked(), "voice defaults");
             press(d, "saveSettings");
             check(currentStyle().id == Theme::Dark && !get(&window, "toggleDock")->isVisible(), "restored Orbit");
             check(loginMode() == LoginMode::Off && !QSettings().value("minimiseToTray").toBool(), "startup reset");
@@ -531,6 +651,7 @@ int main(int argc, char **argv) {
             check(currentStyle().id == Theme::Dark && currentStyle().slug == QString("dark"),
                   "retired theme fallback");
             auto *d = settings(window);
+            check(static_cast<SettingsDialog *>(d)->choices().voice == VoiceSettings{}, "bad voice preference ignored");
             press(d, "saveSettings");
             check(QSettings().value("theme").toString() == app.arguments().value(2),
                   "future/retired setting preserved");

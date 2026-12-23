@@ -50,6 +50,9 @@ for request in sys.stdin:
         print(request.strip(),file=log)
     if obj.get('stop'):
         break
+    if 'voice' in obj:
+        print(json.dumps(dict(event='levels',input=.38,output=.26,levelDb=-26,thresholdDb=-53,
+                              gainDb=4,gateOpen=True,limiting=False)))
     if 'monitor' in obj and mode != 'lost-ack':
         print(json.dumps(dict(event='monitor',enabled=obj['monitor'])))
 """
@@ -86,11 +89,28 @@ def check_dock(root, env, wayland):
     print("PASS Dock geometry, focus, collapse and reflow on", "KWin Wayland" if wayland else "Qt offscreen")
 
 
+def check_blur(root, env):
+    """Test real compositor negotiation separately from the software-only size checks."""
+    env = env.copy()
+    env.pop("DBUS_SESSION_BUS_ADDRESS")
+    env.update(QT_QPA_PLATFORM="wayland", XDG_CURRENT_DESKTOP="KDE", XDG_DATA_HOME=str(root / "data"),
+               XDG_STATE_HOME=str(root / "state"), XDG_CACHE_HOME=str(root / "cache"),
+               DBUS_SYSTEM_BUS_ADDRESS="disabled:", KWIN_COMPOSE="O2", KWIN_FORCE_SW_CURSOR="1")
+    (root / "config/kwinrc").write_text("[Plugins]\nblurEnabled=true\n")
+    (root / "config/Vocum/VocumBeta.conf").write_text("[General]\ntheme=aero\n")
+    cmd = [str(root / "panel"), "--aero", "--blur"]
+    subprocess.run(["dbus-run-session", "--", "kwin_wayland", "--virtual", "--no-kactivities",
+                    "--no-lockscreen", "--no-global-shortcuts", "--width", "2560", "--height", "1920",
+                    "--exit-with-session", shlex.join(cmd)], cwd=root, env=env, check=True, timeout=50)
+    assert (root / "passed-aero").is_file(), "KWin could not verify native Aero blur"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--screenshots", type=Path)
     parser.add_argument("--wayland", action="store_true", help="Run the Dock cases on a private KWin compositor")
+    parser.add_argument("--blur", action="store_true", help="Require Aero blur on a private OpenGL KWin display")
     parser.add_argument("--scale", type=float, choices=(1., 1.25, 1.5, 2.), default=1.)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as name:
@@ -128,15 +148,15 @@ def main():
             env["QT_SCALE_FACTOR"] = str(args.scale)
         for options in ([], ["--no-tray"], ["--quit"], ["--return"]):
             subprocess.run([image, *options], env=env, check=True, timeout=45)
+        voice = {"sensitivity": "auto", "autoGain": True, "lowCut": True, "target": -22, "threshold": -48}
+        options = json.dumps(voice, separators=(',', ':'), sort_keys=True)
         assert (root / "invocations").read_text().splitlines() == [
             "--input sample --strength 85 --model temporal",
-            "--input sample --strength 85 --model classic --echo",
-            "--input sample --strength 85 --model classic --echo",
-            "--input sample --strength 85 --model classic --echo",
+            *[f"--input sample --strength 85 --model classic --voice {options} --echo"] * 3,
         ]
         commands = [json.loads(s) for s in (root / "commands").read_text().splitlines()]
         assert commands == [
-            {"strength": 76}, {"strength": 85}, {"stop": True},
+            {"strength": 76}, {"voice": voice}, {"strength": 85}, {"stop": True},
             {"monitor": True}, {"stop": True}, {"stop": True}, {"stop": True},
         ], commands
         beta = config / "Vocum/VocumBeta.conf"
@@ -144,9 +164,15 @@ def main():
         beta.write_text("[General]\nlayout=dock\ndockCompact=true\n")
         subprocess.run([image, "--recovery"], env=env, check=True, timeout=15)
         for slug in ("studio-1978", "studio-1976", "sakura", "obsidian", "deep-space", "deepspace", "future"):
-            beta.write_text(f"[General]\ntheme={slug}\nlayout=studio\ndeveloperHighlight=oops\n")
+            beta.write_text(f"[General]\ntheme={slug}\nlayout=studio\ndeveloperHighlight=oops\nvoiceProcessing=invalid\n")
             subprocess.run([image, "--migration", slug], env=env, check=True, timeout=15)
         check_dock(root, env, args.wayland)
+        beta.write_text("[General]\ntheme=aero\n")
+        subprocess.run([image, "--aero"], env=env, check=True, timeout=20)
+        assert (root / "passed-aero").exists()
+        if args.blur:
+            (root / "passed-aero").unlink()
+            check_blur(root, env)
         assert (root / "invocations").read_text().splitlines()[4:] == ["--input sample --strength 100 --model temporal --echo"]
         assert [json.loads(s) for s in (root / "commands").read_text().splitlines()][len(commands):] == [{"stop": True}]
         for scenario, profile, mode in (

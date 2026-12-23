@@ -4,6 +4,8 @@ The MIT License covers the Vocum project’s own application code, training code
 
 ## Interface
 
+- The portable bundles use the [Wayland background effect protocol](https://wayland.app/protocols/ext-background-effect-v1) for blur on newer Wayland desktops. The [protocol definition and MIT notice](ui/ext-background-effect-v1.xml) come from wayland-protocols 1.50, © Martin Gräßlin, Marco Martin, Vlad Zahorodnii and Xaver Hugl. The XML also ships under `share/licenses/vocum/`.
+
 - The Developer adapts colour tokens, swatches and visual rules from [Axi design](https://github.com/darkharasho/axi-design), © 2026 darkharasho. [MIT notice](resources/AXI-COPYING).
 - The Skyline waterfront, palette values, Settings conventions and additional highlights come from iruixos LinkWatch and DiskLens, © 2026 iruixos, under the [MIT licence](LICENSE). The controls and line artwork are implemented locally in Qt.
 
@@ -14,7 +16,7 @@ Vocum uses shared libraries supplied by system packages. For the LGPL components
 | Component | Use and license |
 | --- | --- |
 | Qt 6 | Qt Core, GUI, Widgets, D-Bus and SVG support provide the interface and process integration. Vocum uses the LGPLv3 option for these Qt modules. [Qt licensing](https://doc.qt.io/qt-6/licensing.html) |
-| KDE Frameworks 6 | KDBusAddons and KWindowSystem handle single-instance launches and window activation. Their used interfaces permit LGPLv3. [KDBusAddons source](https://invent.kde.org/frameworks/kdbusaddons) · [KWindowSystem source](https://invent.kde.org/frameworks/kwindowsystem) |
+| KDE Frameworks 6 | KDBusAddons and KWindowSystem handle single-instance launches, window activation and desktop blur. Their used interfaces permit LGPLv3. [KDBusAddons source](https://invent.kde.org/frameworks/kdbusaddons) · [KWindowSystem source](https://invent.kde.org/frameworks/kwindowsystem) |
 | PipeWire and SPA | The engine uses the shared PipeWire library and MIT-licensed PipeWire/SPA headers. The package includes Wim Taymans’s copyright and permission notice in `PipeWire-COPYING`. [PipeWire source](https://gitlab.freedesktop.org/pipewire/pipewire) |
 | GStreamer FFT | The engine dynamically links the float Fourier transform functions in `libgstfft-1.0` from GStreamer Base Plug-ins. Sebastian Dröge’s FFT interface uses the Kiss FFT implementation by Mark Borgerding. GStreamer offers the library under the GNU Library GPL version 2 or later, with the Kiss FFT implementation under BSD terms. The distribution supplies the library. [GStreamer licensing](https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html) · [FFT source](https://gitlab.freedesktop.org/gstreamer/gstreamer/-/tree/1.28.9/subprojects/gst-plugins-base/gst-libs/gst/fft) |
 | NVIDIA driver | The engine opens `libcuda.so.1` from the host driver. NVIDIA’s license covers that driver. Vocum ships its own PTX kernel. [NVIDIA licensing](https://docs.nvidia.com/cuda/eula/index.html) |
@@ -23,9 +25,9 @@ Vocum uses shared libraries supplied by system packages. For the LGPL components
 
 The AppImage update supervisor uses the host Python standard library and the host OpenSSL executable. The update scripts are distributed under the Vocum MIT license.
 
-All three Beta 4 AppImages use the host glibc and NVIDIA driver. The system-libs edition also uses the host’s Qt, KDE and audio libraries. The two bundled editions contain shared Qt, KDE, PipeWire, GStreamer and supporting libraries from Debian 13. See `usr/share/doc/vocum/PORTABLE-PACKAGES.tsv` for their exact binary and source versions, architectures and [Debian snapshot](https://snapshot.debian.org/) links. The copyright files are under `usr/share/licenses/<package>/copyright` and shared license texts are in `usr/share/licenses/common-licenses/`.
+All three Beta 5 AppImages use the host glibc and NVIDIA driver. The system-libs edition also uses the host’s Qt, KDE and audio libraries. The two bundled editions contain shared Qt, KDE, PipeWire, GStreamer and supporting libraries from Debian 13. See `usr/share/doc/vocum/PORTABLE-PACKAGES.tsv` for their exact binary and source versions, architectures and [Debian snapshot](https://snapshot.debian.org/) links. The copyright files are under `usr/share/licenses/<package>/copyright` and shared license texts are in `usr/share/licenses/common-licenses/`.
 
-Redistribute the matching [component source archive](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/Vocum-1.3.0beta4-third-party-sources.tar) alongside the AppImages. It covers the Debian sources and packaging, the [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef) and its dependencies. The [Vocum source archive](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-4/vocum-1.3.0beta4.tar.gz) includes the build scripts and [component checksums](packaging/appimage/source-files.tsv). During assembly `packaging/appimage/build.py` runs `patchelf --remove-rpath` on the private copies of PipeWire modules so their dependencies can load from the bundle.
+Redistribute the matching [component source archive](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-5/Vocum-1.3.0beta5-third-party-sources.tar) alongside the AppImages. It covers the Debian sources and packaging, the [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef) and its dependencies. The [Vocum source archive](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-5/vocum-1.3.0beta5.tar.gz) includes the build scripts and [component checksums](packaging/appimage/source-files.tsv). During assembly `packaging/appimage/build.py` runs `patchelf --remove-rpath` on the private copies of PipeWire modules so their dependencies can load from the bundle.
 
 The separate Freedesktop-based Flatpak recipe includes shared libraries, a private glibc, an inventory in `/app/share/doc/vocum/PORTABLE-PACKAGES.tsv` and notices under `/app/share/licenses/`. For local builds use the inventory to match [Arch package sources](https://gitlab.archlinux.org/archlinux/packaging/packages) or [CachyOS package sources](https://github.com/CachyOS/CachyOS-PKGBUILDS). The SDK-built Flatpak obtains libraries from the KDE runtime.
 
@@ -44,5 +46,7 @@ NumPy, eSpeak NG, FFTW, Clang and FFmpeg are development tools obtained separate
 - PyTorch, NumPy, SciPy and SoundFile are optional development tools. The desktop filter uses the native libraries listed above. Its model is trained from scratch and embedded in the helper. No dataset files, Python training framework or third-party speech checkpoints are distributed with the desktop binaries.
 
 ## Echo cancellation
+
+Beta 5 also uses the training sources above for Vocum’s [activity and echo classifiers](engine/VOICE.md). We mixed recordings at different levels with generated room responses and used scikit-learn to fit small classifiers. The application includes the resulting weights. Audio, scikit-learn and reference software used for comparisons stay outside the packages.
 
 Thanks to Zazen9 for the [Vocom echo implementation](https://github.com/Zazen9/Vocom/commit/bb1937d5b). The adaptive filter, reference capture and room test are adapted under [MIT](LICENSE). See [provenance](PROVENANCE.md#speaker-echo-cancellation) for the source revision and changes.

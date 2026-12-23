@@ -1,0 +1,174 @@
+// Exercises the production voice path without a microphone, GPU or desktop session.
+#include "engine/voice.hpp"
+#include "service/voice_options.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <numbers>
+
+namespace {
+using namespace vocum;
+using Block = std::array<float, hop>;
+constexpr VoiceSettings automatic{Sensitivity::Automatic, true};
+int failures = 0;
+void expect(bool ok, const char* description) {
+    std::printf("%s  %s\n", ok ? "pass" : "FAIL", description);
+    if (!ok) ++failures;
+}
+
+struct Fixture {
+    VoiceProcessor processor;
+    Spectrum spectrum;
+    Gains mask{};
+    Block input{}, output{};
+    VoiceLevels tick(VoiceSettings options, float echo = 0.f) {
+        spectrum.analyze(input.data());
+        return processor.process(spectrum.view(mask), false, output.data(), options, echo);
+    }
+    void voiced(float a) {
+        // Synthetic harmonics and a speech-like mask. Recordings are tested
+        // separately through the complete denoiser and CUDA kernels.
+        for (int k = 0; k < bins; ++k)
+            mask[k] = k < 75 ? .98f : .12f;
+        for (int i = 0; i < hop; ++i) {
+            const double t = 2 * std::numbers::pi * i / hop;
+            input[i] =
+                a * (std::sin(2 * t) + .6 * std::sin(4 * t) + .4 * std::sin(6 * t) + .2 * std::cos(10 * t));
+        }
+    }
+    float peak() const {
+        float result = 0;
+        for (float x : output)
+            result = std::max(std::abs(x), result);
+        return result;
+    }
+};
+
+void testOptions() {
+    bool ok = true;
+    for (auto mode : {Sensitivity::Open, Sensitivity::Automatic, Sensitivity::Manual}) {
+        for (auto target : {-28, -22, -16}) {
+            for (auto threshold : {-72, -48, -20}) {
+                VoiceSettings v{mode, true, true};
+                v.target = target;
+                v.threshold = threshold;
+                ok &= parseVoice(voiceOptions(v)) == v;
+            }
+        }
+    }
+    expect(ok, "all voice modes and range boundaries round trip");
+    ok = !parseVoice({}).has_value();
+    for (auto bad :
+         {QJsonObject{{"sensitivity", "always"}}, QJsonObject{{"threshold", -73}},
+          QJsonObject{{"threshold", -19}}, QJsonObject{{"target", -30}}, QJsonObject{{"target", -15}},
+          QJsonObject{{"target", -22.5}}, QJsonObject{{"lowCut", 1}}, QJsonObject{{"autoGain", "false"}}}) {
+        auto o = voiceOptions(automatic);
+        o.insert(bad.begin().key(), bad.begin().value());
+        ok &= !parseVoice(o).has_value();
+    }
+    expect(ok, "incomplete, out-of-range or mistyped voice settings rejected");
+}
+
+void testManual() {
+    Fixture f;
+    f.input.fill(.0008f);
+    f.output = f.input;
+    f.tick({});
+    expect(f.input == f.output, "defaults leave every sample untouched");
+    VoiceSettings manual{Sensitivity::Manual};
+    f.output = f.input;
+    auto status = f.tick(manual);
+    expect(!status.open && f.peak() == 0, "quiet manual gate is silent");
+    f.input.fill(.01f);
+    f.output = f.input;
+    status = f.tick(manual);
+    expect(status.open && f.output.front() < .0001f && f.output[80] == .01f, "manual attack within one hop");
+    f.input.fill(.0008f);
+    for (int i = 0; i < 12; ++i) {
+        f.output = f.input;
+        status = f.tick(manual);
+    }
+    expect(status.open && f.output == f.input, "hold protects short pauses");
+    bool smooth = true;
+    float last = f.input.front();
+    for (int i = 0; i < 18; ++i) {
+        f.output = f.input;
+        status = f.tick(manual);
+        for (float x : f.output) {
+            smooth &= x <= last + 1.e-9f && last - x < 1.e-6f;
+            last = x;
+        }
+    }
+    expect(smooth && !status.open && f.peak() == 0, "smooth release reaches digital silence");
+    f.output = f.input;
+    f.tick({});
+    expect(f.output.back() == f.input.back(), "disabling a closed gate restores audio");
+}
+
+float tone(int hz) {
+    Fixture f;
+    VoiceSettings low;
+    low.lowCut = true;
+    double power = 0;
+    for (int b = 0; b < 50; ++b) {
+        for (int i = 0; i < hop; ++i)
+            f.input[i] = .1f * std::sin(2 * std::numbers::pi * hz * (i + b * hop) / 48000.);
+        f.output = f.input;
+        f.tick(low);
+        if (b >= 30)
+            for (float x : f.output)
+                power += x * x;
+    }
+    return 10 * std::log10(power / (20 * hop * .005));
+}
+
+void testGain() {
+    Fixture f;
+    f.voiced(.01f);
+    VoiceLevels s;
+    for (int i = 0; i < 180; ++i) {
+        f.output = f.input;
+        s = f.tick(automatic);
+    }
+    expect(s.open && s.gain > 8 && s.gain <= 15, "quiet voiced signal gets bounded gain");
+    f.output.fill(.01f);
+    f.output.front() = 1.f;
+    f.output.back() = -1.5f;
+    s = f.tick(automatic);
+    expect(s.limiting && f.peak() <= .88001f && f.peak() > .7f, "limiter protects the first and last sample");
+    f.voiced(.21f);
+    for (int i = 0; i < 180; ++i) {
+        f.output = f.input;
+        s = f.tick(automatic);
+    }
+    expect(s.gain < -3 && s.gain >= -18, "loud voice is attenuated");
+    f.input.fill(0);
+    f.output.fill(.12f);
+    f.tick(automatic);
+    f.output.fill(.12f);
+    f.tick(automatic);
+    expect(f.peak() == 0, "no overlap or filter tail on a digital mute");
+    Fixture far;
+    far.voiced(.01f);
+    for (int i = 0; i < 150; ++i) {
+        far.output = far.input;
+        s = far.tick(automatic, 1.f);
+    }
+    expect(!s.open && s.gain == 0 && far.peak() == 0, "playback-dominated speech cannot open or build gain");
+    far.input.fill(0);
+    far.output.fill(std::numeric_limits<float>::quiet_NaN());
+    far.tick(automatic);
+    expect(std::all_of(far.output.begin(), far.output.end(), [](float v) { return std::isfinite(v); }),
+           "processing handles non-finite samples");
+}
+}
+
+int main() {
+    testOptions();
+    testManual();
+    testGain();
+    expect(tone(20) < -20 && std::abs(tone(200)) < .15, "70 Hz low cut rejects rumble and preserves 200 Hz");
+    return failures ? 1 : 0;
+}

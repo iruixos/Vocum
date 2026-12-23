@@ -1,6 +1,8 @@
 #include "audio/routing.hpp"
 #include "engine/denoiser.hpp"
 #include "engine/echo.hpp"
+#include "engine/voice.hpp"
+#include "voice_options.hpp"
 #include <optional>
 
 #include <QCoreApplication>
@@ -29,6 +31,8 @@ namespace {
 constexpr int hop = 480;
 std::atomic_bool stopping{false};
 static_assert(std::atomic_bool::is_always_lock_free);
+using VoiceControl = std::atomic<vocum::VoiceSettings>;
+static_assert(VoiceControl::is_always_lock_free);
 
 extern "C" void requestStop(int) {
     stopping.store(true, std::memory_order_relaxed);
@@ -54,7 +58,7 @@ void listInputs() {
 
 // Control messages arrive independently of graph activity. Closing the GUI pipe
 // ends the session even if the selected microphone stops delivering buffers.
-void readControls(std::atomic<int>& strength, vocum::MonitorControl& monitor) {
+void readControls(std::atomic<int>& strength, VoiceControl& voice, vocum::MonitorControl& monitor) {
     pollfd input{STDIN_FILENO, POLLIN, 0};
     QByteArray pending;
     while (!stopping.load()) {
@@ -77,6 +81,8 @@ void readControls(std::atomic<int>& strength, vocum::MonitorControl& monitor) {
             }
             int value = command.value("strength").toInt(-1);
             if (value >= 0 && value <= 100) strength.store(value);
+            if (const auto settings = vocum::parseVoice(command.value("voice").toObject()))
+                voice.store(*settings, std::memory_order_relaxed);
             const auto listen = command.value("monitor");
             if (listen.isBool()) {
                 using Request = vocum::MonitorControl::Request;
@@ -92,7 +98,8 @@ QString modelName(vocum::Model model) {
     return model == vocum::Model::Temporal ? "temporal" : "classic";
 }
 
-void stream(const QString& source, int initialStrength, vocum::Model model, bool cancelEcho) {
+void stream(const QString& source, int initialStrength, vocum::Model model, bool cancelEcho,
+            vocum::VoiceSettings initialVoice) {
     const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     if (runtime.isEmpty()) throw std::runtime_error("Open Vocum in your desktop login session.");
     QLockFile lock(runtime + "/vocum-microphone.lock");
@@ -101,13 +108,14 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
         throw std::runtime_error("Could not reserve the virtual microphone. Check for another running Vocum session.");
 
     std::atomic<int> strength{initialStrength};
+    VoiceControl voice{initialVoice};
     vocum::MonitorControl monitor;
     monitor.changed = [](bool enabled, const std::string& error) {
         QJsonObject event{{"event", "monitor"}, {"enabled", enabled}};
         if (!error.empty()) event.insert("message", QString::fromStdString(error));
         report(event);
     };
-    std::jthread controls([&] { readControls(strength, monitor); });
+    std::jthread controls([&] { readControls(strength, voice, monitor); });
     // Ensure the control reader exits before its thread is joined during exception unwinding.
     struct StopOnExit { ~StopOnExit() { stopping.store(true); } } stopOnExit;
 
@@ -117,6 +125,9 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
     float peakIn = 0, peakOut = 0;
     int blocks = 0;
     std::optional<vocum::EchoCanceller> echo;
+    vocum::VoiceProcessor processor;
+    float peakLevel = -100;
+    bool limiting = false;
     std::array<float, hop> cancelled{};
     auto filter = [&](const float* in, const float* playback, float* out) {
         if (playback) {
@@ -129,18 +140,31 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
         denoiser.process(echo ? cancelled.data() : in, out,
                          strength.load(std::memory_order_relaxed) / 100.0f,
                          echo ? &echo->suppression : nullptr);
+        const auto settings = voice.load(std::memory_order_relaxed);
+        const auto status = processor.process(denoiser.frame(), model == vocum::Model::Classic,
+                                              out, settings, echo ? echo->dominance() : 0.f);
+        float power = 0;
         for (int i = 0; i < hop; ++i) {
             peakIn = std::max(peakIn, std::abs(in[i]));
             peakOut = std::max(peakOut, std::abs(out[i]));
+            if (!settings.enabled()) power += out[i]*out[i];
         }
+        peakLevel = std::max(peakLevel, settings.enabled() ? status.level :
+                             10.f*std::log10(std::max(1.e-10f, power/hop)));
+        limiting |= status.limiting;
         if (++blocks == 10) {
             // Metering is expendable when the UI is busy. Avoid blocking the
             // audio worker on a full pipe; these short writes fit in PIPE_BUF.
             pollfd pipe{STDOUT_FILENO, POLLOUT, 0};
             if (::poll(&pipe, 1, 0) == 1 && (pipe.revents & POLLOUT))
                 report({{"event", "levels"}, {"input", std::min(peakIn, 1.0f)},
-                        {"output", std::min(peakOut, 1.0f)}, {"playback", echo.has_value()}});
+                        {"output", std::min(peakOut, 1.0f)}, {"playback", echo.has_value()},
+                        {"levelDb", peakLevel}, {"gateOpen", status.open},
+                        {"thresholdDb", settings.sensitivity == vocum::Sensitivity::Open ? -100.f : status.threshold},
+                        {"gainDb", status.gain}, {"limiting", limiting}});
             peakIn = peakOut = 0;
+            peakLevel = -100;
+            limiting = false;
             blocks = 0;
         }
     };
@@ -212,12 +236,19 @@ int main(int argc, char** argv) {
             auto options = args.mid(4);
             const bool echo = !options.empty() && options.back() == "--echo";
             if (echo) options.removeLast();
+            vocum::VoiceSettings voice;
+            if (options.size() >= 2 && options.at(options.size()-2) == "--voice") {
+                const auto parsed = vocum::parseVoice(QJsonDocument::fromJson(options.takeLast().toUtf8()).object());
+                if (!parsed) throw std::runtime_error("Invalid voice settings.");
+                voice = *parsed;
+                options.removeLast();
+            }
             if (options == QStringList{"--model", "classic"}) model = vocum::Model::Classic;
             else if (!options.empty() && options != QStringList{"--model", "temporal"})
-                throw std::runtime_error("Expected [--model temporal|classic] [--echo].");
-            stream(args[1], strength, model, echo);
+                throw std::runtime_error("Expected [--model temporal|classic] [--voice JSON] [--echo].");
+            stream(args[1], strength, model, echo, voice);
         } else {
-            throw std::runtime_error("Use --list, --check-runtime, --check, --check-classic, or --input DEVICE --strength 0..100 [--model temporal|classic] [--echo].");
+            throw std::runtime_error("Use --list, --check-runtime, --check, --check-classic, or --input DEVICE --strength 0..100 [--model temporal|classic] [--voice JSON] [--echo].");
         }
     } catch (const std::exception& e) {
         report({{"event", "error"}, {"message", QString::fromUtf8(e.what())}});

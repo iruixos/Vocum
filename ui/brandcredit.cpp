@@ -66,9 +66,10 @@ void drawCube(QPainter &p, qreal lid, qreal inside, const ThemeSpec &theme) {
     }();
     const auto &colors = theme.colors;
     QLinearGradient ink(4, 18, 60, 41);
-    ink.setColorAt(0, colors.brand[0]);
-    ink.setColorAt(.5, colors.brand[1]);
-    ink.setColorAt(1, colors.brand[2]);
+    const auto &stops = theme.id == Theme::Aero ? colors.filteredMeter : colors.brand;
+    ink.setColorAt(0, stops[0]);
+    ink.setColorAt(.5, stops[1]);
+    ink.setColorAt(1, stops[2]);
     p.setPen(Qt::NoPen);
     p.setBrush(colors.cubeInside);
     p.setOpacity(.82 * inside);

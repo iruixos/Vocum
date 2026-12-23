@@ -1,0 +1,168 @@
+#include "voice.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace vocum {
+namespace {
+float decibels(float power) { return 10.f * std::log10(std::max(1.e-10f, power)); }
+float amplitude(float db) { return std::pow(10.f, db / 20.f); }
+}
+
+void VoiceProcessor::highPass(float* output, bool enabled) {
+    if (!enabled && !previous.lowCut) return;
+    // 70 Hz, second-order Butterworth at 48 kHz. Crossfade a live change
+    // over one hop. Use double precision for the poles close to DC.
+    for (int i = 0; i < hop; ++i) {
+        const double x = output[i];
+        const double a = .9935417402819354 * x;
+        const double y = a + z1;
+        z1 = z2 - 2 * a + 1.9870417710103634 * y;
+        z2 = a - .9871251901173788 * y;
+        const double mix = previous.lowCut == enabled ? 1.
+                           : enabled                  ? double(i + 1) / hop
+                                                      : double(hop - 1 - i) / hop;
+        output[i] = float(x + mix * (y - x));
+    }
+    if (!enabled || (std::abs(z1) + std::abs(z2) < 1.e-20)) z1 = z2 = 0;
+}
+
+bool VoiceProcessor::shouldOpen(const VoiceSettings& options, float level, float probability, float threshold,
+                                float echo, bool onset) {
+    if (options.sensitivity != previous.sensitivity) hold = confidence = 0;
+    if (options.sensitivity == Sensitivity::Open) return true;
+    bool active = level >= threshold - (hold ? 5.f : 0.f);
+    if (options.sensitivity == Sensitivity::Automatic) {
+        // A confident onset can open immediately. Require confirmation for
+        // ambiguous sounds and use a lower threshold for trailing consonants.
+        const bool likely = probability >= (hold ? .80f : .91f) && echo < .95f;
+        confidence = likely ? std::min(2, confidence + 1) : 0;
+        if (active && !hold && (onset || (likely && probability > .95f))) {
+            // One short opening precedes the full hold. A lone impact
+            // misclassified for one hop cannot hold the gate for 180 ms.
+            hold = 4;
+            return true;
+        }
+        active = active && likely && (hold || confidence >= 2);
+    }
+    if (active)
+        hold = 18;
+    else if (hold)
+        --hold;
+    return hold > 0;
+}
+
+float VoiceProcessor::gainTarget(float power, float level, bool speaking, int target) {
+    // Estimate the RMS of speech, excluding keyboard hits, pauses and
+    // playback-dominated blocks. Never chase the level of a quiet room.
+    if (speaking) {
+        speakingFor = std::min(10, speakingFor + 1);
+        if (speakingFor >= 3) {
+            quietFor = 0;
+            if (speechPower == 0)
+                speechPower = power;
+            else
+                speechPower += (power - speechPower) * (power > speechPower ? .065f : .024f);
+        }
+    } else
+        speakingFor = 0;
+    quietFor = std::min(500, quietFor + 1);
+    if (quietFor >= 300) speechPower = 0;
+    const float ceiling = std::clamp(-44.f - background, 0.f, 15.f);
+    float wanted = speechPower > 0 ? std::clamp(target - decibels(speechPower), -18.f, ceiling) : 0.f;
+    if (quietFor > 24) wanted = std::min(wanted, 0.f);
+    // Back off quickly on a loud syllable, but raise a quiet voice gradually.
+    if (speaking && level > target + 9.f) wanted = std::min(wanted, std::max(-18.f, target + 7.f - level));
+    return gainDb + std::clamp((wanted - gainDb) * .14f, -1.2f, .22f);
+}
+
+void VoiceProcessor::limit(float* output) {
+    // Back-propagate peak headroom over at most 2 ms *within* the existing
+    // block. This adds no buffer. A peak at sample zero is still bounded.
+    std::array<float, hop> ceiling;
+    float next = 1;
+    for (int i = hop - 1; i >= 0; --i) {
+        next = std::min({1.f, next + 1.f / 96, .88f / std::max(.88f, std::abs(output[i]))});
+        ceiling[i] = next;
+    }
+    for (int i = 0; i < hop; ++i) {
+        headroom = std::min(ceiling[i], headroom + 1.f / 4800);
+        output[i] *= headroom;
+    }
+}
+
+VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* output, VoiceSettings options,
+                                    float echoDominance) {
+    const float echo = previousEcho; // The previous hop is the one being emitted.
+    previousEcho = echoDominance;
+    if (!options.enabled() && !previous.enabled()) return {};
+    const bool silent =
+        std::all_of(frame.samples.begin(), frame.samples.begin() + hop, [](float x) { return x == 0; });
+    if (silent) z1 = z2 = 0;
+    for (int i = 0; i < hop; ++i)
+        if (silent || !std::isfinite(output[i])) output[i] = 0;
+    highPass(output, options.lowCut);
+    float power = 0;
+    for (int i = 0; i < hop; ++i)
+        power += output[i] * output[i];
+    power /= hop;
+    VoiceLevels result;
+    result.level = decibels(power);
+    const bool detect = options.autoGain || options.sensitivity == Sensitivity::Automatic;
+    bool onset = false, rejected = false;
+    if (detect) {
+        const auto input = activity.analyze(frame, classic);
+        result.probability = silent ? 0.f : Activity::probability(input);
+        // Use the unblended mask, independent of the suppression slider.
+        // Non-impulsive onsets with strong mask support get a short lead-in.
+        const float retained = input[24];
+        onset =
+            echo < .5f && result.probability > .81f && retained > (classic ? .75f : .92f) && input[32] < .25f;
+        rejected = echo > .45f || result.probability < .35f || retained < .12f;
+        if (result.probability < .50f && !silent && echo < .5f) {
+            // Asymmetric noise floor follower. Short loud transients should
+            // have very little effect on the next quiet opening threshold.
+            const float room = std::clamp(result.level, -86.f, -40.f);
+            background += std::clamp(.08f * (room - background), -1.f, .16f);
+        }
+    } else {
+        activity = {};
+        background = -72;
+    }
+    result.threshold = options.sensitivity == Sensitivity::Automatic
+                           ? std::clamp(background + 8.f, -68.f, -38.f)
+                           : float(options.threshold);
+    result.open = shouldOpen(options, result.level, result.probability, result.threshold, echo, onset);
+
+    float nextGain = 0;
+    if (options.autoGain) {
+        const bool speaking = result.open && result.probability >= .90f && echo < .38f &&
+                              result.level > std::max(-62.f, background + 5.f);
+        gainDb = gainTarget(power, result.level, speaking, options.target);
+        // Freeze the speech estimate across brief gaps, but do not apply
+        // the stored boost to a key strike or residual speaker playback.
+        nextGain = rejected ? std::min(0.f, gainDb) : std::min(appliedDb + 4.f, gainDb);
+    } else {
+        speakingFor = quietFor = 0;
+        speechPower = gainDb = 0;
+    }
+    if (previous.sensitivity == Sensitivity::Open && options.sensitivity == Sensitivity::Open) envelope = 1;
+    const int ramp = rejected ? 96 : hop;
+    float gain = amplitude(appliedDb);
+    const float step = (amplitude(nextGain) - gain) / ramp;
+    for (int i = 0; i < hop; ++i) {
+        if (i < ramp) gain += step;
+        envelope = result.open ? std::min(1.f, envelope + 1.f / 72) : std::max(0.f, envelope - 1.f / 2880);
+        output[i] *= gain * envelope * envelope * (3.f - 2.f * envelope);
+    }
+    result.gain = appliedDb = nextGain;
+    if (options.autoGain) {
+        limit(output);
+        result.limiting = headroom < .999f;
+    } else
+        headroom = 1.f;
+    previous = options;
+    return result;
+}
+
+}

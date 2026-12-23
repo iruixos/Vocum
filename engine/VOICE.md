@@ -1,0 +1,106 @@
+# Voice controls and speaker echo
+
+[Set up a voice call](../README.md#voice-calls-and-discord) · [Temporal](TEMPORAL.md) · [Classic](MODEL.md) · [Recording credits](../THIRD-PARTY.md#temporal-training-and-evaluation)
+
+**Start with Temporal at 85% and Settings → Voice → Use call settings → Save settings.** The preset enables automatic sensitivity and gain at −22 dBFS. Voice options start off. They can change while the filter runs. Enable speaker echo separately with the filter stopped, only when desktop playback reaches the mic.
+
+Vocum processes sound locally. It retains no voice profile or recording. A second person in the room can open the gate. The gate is a convenience for calls, so use a physical mute for privacy. A call service can still gate, compress or transmit the incoming sound according to its own settings.
+
+## What runs on the audio worker
+
+Each block holds 480 mono samples at 48 kHz. The existing 960-sample analysis window overlaps the preceding block. The additional processing uses data already in that window. No additional block is queued for detection, level control or the limiter. Graph buffering, drivers and the calling app still affect end-to-end latency.
+
+Capture and the virtual microphone share a PipeWire scheduling group. Listen and the speaker reference follow the output device separately. This keeps the mic timing stable when switching Listen. While cancelling echo, the worker can wait up to 0.25 ms from microphone arrival for playback in the same cycle. That uses part of the existing 2 ms scheduling margin. Audio callbacks stay free to deliver buffers.
+
+| Stage | Behaviour |
+| --- | --- |
+| Optional speaker echo | Match the default output monitor to the microphone. Remove the estimated speaker signal before denoising. Apply residual suppression during synthesis. |
+| Noise filter | The original Temporal or Classic weights estimate a spectral mask on the GPU. The strength slider blends the denoised result with the delayed input. |
+| Optional low cut | A two-pole 70 Hz Butterworth high-pass reduces boom and vibration. Switching it crossfades across a block. |
+| Activity and level | Inspect the speech mask before strength blending, the analysis samples and recent history. Measure the filtered signal in dBFS before gain. |
+| Sensitivity | Keep the signal open, open on a manual level, or require speech evidence and a level above the estimated room floor. |
+| Optional automatic gain | Estimate speech level, smooth changes, limit peaks and avoid boosting likely key strikes or speaker playback. The physical input volume stays unchanged. |
+
+The UI reports the loudest 10 ms RMS level in each 100 ms interval, the latest gate decision, threshold and gain, plus any limiting during that interval. This can show a peak beside a closed gate. The Voice page shows the current saved processing until you save the new settings. A clipping warning uses the original microphone peak. Digital gain cannot restore a clipped microphone signal.
+
+### Sensitivity and gain
+
+- **Always open** is the default. **Manual** uses a threshold from −72 to −20 dBFS, initially −48. It can pass any loud sound.
+- **Automatic** estimates the background during likely non-speech blocks. The opening level follows it by 8 dB, limited to −68 through −38 dBFS. Activity, impulse and echo evidence also affect the decision. A confident start opens immediately. Ambiguous starts require confirmation.
+- An opening ramps up over 1.5 ms. A tentative start holds for up to 40 ms. Confirmed speech uses 5 dB of hysteresis and a 180 ms hold followed by a 60 ms fade. Quiet consonants can still be late. Compare **Always open** first if word starts sound clipped.
+- Gain follows sustained speech, with a target between −28 and −16 dBFS. Correction stays within −18 to +15 dB. Noise limits the boost. When automatic gain is enabled, the in-block limiter caps sample peaks at 0.88 full scale. Its 2 ms backward pass stays within the block being processed. The ceiling applies to samples. Inter-sample peaks and perceived loudness can differ.
+
+### Echo cancellation
+
+The reference is a temporary copy of playback. Monitoring through **Listen** suspends the reference to avoid feeding the processed microphone into the canceller. Disconnects discard the acoustic state. The denoiser continues without the reference. Use headphones with echo cancellation off when there is no audible speaker spill.
+
+The worker keeps a rolling second of playback in memory. It checks delay over 100 ms windows at 4 kHz, spreading each search over ten worker hops. Three consistent matches can move the playback reference if the acoustic delay is outside the current range. This resets the old room response and never adds a block to the microphone path. You may hear echo while the filter learns a new delay.
+
+The adaptive filter models 250 ms of the room response in 10 ms partitions. Every 40 ms it searches the aligned 8 kHz reference for a direct path. Repeated matches focus adaptation near the delay. High peaks are compared with nine soft compression curves to model loudspeaker distortion. Only the internal reference changes. An independent foreground filter protects the audible path while a background filter learns. A bounded projection and a volume-change check reduce stale playback after a speaker level drop or microphone mute.
+
+The second classifier estimates whether the residual contains an independent local sound. Suppression uses that estimate together with correlation, delay consistency and per-band echo leakage. Brief protection after detecting local speech helps preserve softer sounds between louder ones. Speech from a nearby person is independent of the desktop playback too. Large clock drift, abrupt movement, severe distortion, a different playback device and long reverberation can leave audible echo.
+
+## Training
+
+The two small classifiers run on the CPU. They share a bounded normalization pass and two rectified hidden layers with a sigmoid output. Both started with random weights. They use the [Temporal waveform banks](TEMPORAL.md#data-and-provenance) with disjoint training, validation and regression speakers. No model download or Python training dependency is required during a call.
+
+| Detector | Input and hidden layers | Training and validation | Selected epoch | Validation log loss | ROC AUC |
+| --- | --- | --- | ---: | ---: | ---: |
+| [Speech activity](training/temporal/activity.py) | 40 current statistics and 40 smoothed statistics, then 32 and 12 units | 7,587 and 408 two-second mixtures, each through both filters | 7 / 16 | 0.15813 | 0.98432 |
+| [Independent sound after echo cancellation](training/temporal/echo_guard.py) | 32 current and 32 recent error and echo measurements, then 24 and 12 units | 1,208 and 136 eight-second mixtures | 16 / 16 | 0.21170 | 0.96613 |
+
+The speech training labels use clean energy in the emitted hop and the other half of the available window. The echo experiment uses 1,080 training and 120 validation rooms with speech. Labels compare local and reflected energy, including interruptions and non-speech sounds. Another 128 training and 16 validation mixtures use synthetic broadband interruptions at known times, with playback delays up to 910 ms. The selection criterion is minimum validation log loss. Scores describe frame classification on these mixtures. The actual gate uses separate thresholds and timing, so these scores cannot predict how often a call transmits.
+
+## Regression results
+
+The following results use local files and simulated rooms. The clips informed development. They measure specific cases and cannot establish parity with a calling app or predict every microphone.
+
+| Test | Reference | Beta 5 |
+| --- | --- | --- |
+| Typing without speech, 16 four-second mixtures with Temporal at 85% | Filter alone −47.0 dBFS | Call preset −64.3 dBFS. Gate open for 0.4% of frames |
+| Steady quiet to loud speech level difference, same source at different levels | Filter alone 25.8 dB | Call preset 9.0 dB |
+| Echo reduction after settling, 24 direct and reflected paths with speech playback | Beta 4 14.9 dB | 35.9 dB |
+| Same test with soft speaker saturation | Beta 4 9.5 dB | 38.0 dB |
+| Same test with asymmetric distortion | Beta 4 8.4 dB | 15.0 dB |
+
+The echo checks compare the canceller alone with the same unity reconstruction, over seconds two through four. The local voice enters separately during seconds five through seven. Its mean projection changed by −0.3 dB with ordinary playback and −1.2 dB in the very quiet, distorted case. The 24 simulated rooms reuse eight held-out VCTK speakers.
+
+A harder second-microphone test used 32 quiet passages with typing. In 16 the gate stayed closed through the first 40 ms after clean energy first reached 1% of the peak block power. Overall energy in those opening windows fell 1.54 dB compared with the same filter without gating. That energy includes keyboard noise and breaths. This test does not count lost words. Test soft starts by ear before using the automatic mode for a call.
+
+## Reproducing the checks
+
+From the source root with the [native build dependencies](../README.md#build-from-source), Qt’s offscreen plugin, Python and NumPy, run `make -j3 all test`. Core tests use deterministic signals and a temporary UI profile. For GPU and private audio graph checks, use a public 48 kHz mono clip with PipeWire, WirePlumber and the NVIDIA driver available.
+
+```bash
+make -j3 build/activity-inputs build/echo-inputs build/call-reference
+data="$PWD/.lab"
+t=engine/training/temporal
+python3 -m venv "$data/voice-env"
+source "$data/voice-env/bin/activate"
+python -m pip install numpy==2.5.5 scipy==1.18.1 soundfile==0.14.0 scikit-learn==1.10.0
+python "$t/corpus.py" "$data"
+python tests/graph.py build/vocum-engine "$data/test/p225_150_mic1.flac" --voice --quantum 128 256 512 1024
+python tests/graph.py build/vocum-engine "$data/test/p225_150_mic1.flac" --voice --echo --quantum 256
+python tests/graph.py build/vocum-engine "$data/test/p225_150_mic1.flac" --voice --echo --stress-listen --duration 15
+```
+
+For a refit use Python 3.14 and the same environment. Download the two keyboard archives and run `prepare.py` as shown under [Temporal retraining](TEMPORAL.md#retrain). Stop after that preparation step. Use a fresh output directory for every feature or corpus change. The echo fitter reuses any existing extracted features.
+
+```bash
+set -eu
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+experiment=$(mktemp -d "$data/voice-XXXXXX")
+python "$t/activity.py" "$data" "$experiment/speech" --extract build/activity-inputs \
+    --fit "$experiment/speech/weights.hpp"
+python "$t/echo_guard.py" "$data" build/echo-inputs "$experiment/echo"
+cmp engine/activity_weights.hpp "$experiment/speech/weights.hpp"
+cmp engine/echo_weights.hpp "$experiment/echo/echo_weights.hpp"
+```
+
+The original fits used an RTX 5080 for the activity feature extraction. Changes in CUDA, the numerical libraries or architecture can affect exact weights. Compare the validation runs and rendered signals as well as the file hashes.
+
+### File-only comparison runner
+
+`build/call-reference temporal 85` reads one 480-sample little-endian float32 microphone block at a time from standard input. Use `classic` for the older model. With a final `echo` argument, supply a matching 480-sample playback block immediately after each microphone block. Append a zero block for each stream and discard the first result to align the output.
+
+Each result contains 1,927 float32 values. The first four groups of 480 samples are the filter alone, automatic sensitivity alone after the filter, automatic gain alone after the filter, and both options. Seven values follow for speech probability, open flag, level, threshold, gain, limiting flag and echo dominance. The last value describes the current capture block. The processor uses the preceding echo decision for the emitted audio. The runner opens no microphone and requires CUDA.

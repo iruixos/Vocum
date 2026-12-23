@@ -1,0 +1,54 @@
+// Offline comparison on the same Denoiser and VoiceProcessor as the live
+// engine. Read 480 native float samples per hop, followed by the matching
+// playback hop when "echo" is requested. See VOICE.md for output fields.
+#include "engine/denoiser.hpp"
+#include "engine/echo.hpp"
+#include "engine/voice.hpp"
+
+#include <charconv>
+#include <cstdio>
+#include <optional>
+#include <string_view>
+
+int main(int argc, char** argv) {
+    using namespace vocum;
+    if (argc < 3 || argc > 4) return 2;
+    const bool classic = std::string_view(argv[1]) == "classic";
+    if (!classic && std::string_view(argv[1]) != "temporal") return 2;
+    const std::string_view strength(argv[2]);
+    const char* end = strength.data() + strength.size();
+    int percent = 0;
+    const auto parsed = std::from_chars(strength.data(), end, percent);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || percent < 0 || percent > 100) return 2;
+    std::optional<EchoCanceller> echo;
+    if (argc == 4) {
+        if (std::string_view(argv[3]) != "echo") return 2;
+        echo.emplace();
+    }
+    Denoiser denoiser(classic ? Model::Classic : Model::Temporal);
+    std::array<float, hop> input{}, playback{}, clean{}, base{};
+    constexpr std::array<VoiceSettings, 3> modes{
+        {{Sensitivity::Automatic}, {Sensitivity::Open, true}, {Sensitivity::Automatic, true}}};
+    std::array<VoiceProcessor, modes.size()> voices;
+    while (const auto n = std::fread(input.data(), sizeof(float), hop, stdin)) {
+        if (n != hop) return 1;
+        if (echo) {
+            if (std::fread(playback.data(), sizeof(float), hop, stdin) != hop) return 1;
+            echo->process(input.data(), playback.data(), clean.data());
+        }
+        denoiser.process(echo ? clean.data() : input.data(), base.data(), percent / 100.f,
+                         echo ? &echo->suppression : nullptr);
+        if (std::fwrite(base.data(), sizeof(float), hop, stdout) != hop) return 1;
+        const float dominance = echo ? echo->dominance() : 0.f;
+        VoiceLevels v;
+        for (size_t i = 0; i < voices.size(); ++i) {
+            auto output = base;
+            v = voices[i].process(denoiser.frame(), classic, output.data(), modes[i], dominance);
+            if (std::fwrite(output.data(), sizeof(float), hop, stdout) != hop) return 1;
+        }
+        const float row[] = {v.probability, float(v.open),     v.level,  v.threshold,
+                             v.gain,        float(v.limiting), dominance};
+        if (std::fwrite(row, sizeof(float), std::size(row), stdout) != std::size(row)) return 1;
+    }
+    return std::ferror(stdin) ? 1 : 0;
+}

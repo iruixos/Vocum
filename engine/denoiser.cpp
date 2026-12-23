@@ -198,6 +198,7 @@ struct Denoiser::Impl {
 Denoiser::Denoiser(Model model) : impl(std::make_unique<Impl>(model)) { impl->initialize(); }
 Denoiser::~Denoiser() = default;
 std::string Denoiser::gpuName() const { return impl->deviceName; }
+VoiceFrame Denoiser::frame() const { return impl->spectrum.view(impl->masks); }
 void Denoiser::process(const float* input, float* output, float strength, const Gains* echo) {
     bool recurrent = impl->model == Model::Temporal;
     impl->spectrum.analyze(input, recurrent ? &impl->data : nullptr);

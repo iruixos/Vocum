@@ -6,7 +6,7 @@ Temporal estimates how much speech to keep in each band. Use it to reduce typing
 
 ## Live processing
 
-- The 48 kHz mono signal advances by 480 samples every 10 ms. A 960-sample sine window overlaps the previous hop. Synthesis adds one hop of algorithmic delay. No extra gate or future frame is used.
+- The 48 kHz mono signal advances by 480 samples every 10 ms. A 960-sample sine window overlaps the previous hop. Synthesis adds one hop of algorithmic delay. Temporal uses no additional future frame. Beta 5 can apply an [optional speech gate and automatic gain](VOICE.md) after synthesis.
 - Each observation has 512 values. There are 160 log energy bands, 160 changes in level, 160 phase correlations and 32 measurements of energy and edges in 1.25 ms slices. The lowest 96 bands retain individual FFT bins. Groups of four and eight bins cover higher frequencies.
 - A 384-unit encoder feeds two recurrent GRU layers of width 384. A skip connection combines the encoder output with the upper recurrent state to produce 160 sigmoid gains. The parameter count is **2,094,112**. Vocum trained these parameters from random initialization.
 - The CUDA driver compiles the embedded PTX on first use. Parameters and state live on the GPU. Four sequential test observations compare the CPU reference with the GPU results before live filtering. The worker clears both hidden states afterwards. The batch training framework is absent from the audio path.

@@ -1,8 +1,14 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 4.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 5.
 
-## Beta 4 distribution builds
+## Beta 5 voice processing
+
+The [speech activity and echo detectors](engine/VOICE.md) were trained locally from random weights using public speech, keyboard recordings and simulated rooms. The gain controller, gate, peak limiter and low cut use local signal processing. The original Temporal and Classic denoising weights are unchanged. WebRTC audio processing was an offline comparison for echo cancellation. No WebRTC library or Discord service is needed at runtime.
+
+For separate offline checks we used paired microphone and playback recordings from the [ICASSP 2022 Acoustic Echo Cancellation Challenge](https://github.com/microsoft/AEC-Challenge/tree/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/datasets/test_set_icassp2022) and the [48 kHz AECMOS evaluator](https://github.com/microsoft/AEC-Challenge/tree/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/AECMOS/AECMOS_local). All scoring ran locally. The recordings and evaluator are excluded from model fitting and distribution. See [Cutler et al.](https://arxiv.org/abs/2202.13290) and [Purin et al.](https://arxiv.org/abs/2110.03010) for the research methods.
+
+## Beta 4 and 5 distribution builds
 
 Vocum’s Debian 13 AppImage build and component source checks draw on [DiskLens](https://github.com/iruixos/DiskLens), also by iruixos under the MIT license. The Vocum scripts handle the audio helper, PipeWire modules, and existing update editions. See [third-party notices](THIRD-PARTY.md#portable-packages) and the [release build instructions](UPDATES.md) for the bundled inputs and packaging changes.
 
@@ -28,6 +34,10 @@ Retraining with the recorded seeds, tools and voice data reproduced the shipped 
 - [Training inputs, commands and checksums](engine/MODEL.md)
 
 ## Vocum artwork
+
+Beta 5 draws the Aero frame, lens, reflections, light bands and controls in Qt. The visual references were a supplied Vista desktop screenshot, [Windows Aero](https://en.wikipedia.org/wiki/Windows_Aero) and [Jhon Araldy’s retrospective](https://medium.com/@jhonaraldy/windows-vista-and-aero-design-liquid-glass-18-years-ago-d87b9299c160). The previews use an original test wallpaper and a private KDE desktop. No Microsoft wallpaper, icon, font or window decoration ships with Vocum.
+
+Vocum prepares [translucent Qt windows](https://doc.qt.io/qt-6/qwidget.html#creating-translucent-windows) before the first show. [KWindowEffects](https://api.kde.org/kwindoweffects.html) requests the compositor’s blur effect. The portable bundles include a fallback client for [ext-background-effect-v1](https://wayland.app/protocols/ext-background-effect-v1) because their Debian 13 version of KWindowSystem predates that interface. It uses the bundled Qt build’s matching Wayland surface headers. Native builds and the system-libraries AppImage use the desktop’s own KDE integration.
 
 We used OpenAI image generation to create the original Vocum header and the standalone ribbon V introduced in the 1.0.2 control panel. That V served as the reference for the Retro Terminal, Aero and Vapourwave header artwork introduced in 1.2.1. We used the same ribbon as a reference to generate six more variants for 1.2.2. The beta retains six ribbon variants and draws the live panel in Qt. The system tray uses the vector paths from the hand-drawn SVG launcher icon, which was also exported as a 512-pixel PNG.
 

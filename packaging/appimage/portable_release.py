@@ -22,6 +22,7 @@ def build_environment(runtime):
     if root == Path("/") or not version.is_file() or not version.read_text().startswith("13."):
         raise SystemExit("Expected a separate Debian 13 amd64 build root.")
     for path in ("usr/bin/make", "usr/bin/qmake6", "usr/bin/mksquashfs", "usr/bin/openssl",
+                 "usr/bin/wayland-scanner", "usr/include/wayland-client.h",
                  "usr/bin/python3", "usr/bin/readelf", "usr/bin/patchelf", "usr/bin/dpkg-query", "var/lib/dpkg/status",
                  "usr/lib/x86_64-linux-gnu/libQt6Widgets.so.6", "usr/lib/x86_64-linux-gnu/libKF6DBusAddons.so.6",
                  "usr/lib/x86_64-linux-gnu/libpipewire-0.3.so.0", "usr/lib/x86_64-linux-gnu/libgstfft-1.0.so.0"):

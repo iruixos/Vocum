@@ -1,8 +1,8 @@
 #pragma once
 
 #include "theme.hpp"
+#include "aero.hpp"
 #include <QAbstractButton>
-#include <QDialog>
 #include <QVariantAnimation>
 
 class QCheckBox;
@@ -34,7 +34,7 @@ private:
     QVariantAnimation pulse_{this};
 };
 
-class UpdateDialog final : public QDialog {
+class UpdateDialog final : public AeroDialog {
 public:
     explicit UpdateDialog(QWidget *parent);
     void fit();

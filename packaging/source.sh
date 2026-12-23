@@ -7,15 +7,15 @@ version=$(sed -n 's/^pkgver=//p' PKGBUILD)
 files=(
     .gitattributes .gitignore COPYING.GPL-3.0 COPYING.LGPL-3.0 LICENSE Makefile PKGBUILD
     PROVENANCE.md README.md "RELEASE_NOTES_${version}.md" THIRD-PARTY.md UPDATES.md build.sh sign_updates.py
-    audio/*.{cpp,hpp} engine/MODEL.md engine/TEMPORAL.md engine/temporal.f32 engine/temporal.sha256 engine/*.{cpp,cu,hpp} engine/training/*.{cpp,py,sh}
+    audio/*.{cpp,hpp} engine/MODEL.md engine/TEMPORAL.md engine/VOICE.md engine/temporal.f32 engine/temporal.sha256 engine/*.{cpp,cu,hpp} engine/training/*.{cpp,py,sh}
     engine/training/temporal/*.{py,sha256} engine/training/speaker/*.py
     packaging/KissFFT-COPYING packaging/source.sh packaging/{portable,vocum_build}.py
     packaging/appimage/{AppRun,vocum-engine,*.py,source-files.tsv}
     packaging/appimage/runtime-licenses/{libfuse-LGPL2.txt,musl-COPYRIGHT,*-LICENSE}
     packaging/flatpak/*.{py,sh,json,xml} packaging/rpm/{build.sh,vocum.spec}
     packaging/updater/{installation.py,releases.py,supervisor.py,public.pem}
-    resources/*-COPYING resources/*.{svg,png,desktop,qrc} service/*.cpp tests/*.{py,hpp,cpp}
-    ui/*.{cpp,hpp}
+    resources/*-COPYING resources/*.{svg,png,desktop,qrc} service/*.{cpp,hpp} tests/*.{py,hpp,cpp}
+    ui/*.{cpp,hpp} ui/ext-background-effect-v1.xml
 )
 for file in "${files[@]}"; do
     if [[ ! -f "$file" || -L "$file" ]] || grep -aqE -- '^-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----' "$file"; then

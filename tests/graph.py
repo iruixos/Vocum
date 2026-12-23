@@ -62,7 +62,9 @@ def child(argv, env, **kwargs):
             p.wait()
 
 
-def measure(root, source, engine, model, quantum, duration, echo, classic):
+def measure(
+    root, source, engine, model, quantum, duration, echo, classic, voice=False, stress_listen=False
+):
     work = str(root)
     env = {
         "HOME": work,
@@ -110,7 +112,16 @@ def measure(root, source, engine, model, quantum, duration, echo, classic):
         )
         time.sleep(0.25)
         options = [] if classic else ["--model", model]
-        if echo:
+        preset = {
+            "sensitivity": "auto",
+            "autoGain": True,
+            "target": -22,
+            "threshold": -48,
+            "lowCut": False,
+        }
+        if voice:
+            options.extend(["--voice", json.dumps(preset)])
+        if echo or stress_listen:
             # Synthetic default sink. The private graph never connects to real speakers.
             command(
                 "pw-cli",
@@ -119,6 +130,7 @@ def measure(root, source, engine, model, quantum, duration, echo, classic):
                 "{ factory.name=support.null-audio-sink node.name=vocum.test.sink "
                 "media.class=Audio/Sink object.linger=true audio.position=[ MONO ] }",
             )
+        if echo:
             options.append("--echo")
         p = run(
             str(engine),
@@ -148,6 +160,10 @@ def measure(root, source, engine, model, quantum, duration, echo, classic):
             raise RuntimeError("Missing engine event " + kind)
 
         event("ready")
+        if voice:
+            initial = event("levels")
+            if not -68 <= initial["thresholdDb"] <= -38:
+                raise RuntimeError(f"Missing automatic gate at startup {initial}")
         raw = stack.enter_context((root / "stereo.raw").open("w+b"))
         recorder = run(
             "pw-cat",
@@ -163,9 +179,50 @@ def measure(root, source, engine, model, quantum, duration, echo, classic):
         time.sleep(0.25)
         command("pw-link", "vocum.test.generator:capture_MONO", "vocum.test.recorder:input_FL")
         command("pw-link", "vocum.microphone:capture_MONO", "vocum.test.recorder:input_FR")
-        time.sleep(duration)
+
+        def listen(enabled):
+            p.stdin.write((json.dumps({"monitor": enabled}) + "\n").encode())
+            response = event("monitor")
+            if response["enabled"] != enabled:
+                raise RuntimeError(f"Unexpected monitor state {response}")
+
+        # Vary the switch offset against both the analysis hop and graph
+        # cycle. Leaving the recorder connected exposes accumulated delay.
+        switches = 0
+        end = time.monotonic() + duration
+        if stress_listen:
+            while time.monotonic() + 1 < end:
+                for enabled in (True, False):
+                    time.sleep((0.31, 0.42, 0.36, 0.40, 0.33)[switches % 5])
+                    listen(enabled)
+                    switches += 1
+        time.sleep(max(0, end - time.monotonic()))
         recorder.terminate()
         recorder.wait(3)
+        if voice:
+            # Drain old meter readings until the running stream acknowledges
+            # the new threshold, then verify that a bad message cannot alter it.
+            def send(settings):
+                p.stdin.write((json.dumps({"voice": settings}) + "\n").encode())
+
+            manual = dict(preset, sensitivity="manual", threshold=-32, autoGain=False, lowCut=True)
+            send(manual)
+            for _ in range(1 + int(10 * duration) + 20):
+                updated = event("levels")
+                if updated["thresholdDb"] == -32 and updated["gainDb"] == 0:
+                    break
+            else:
+                raise RuntimeError("Could not set a live manual threshold")
+            send(dict(manual, threshold=-93))
+            for _ in range(3):
+                if event("levels")["thresholdDb"] != -32:
+                    raise RuntimeError("Bad voice settings changed the microphone")
+            send(preset)
+            for _ in range(10):
+                if -68 <= event("levels")["thresholdDb"] <= -38:
+                    break
+            else:
+                raise RuntimeError("Could not restore automatic voice controls")
         if echo:
 
             def reference_present():
@@ -173,12 +230,11 @@ def measure(root, source, engine, model, quantum, duration, echo, classic):
 
             if not reference_present():
                 raise RuntimeError("Expected desktop reference")
-            for listen in (True, False):
-                p.stdin.write((json.dumps({"monitor": listen}) + "\n").encode())
-                response = event("monitor")
+            for enabled in (True, False):
+                listen(enabled)
                 time.sleep(0.25)
-                if response["enabled"] != listen or reference_present() == listen:
-                    raise RuntimeError(f"Unexpected monitor or echo state {response}")
+                if reference_present() == enabled:
+                    raise RuntimeError("Unexpected speaker reference state while changing Listen")
         p.stdin.write(b'{"stop":true}\n')
         p.wait(4)
         if p.returncode:
@@ -186,13 +242,19 @@ def measure(root, source, engine, model, quantum, duration, echo, classic):
         remaining = p.stdout.read().decode().splitlines()
         summary = next((j for j in map(json.loads, remaining) if j.get("event") == "timing"), {})
         raw.seek(0)
-        return dict(
+        result = dict(
             model="stock" if classic else model,
             quantum=quantum,
             echo=echo,
+            voice=voice,
             **lag(np.fromfile(raw, "<f4").reshape(-1, 2)),
             **summary,
         )
+        if stress_listen:
+            result["switches"] = switches
+            if not switches or summary.get("underruns") != 0 or result["spread_samples"] >= quantum:
+                raise RuntimeError(f"Unstable microphone while switching Listen {result}")
+        return result
 
 
 def main():
@@ -205,6 +267,10 @@ def main():
     ap.add_argument("--quantum", type=int, nargs="+", default=[128, 256, 512, 1024])
     ap.add_argument("--model", choices=["temporal", "classic"], default="temporal")
     ap.add_argument("--echo", action="store_true")
+    ap.add_argument("--voice", action="store_true", help="enable and exercise the call preset")
+    ap.add_argument(
+        "--stress-listen", action="store_true", help="switch Listen repeatedly during capture"
+    )
     ap.add_argument("--stock", action="store_true", help="run the 1.2.4 helper for comparison")
     args = ap.parse_args()
     x, rate = sf.read(args.speech)
@@ -215,10 +281,10 @@ def main():
         or np.std(x) < 1e-6
         or args.duration < 2
         or args.duration > 60
-        or (args.stock and args.echo)
+        or (args.stock and (args.echo or args.voice or args.stress_listen))
     ):
         ap.error(
-            "Use a 48 kHz mono clip and a duration of 2 to 60 seconds. Stock has no echo option."
+            "Use a 48 kHz mono clip and a duration of 2 to 60 seconds. Use stock without extra processing options."
         )
     x = x * (0.035 / np.std(x))
     for q in args.quantum:
@@ -227,9 +293,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="vocum-private-") as folder:
             root = Path(folder)
             with (root / "input.raw").open("w+b") as source:
-                np.tile(x, 1 + int((args.duration + 12) * RATE / len(x))).astype("<f4").tofile(
-                    source
-                )
+                np.tile(x, 1 + int((args.duration + 12) * RATE / len(x))).astype("<f4").tofile(source)
                 source.seek(0)
                 result = measure(
                     root,
@@ -240,6 +304,8 @@ def main():
                     args.duration,
                     args.echo,
                     args.stock,
+                    args.voice,
+                    args.stress_listen,
                 )
                 print(json.dumps(result), flush=True)
 

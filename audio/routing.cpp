@@ -311,13 +311,31 @@ public:
     }
     int underruns() const { return output.state.underruns; }
     Queue captured;
-    // Both captures receive each graph cycle together, so the newest speaker
-    // sample lines up with the newest microphone sample.
+    // The two capture callbacks can arrive in either order. Give a late
+    // playback block a fraction of the existing 2 ms scheduling margin.
+    // The worker releases the loop lock while waiting. The microphone
+    // timestamp bounds the entire cycle, including multi-hop buffers.
+    void match_playback() {
+        if (played.size() >= captured.size() || pw_stream_get_state(reference, nullptr) != PW_STREAM_STATE_STREAMING)
+            return;
+        const auto remaining = last_input + std::chrono::microseconds(250) - Clock::now();
+        if (remaining <= Clock::duration::zero()) return;
+        timespec until{};
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(remaining).count();
+        if (pw_thread_loop_get_time(loop, &until, ns) < 0) return;
+        waiting_for_playback = true;
+        pw_thread_loop_timed_wait_full(loop, &until);
+        waiting_for_playback = false;
+    }
+
     bool take_frame(float* input, float* playback) {
         if (!reference) {
             captured.pop(input, frame_size);
             return false;
         }
+        match_playback();
+        // When streams start or change, align the most recent samples
+        // and zero-fill any missing leading reference. Never stall input.
         size_t pending = captured.size();
         if (played.size() > pending) played.discard(played.size() - pending);
         size_t missing = std::min(frame_size, pending - played.size());
@@ -339,11 +357,14 @@ public:
             return MonitorUpdate{false, {}};
         }
         if (request == MonitorControl::Request::Enable && !monitor.stream) {
+            // Keep only capture and the virtual mic in vocum.processing.
+            // Grouping either playback stream with them can reschedule
+            // the microphone by a whole quantum on each Listen toggle.
             auto* props = pw_properties_new(
                 PW_KEY_NODE_NAME, "vocum.monitor", PW_KEY_MEDIA_NAME, "Vocum monitor",
                 PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Playback",
                 PW_KEY_MEDIA_CLASS, "Stream/Output/Audio", PW_KEY_NODE_LATENCY, "480/48000",
-                PW_KEY_NODE_GROUP, "vocum.processing", PW_KEY_NODE_DONT_RECONNECT, "true", nullptr);
+                PW_KEY_NODE_DONT_RECONNECT, "true", nullptr);
             monitor_wait_start = Clock::now();
             try {
                 add_stream(monitor.stream, monitor_hook, monitor_events, "Vocum monitor", props,
@@ -392,7 +413,7 @@ public:
             PW_KEY_NODE_NAME, "vocum.echo-reference", PW_KEY_MEDIA_NAME, "Vocum echo reference",
             PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Capture",
             PW_KEY_STREAM_CAPTURE_SINK, "true", PW_KEY_NODE_PASSIVE, "true",
-            PW_KEY_NODE_GROUP, "vocum.processing", PW_KEY_NODE_LATENCY, "480/48000", nullptr);
+            PW_KEY_NODE_LATENCY, "480/48000", nullptr);
         try {
             add_stream(reference, reference_hook, reference_events, "Vocum echo reference", props,
                        PW_DIRECTION_INPUT, PW_STREAM_FLAG_AUTOCONNECT);
@@ -540,7 +561,8 @@ private:
         auto& s = *static_cast<Connection*>(data);
         auto* buf = pw_stream_dequeue_buffer(s.reference);
         if (!buf) return;
-        if (buf->buffer->n_datas) capture_chunk(s.played, buf->buffer->datas[0]);
+        if (buf->buffer->n_datas && capture_chunk(s.played, buf->buffer->datas[0]) && s.waiting_for_playback)
+            s.notify();
         pw_stream_queue_buffer(s.reference, buf);
     }
     static void publish(void* data) {
@@ -561,6 +583,7 @@ private:
     pw_stream* capture = nullptr;
     pw_stream* reference = nullptr;
     Queue played;
+    bool waiting_for_playback = false;
     AudioOutput output, monitor;
     spa_hook core_hook{}, registry_hook{}, capture_hook{}, output_hook{}, monitor_hook{}, reference_hook{};
     int sync_seq = 0;
