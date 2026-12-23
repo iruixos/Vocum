@@ -2,6 +2,8 @@
 #include "spectrum.hpp"
 #include "network.hpp"
 #include "kernel.hpp"
+#include "temporal_ptx.hpp"
+#include <cstddef>
 
 #include <algorithm>
 #include <cmath>
@@ -79,7 +81,13 @@ public:
 }
 
 struct Denoiser::Impl {
+    Model model;
+    explicit Impl(Model choice) : model(choice) {}
     Driver driver;
+    Handle encode = nullptr, project = nullptr, step = nullptr, decode = nullptr;
+    DevicePtr params = 0, memory = 0;
+    temporal::Input data{};
+    temporal::Mask bands{};
     Handle context = nullptr;
     Handle kernel = nullptr;
     DevicePtr input = 0, output = 0;
@@ -111,6 +119,7 @@ struct Denoiser::Impl {
             break;
         }
         if (!context) throw std::runtime_error("No available NVIDIA CUDA GPU with compute capability 5.2 or newer.");
+        if (model == Model::Temporal) return initializeTemporal();
         Handle module;
         driver.check(driver.load(&module,spectralMaskPtx), "Compiling the denoising network on the NVIDIA driver");
         driver.check(driver.function(&kernel,module,"spectral_mask"), "Loading denoising kernel");
@@ -127,6 +136,55 @@ struct Denoiser::Impl {
         }
     }
 
+    void initializeTemporal() {
+        Handle module;
+        driver.check(driver.load(&module, temporalPtx), "Compiling Temporal kernels");
+        driver.check(driver.function(&encode,module,"encode"), "Loading Temporal encoder");
+        driver.check(driver.function(&project,module,"project"), "Loading Temporal projection");
+        driver.check(driver.function(&step,module,"recurrent_step"), "Loading Temporal state update");
+        driver.check(driver.function(&decode,module,"decode"), "Loading Temporal decoder");
+        constexpr auto bytes = temporal::parameters * sizeof(float);
+        driver.check(driver.allocate(&params,bytes), "Reserving model memory");
+        driver.check(driver.upload(params,temporal::weights(),bytes), "Uploading Temporal model");
+        driver.check(driver.allocate(&memory,sizeof(temporal::Memory)), "Reserving Temporal state");
+        temporal::Memory probe{};
+        driver.check(driver.upload(memory,&probe,sizeof(probe)), "Initializing Temporal state");
+        for (int frame=0; frame<4; ++frame) {
+            for (int j=0; j<temporal::inputs; ++j)
+                probe.input[j] = data[j] = float(((frame*31+j*13)%63)-31)/17.f;
+            temporal::reference(probe);
+            inferTemporal();
+            for (int k=0; k<temporal::bands; ++k) {
+                if (!std::isfinite(bands[k]) || std::abs(bands[k]-probe.output[k]) > .001f)
+                    throw std::runtime_error("Temporal CUDA prediction did not match the reference.");
+            }
+        }
+        probe = {};
+        driver.check(driver.upload(memory,&probe,sizeof(probe)), "Resetting Temporal state");
+    }
+
+    void inferTemporal() {
+        driver.check(driver.upload(memory+offsetof(temporal::Memory,input),data.data(),sizeof(data)),
+                     "Sending Temporal features");
+        auto launch = [this](Handle fn, unsigned threads, void** args) {
+            constexpr unsigned block = 128;
+            driver.check(driver.launch(fn,(threads+block-1)/block,1,1,block,1,1,0,nullptr,args,nullptr),
+                         "Running Temporal network");
+        };
+        void* io[] = {&params,&memory};
+        launch(encode,32*temporal::width,io);
+        for (int layer=0; layer<2; ++layer) {
+            void* matrices[] = {&params,&memory,&layer};
+            void* state[] = {&memory,&layer};
+            launch(project,32*2*temporal::gates,matrices);
+            launch(step,temporal::width,state);
+        }
+        launch(decode,32*temporal::bands,io);
+        driver.check(driver.download(bands.data(),memory+offsetof(temporal::Memory,output),sizeof(bands)),
+                     "Reading Temporal gains");
+        for (int k=0; k<bins; ++k) masks[k] = bands[temporal::band(k)];
+    }
+
     void infer(const Features& observations) {
         driver.check(driver.upload(input, observations.data(), sizeof(observations)), "Sending spectral features to CUDA");
         void* args[] = {&input, &output};
@@ -137,13 +195,15 @@ struct Denoiser::Impl {
     }
 };
 
-Denoiser::Denoiser() : impl(std::make_unique<Impl>()) { impl->initialize(); }
+Denoiser::Denoiser(Model model) : impl(std::make_unique<Impl>(model)) { impl->initialize(); }
 Denoiser::~Denoiser() = default;
 std::string Denoiser::gpuName() const { return impl->deviceName; }
-void Denoiser::process(const float* input, float* output, float strength) {
-    impl->spectrum.analyze(input);
-    impl->infer(impl->spectrum.observations);
-    impl->spectrum.reconstruct(impl->masks, std::clamp(strength, 0.f, 1.f), output);
+void Denoiser::process(const float* input, float* output, float strength, const Gains* echo) {
+    bool recurrent = impl->model == Model::Temporal;
+    impl->spectrum.analyze(input, recurrent ? &impl->data : nullptr);
+    if (recurrent) impl->inferTemporal();
+    else impl->infer(impl->spectrum.observations);
+    impl->spectrum.reconstruct(impl->masks, std::clamp(strength, 0.f, 1.f), output, echo, recurrent);
 }
 
 }

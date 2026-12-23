@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>com.iruixos.Vocum</id>
-  <name>Vocum</name>
+  <name>Vocum Beta</name>
   <summary>Filter microphone noise locally with an NVIDIA GPU</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
@@ -14,6 +14,9 @@
   <url type="homepage">https://vocum.app/</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.3.0beta1" type="development" date="2026-12-22">
+      <description><p>Compare the Temporal noise filter with Classic on the same microphone.</p></description>
+    </release>
     <release version="1.2.4" date="2026-12-16">
       <description><p>Version-only release to test AppImage updates. The Flatpak works exactly as in 1.2.3.</p></description>
     </release>

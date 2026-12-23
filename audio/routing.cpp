@@ -33,6 +33,7 @@ class Queue {
 public:
     size_t size() const { return count_; }
     void clear() { head_ = count_ = 0; }
+    void discard(size_t length) { advance(std::min(length, count_)); }
 
     void push(const float* samples, size_t length) {
         if (length >= data_.size()) {
@@ -91,17 +92,53 @@ bool capture_chunk(Queue& queue, const spa_data& plane) {
     return true;
 }
 
-size_t play_chunk(Queue& queue, bool& primed, spa_data& plane, uint64_t requested) {
+// Keep the first samples of speech even when a 480-sample inference hop
+// straddles a graph cycle. Count elapsed graph samples after the first hop.
+// At most one partial hop can be waiting in the capture queue. Only consume
+// samples actually delivered, using a short silent prefix in the first buffer.
+struct Playout {
+    size_t startup = 0;
+    bool playing = false;
+    bool recovery = false;
+    int underruns = 0;
+
+    void reset() {
+        startup = 0;
+        playing = recovery = false;
+    }
+
+    size_t prefix(size_t queued, size_t frames) {
+        if (playing) return 0;
+        if (!queued || !frames) return frames;
+        if (recovery) {
+            // A slow worker gets the original full-quantum startup buffer.
+            playing = queued >= std::min(frames + frame_size, queue_capacity);
+            return playing ? 0 : frames;
+        }
+        constexpr size_t reserve = frame_size + 96; // hop plus 2 ms of scheduling margin
+        size_t elapsed = std::clamp(startup, queued, queued + frame_size - 1);
+        startup = elapsed + frames;
+        if (elapsed <= reserve) return frames;
+        size_t available = std::min(queued, elapsed - reserve);
+        playing = true;
+        return frames - std::min(frames, available);
+    }
+};
+
+size_t play_chunk(Queue& queue, Playout& state, spa_data& plane, uint64_t requested) {
     if (!plane.data || !plane.chunk) return 0;
     size_t capacity = plane.maxsize / sizeof(float);
     size_t frames = requested ? std::min<uint64_t>(requested, capacity) : capacity;
-    // Warm up one inference frame plus the graph quantum to cover scheduling
-    // jitter. A consumer reconnects to new samples after an idle period.
-    if (!primed) primed = queue.size() >= std::min(frames + frame_size, queue_capacity);
+    size_t prefix = state.prefix(queue.size(), frames);
     auto* destination = static_cast<float*>(plane.data);
-    size_t filled = primed ? queue.pop(destination, frames) : 0;
-    std::fill_n(destination + filled, frames - filled, 0.0f);
-    if (filled < frames) primed = false;
+    std::fill_n(destination, prefix, 0.0f);
+    size_t filled = queue.pop(destination + prefix, frames - prefix);
+    if (prefix + filled < frames) {
+        std::fill(destination + prefix + filled, destination + frames, 0.0f);
+        state.playing = false;
+        state.recovery = true;
+        ++state.underruns;
+    }
     plane.chunk->offset = 0;
     plane.chunk->stride = sizeof(float);
     plane.chunk->size = frames * sizeof(float);
@@ -113,11 +150,11 @@ size_t play_chunk(Queue& queue, bool& primed, spa_data& plane, uint64_t requeste
 struct AudioOutput {
     pw_stream* stream = nullptr;
     Queue queue;
-    bool primed = false;
+    Playout state;
 
     void reset() {
         queue.clear();
-        primed = false;
+        state.reset();
     }
     void push(const float* samples) {
         if (stream && pw_stream_get_state(stream, nullptr) == PW_STREAM_STATE_STREAMING)
@@ -127,7 +164,7 @@ struct AudioOutput {
         auto* buf = pw_stream_dequeue_buffer(stream);
         if (!buf) return;
         if (buf->buffer->n_datas)
-            buf->size = play_chunk(queue, primed, buf->buffer->datas[0], buf->requested);
+            buf->size = play_chunk(queue, state, buf->buffer->datas[0], buf->requested);
         pw_stream_queue_buffer(stream, buf);
     }
 };
@@ -144,6 +181,7 @@ public:
     ~Connection() {
         if (started) pw_thread_loop_stop(loop);
         close_monitor();
+        close_reference();
         spa_hook_remove(&capture_hook);
         spa_hook_remove(&output_hook);
         spa_hook_remove(&registry_hook);
@@ -234,7 +272,24 @@ public:
         return pw_stream_get_state(capture, nullptr) == PW_STREAM_STATE_STREAMING &&
                pw_stream_get_state(output.stream, nullptr) >= PW_STREAM_STATE_PAUSED && input_received;
     }
+    int underruns() const { return output.state.underruns; }
     Queue captured;
+    // Both captures receive each graph cycle together, so the newest speaker
+    // sample lines up with the newest microphone sample.
+    bool take_frame(float* input, float* playback) {
+        if (!reference) {
+            captured.pop(input, frame_size);
+            return false;
+        }
+        size_t pending = captured.size();
+        if (played.size() > pending) played.discard(played.size() - pending);
+        size_t missing = std::min(frame_size, pending - played.size());
+        std::fill_n(playback, missing, 0.0f);
+        size_t filled = missing + played.pop(playback + missing, frame_size - missing);
+        std::fill(playback + filled, playback + frame_size, 0.0f);
+        captured.pop(input, frame_size);
+        return reference && pw_stream_get_state(reference, nullptr) == PW_STREAM_STATE_STREAMING;
+    }
     void submit(const float* samples) {
         output.push(samples);
         monitor.push(samples);
@@ -279,7 +334,45 @@ public:
         return std::nullopt;
     }
 
+    void update_reference(bool wanted) {
+        // Listening plays the filtered voice on the default output. Learning that
+        // as echo would cancel the speaker, so the filter holds until it ends.
+        if (!wanted || monitor.stream) {
+            close_reference();
+            return;
+        }
+        if (reference) {
+            auto state = pw_stream_get_state(reference, nullptr);
+            if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) {
+                close_reference();
+                reference_retry = Clock::now() + std::chrono::seconds(2);
+            }
+            return;
+        }
+        if (Clock::now() < reference_retry) return;
+        // Follow the default output, and stay passive so an idle sink can suspend.
+        auto* props = pw_properties_new(
+            PW_KEY_NODE_NAME, "vocum.echo-reference", PW_KEY_MEDIA_NAME, "Vocum echo reference",
+            PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Capture",
+            PW_KEY_STREAM_CAPTURE_SINK, "true", PW_KEY_NODE_PASSIVE, "true",
+            PW_KEY_NODE_GROUP, "vocum.processing", PW_KEY_NODE_LATENCY, "480/48000", nullptr);
+        try {
+            add_stream(reference, reference_hook, reference_events, "Vocum echo reference", props,
+                       PW_DIRECTION_INPUT, PW_STREAM_FLAG_AUTOCONNECT);
+        } catch (const std::runtime_error&) {
+            close_reference();
+            reference_retry = Clock::now() + std::chrono::seconds(2);
+        }
+    }
+
 private:
+    void close_reference() {
+        played.clear();
+        if (!reference) return;
+        spa_hook_remove(&reference_hook);
+        pw_stream_destroy(reference);
+        reference = nullptr;
+    }
     void close_monitor() {
         if (!monitor.stream) return;
         spa_hook_remove(&monitor_hook);
@@ -364,6 +457,18 @@ private:
         }
         pw_stream_queue_buffer(s.capture, buf);
     }
+    static void reference_state_changed(void* data, pw_stream_state, pw_stream_state state, const char*) {
+        auto& s = *static_cast<Connection*>(data);
+        if (state != PW_STREAM_STATE_STREAMING) s.played.clear();
+        s.notify();
+    }
+    static void receive_playback(void* data) {
+        auto& s = *static_cast<Connection*>(data);
+        auto* buf = pw_stream_dequeue_buffer(s.reference);
+        if (!buf) return;
+        if (buf->buffer->n_datas) capture_chunk(s.played, buf->buffer->datas[0]);
+        pw_stream_queue_buffer(s.reference, buf);
+    }
     static void publish(void* data) {
         static_cast<Connection*>(data)->output.publish();
     }
@@ -376,16 +481,18 @@ private:
     pw_core* core = nullptr;
     pw_registry* registry = nullptr;
     pw_stream* capture = nullptr;
+    pw_stream* reference = nullptr;
+    Queue played;
     AudioOutput output, monitor;
-    spa_hook core_hook{}, registry_hook{}, capture_hook{}, output_hook{}, monitor_hook{};
+    spa_hook core_hook{}, registry_hook{}, capture_hook{}, output_hook{}, monitor_hook{}, reference_hook{};
     int sync_seq = 0;
     bool started = false, synced = false, input_received = false, monitor_announced = false;
-    Clock::time_point monitor_wait_start;
+    Clock::time_point monitor_wait_start, reference_retry;
     uint32_t target_id = PW_ID_ANY;
     std::string error;
     static const pw_core_events core_events;
     static const pw_registry_events registry_events;
-    static const pw_stream_events capture_events, output_events, monitor_events;
+    static const pw_stream_events capture_events, output_events, monitor_events, reference_events;
 };
 
 const pw_core_events Connection::core_events = [] {
@@ -403,6 +510,9 @@ const pw_stream_events Connection::output_events = [] {
 const pw_stream_events Connection::monitor_events = [] {
     pw_stream_events e{}; e.version = PW_VERSION_STREAM_EVENTS; e.state_changed = monitor_state_changed; e.process = play_monitor; return e;
 }();
+const pw_stream_events Connection::reference_events = [] {
+    pw_stream_events e{}; e.version = PW_VERSION_STREAM_EVENTS; e.state_changed = reference_state_changed; e.process = receive_playback; return e;
+}();
 
 } // namespace
 
@@ -417,18 +527,19 @@ std::vector<InputDevice> list_inputs() {
     return result;
 }
 
-void run_audio(const std::string& input_id, const std::function<void(const float*, float*)>& process,
-               const std::function<void()>& ready, const std::atomic_bool& stop, MonitorControl& monitor) {
+int run_audio(const std::string& input_id, const std::function<void(const float*, const float*, float*)>& process,
+               const std::function<void()>& ready, const std::atomic_bool& stop, MonitorControl& monitor,
+               bool cancel_echo) {
     Connection session;
     session.open();
     std::unique_lock guard(session);
     session.sync();
-    if (stop.load()) return;
+    if (stop.load()) return 0;
     session.connect_audio(input_id);
     auto deadline = Clock::now() + std::chrono::seconds(5);
     while (!session.initialized_audio()) {
         session.raise_error();
-        if (stop.load()) return;
+        if (stop.load()) return 0;
         if (Clock::now() >= deadline)
             throw std::runtime_error("The microphone did not start. Check the selected device and WirePlumber.");
         session.wait();
@@ -437,7 +548,7 @@ void run_audio(const std::string& input_id, const std::function<void(const float
     ready();
     guard.lock();
 
-    std::array<float, frame_size> input{}, output{};
+    std::array<float, frame_size> input{}, playback{}, output{};
     while (!stop.load()) {
         session.raise_error();
         if (auto update = session.update_monitor(monitor.pending.exchange(MonitorControl::Request::None))) {
@@ -445,18 +556,20 @@ void run_audio(const std::string& input_id, const std::function<void(const float
             monitor.changed(update->enabled, update->error);
             guard.lock();
         }
+        session.update_reference(cancel_echo);
         if (session.captured.size() < frame_size) {
             if (Clock::now() - session.last_input > std::chrono::seconds(5))
                 throw std::runtime_error("The selected microphone stopped sending audio.");
             session.wait();
             continue;
         }
-        session.captured.pop(input.data(), frame_size);
+        bool echo = session.take_frame(input.data(), playback.data());
         guard.unlock();
-        process(input.data(), output.data());
+        process(input.data(), echo ? playback.data() : nullptr, output.data());
         guard.lock();
         session.submit(output.data());
     }
+    return session.underruns();
 }
 
 } // namespace vocum

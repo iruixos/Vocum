@@ -1,4 +1,6 @@
-# Vocum spectral mask model
+# Vocum Classic spectral mask model
+
+These notes describe the 1.2.4 filter available under **Classic**. See [Temporal](TEMPORAL.md) for the beta default.
 
 Vocum processes local mono speech at 48 kHz. Each 480-sample hop advances a 960-sample sine window by 10 ms. GStreamer FFT produces 481 frequency bins. The speech mask is estimated by a shared 32 → 32 → 16 → 1 network with 1,601 learned parameters. CUDA processes all bins in one kernel launch. Startup checks 481 predictions against the CPU calculation. Live inference requires an NVIDIA GPU.
 

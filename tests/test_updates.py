@@ -265,14 +265,16 @@ class ReleaseTests(unittest.TestCase):
         item, raw, signature = self.release()
         for last in (signature, b'x' * 64):
             with patch('releases.metadata', side_effect=[raw, b'x' * 64, raw, last]) as get, \
-                 patch('time.sleep') as backoff:
+                 patch.object(releases, 'time', wraps=time) as clock:
+                # Keep subprocess timeout polling on the real clock.
+                clock.sleep = MagicMock()
                 if last == signature:
                     self.assertEqual(releases.latest(self.key, self.edition)[0], item)
                 else:
                     with self.assertRaisesRegex(UpdateError, 'signature'):
                         releases.latest(self.key, self.edition)
                 self.assertEqual(get.call_count, 4)
-                backoff.assert_called_once()
+                clock.sleep.assert_called_once_with(1)
 
     def test_reject_damaged_or_excess_data(self):
         item, _, _ = self.release()

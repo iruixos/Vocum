@@ -59,7 +59,7 @@ fi
 
     def test_terminal_never_opens_dialog(self):
         self.write_tool("kdialog", 'echo "Unexpected dialog"')
-        for arg in ("--version", "--check", "--list-inputs", "--help"):
+        for arg in ("--version", "--check", "--check-classic", "--list-inputs", "--help"):
             result = self.launch(arg)
             self.assertEqual(result.stdout, "")
             self.assertIn("Qt 6.12", result.stderr)
@@ -101,7 +101,7 @@ fi
         (updates / "supervisor.py").write_text("raise SystemExit(77)")
         self.env["APPIMAGE"] = str(self.root / "demo.AppImage")
         self.assertEqual(self.launch("--update-info", status=0).stdout, '{"app":"Vocum"}\n')
-        for arg in ("--version", "--check", "--list-inputs", "--help"):
+        for arg in ("--version", "--check", "--check-classic", "--list-inputs", "--help"):
             self.launch(arg, status=0, ERROR="")
 
     def test_gui_and_login_use_supervisor(self):

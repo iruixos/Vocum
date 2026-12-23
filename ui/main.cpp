@@ -167,7 +167,7 @@ public:
         // Capture the desktop typeface for the shared brand title before theming the controls.
         banner_ = new vocum::BrandHeader(theme_, this);
         vocum::applyTheme(theme_);
-        setWindowTitle("Vocum");
+        setWindowTitle("Vocum Beta");
         setWindowIcon(icon);
         auto *shell = new QVBoxLayout(this);
         shell->setContentsMargins(0, 0, 0, 0);
@@ -188,7 +188,7 @@ public:
         shell->addWidget(scroll, 1);
 
         auto *filterState = new QHBoxLayout;
-        filterState->addWidget(label("CUDA microphone filter", "subtitle"));
+        filterState->addWidget(label("CUDA microphone filter · Beta 1", "subtitle"));
         filterState->addStretch();
         badge_ = label("Standby", "badge");
         filterState->addWidget(badge_, 0, Qt::AlignVCenter);
@@ -215,6 +215,21 @@ public:
         settingsLayout->addLayout(inputs);
         settingsLayout->addSpacing(3);
         settingsLayout->addWidget(rule());
+        auto *modelLine = new QHBoxLayout;
+        auto *modelLabel = label("Noise filter", "field");
+        model_ = new QComboBox;
+        model_->setAccessibleName("Noise filter");
+        model_->setObjectName("noiseFilter");
+        model_->addItem("Temporal", "temporal");
+        model_->addItem("Classic · 1.2.4", "classic");
+        model_->setToolTip("Temporal learns from recent sound. Classic uses the 1.2.4 model. "
+                           "Stop filtering to change models.");
+        model_->setCurrentIndex(settings_.value("model").toString() == "classic" ? 1 : 0);
+        modelLabel->setBuddy(model_);
+        modelLine->addWidget(modelLabel);
+        modelLine->addStretch();
+        modelLine->addWidget(model_);
+        settingsLayout->addLayout(modelLine);
         auto *strengthLine = new QHBoxLayout;
         auto *strengthLabel = label("Noise suppression", "field");
         strengthLine->addWidget(strengthLabel);
@@ -229,6 +244,17 @@ public:
         strength_->setValue(settings_.value("strength", 85).toInt());
         strengthLabel->setBuddy(strength_);
         settingsLayout->addWidget(strength_);
+        auto *echoLine = new QHBoxLayout;
+        echo_ = new QCheckBox("Cancel speaker echo");
+        echo_->setObjectName("echoCancellation");
+        echo_->setChecked(settings_.value("cancelEcho", false).toString() == "true");
+        echo_->setToolTip("Use desktop playback locally to remove speaker sound picked up by the "
+                          "microphone. Pauses while listening. Stop filtering to change this option.");
+        echoLine->addWidget(echo_);
+        echoLine->addStretch();
+        echoState_ = label("Uses desktop playback", "muted");
+        echoLine->addWidget(echoState_);
+        settingsLayout->addLayout(echoLine);
         auto *listenLine = new QHBoxLayout;
         monitor_ = new QCheckBox("Listen to filtered microphone");
         monitor_->setObjectName("monitorOutput");
@@ -349,6 +375,12 @@ public:
             cancelLoginStart();
             if (mode_ == Mode::Idle) startFilter(); else stopFilter();
         });
+        connect(model_, &QComboBox::currentIndexChanged, this, [this] {
+            settings_.setValue("model", model_->currentData());
+        });
+        connect(echo_, &QCheckBox::toggled, this, [this](bool enabled) {
+            settings_.setValue("cancelEcho", enabled);
+        });
         connect(strength_, &QSlider::valueChanged, this, [this](int value) {
             updatePercentage();
             settings_.setValue("strength", value);
@@ -372,7 +404,7 @@ public:
         if (loginPending_) loginWait_.start();
         discover();
         setMinimumSize(body->minimumSizeHint().width() + style()->pixelMetric(QStyle::PM_ScrollBarExtent), 350);
-        resize(550, std::min(760, screen()->availableGeometry().height() - 48));
+        resize(550, std::min(840, screen()->availableGeometry().height() - 48));
     }
 
     bool hasTray() const { return tray_ != nullptr; }
@@ -424,11 +456,11 @@ private:
         if (!QSystemTrayIcon::isSystemTrayAvailable()) return;
         tray_ = new QSystemTrayIcon(vocum::trayIcon(theme_, windowIcon()), this);
         auto *menu = new QMenu(this);
-        menu->addAction("Open Vocum", this, [this] { showPanel(); });
+        menu->addAction("Open Vocum Beta", this, [this] { showPanel(); });
         menu->addAction("Updates…", this, [this] { showPanel(); updates_->open(); });
         trayStop_ = menu->addAction("Stop filtering", this, [this] { stopFilter(); });
         menu->addSeparator();
-        menu->addAction("Quit Vocum", this, [this] {
+        menu->addAction("Quit Vocum Beta", this, [this] {
             if (mode_ == Mode::Idle) qApp->quit();
             else { quitAfterStop_ = true; stopFilter(); }
         });
@@ -576,8 +608,11 @@ private:
         gpu_.clear();
         mode_ = Mode::Starting;
         renderState();
-        worker_.start(enginePath(), {"--input", input_->currentData().toString(),
-                                     "--strength", QString::number(strength_->value())});
+        QStringList args{"--input", input_->currentData().toString(),
+                         "--strength", QString::number(strength_->value()),
+                         "--model", model_->currentData().toString()};
+        if (echo_->isChecked()) args.append("--echo");
+        worker_.start(enginePath(), args);
     }
 
     void command(const QJsonObject &object) {
@@ -612,12 +647,27 @@ private:
                 monitorMessage_ = evt.value("message").toString();
                 renderState();
             } else if (type == "levels" && mode_ == Mode::Running) {
+                const bool playback = evt.value("playback").toBool();
+                if (playback != playbackConnected_) {
+                    playbackConnected_ = playback;
+                    updateEchoState();
+                }
                 meters_->setLevels(evt.value("input").toDouble(), evt.value("output").toDouble());
             }
         }
     }
 
+    void updateEchoState() {
+        if (mode_ != Mode::Running || !echo_->isChecked())
+            echoState_->setText("Uses desktop playback");
+        else if (monitor_->isChecked())
+            echoState_->setText("Paused while listening");
+        else
+            echoState_->setText(playbackConnected_ ? "Playback connected" : "Waiting for playback");
+    }
+
     void endSession() {
+        playbackConnected_ = false;
         stopTimer_.stop();
         mode_ = Mode::Idle;
         monitor_->setChecked(false);
@@ -636,6 +686,9 @@ private:
         login_->setEnabled(!scanning_ && !loginChangePending_);
         input_->setEnabled(idle && !scanning_ && input_->count() > 0);
         refresh_->setEnabled(idle && !scanning_);
+        model_->setEnabled(idle);
+        echo_->setEnabled(idle);
+        updateEchoState();
         strength_->setEnabled(idle || mode_ == Mode::Running);
         monitor_->setEnabled(mode_ == Mode::Running && !monitorPending_);
         start_->setEnabled(mode_ != Mode::Stopping && (!idle || (input_->currentIndex() >= 0 && !scanning_)));
@@ -673,7 +726,7 @@ private:
         setStyleFlag(status_, "issue", !message.isEmpty());
         start_->setText(button);
         if (tray_) {
-            tray_->setToolTip("Vocum · " + state);
+            tray_->setToolTip("Vocum Beta · " + state);
             trayStop_->setEnabled(active || mode_ == Mode::Starting);
         }
     }
@@ -687,13 +740,15 @@ private:
     }
 
     // Keep the original user settings location independent of release or executable name.
-    QSettings settings_{QStringLiteral("Vocum"), QStringLiteral("Vocum")};
+    QSettings settings_{QStringLiteral("Vocum"), QStringLiteral("VocumBeta")};
     vocum::BrandHeader *banner_;
     vocum::Updates *updates_;
     int updateExit_ = 0;
     vocum::Theme theme_ = vocum::Theme::Dark;
-    QComboBox *input_, *login_;
-    QCheckBox *monitor_;
+    QComboBox *input_, *login_, *model_;
+    QCheckBox *monitor_, *echo_;
+    QLabel *echoState_;
+    bool playbackConnected_ = false;
     QSlider *strength_;
     QLabel *percentage_, *badge_, *status_;
     SignalMeters *meters_;
@@ -723,26 +778,28 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (flag == "--help" || flag == "-h") {
-            std::puts("Usage: vocum [--version | --check | --list-inputs | --login | --login-filter]\n"
+            std::puts("Usage: vocum [--version | --check | --check-classic | --list-inputs | --login | --login-filter]\n"
                       "Run without arguments to open the microphone control panel.\n"
                       "  --version      Print the Vocum version.\n"
-                      "  --check        Check the CUDA audio engine and print diagnostics.\n"
+                      "  --check        Test Temporal on CUDA without using a microphone.\n"
+                      "  --check-classic Test the 1.2.4 noise filter on CUDA.\n"
                       "  --list-inputs  List available microphone inputs as JSON.\n"
                       "  --login        Open the control panel at login.\n"
                       "  --login-filter Start filtering the saved microphone at login.");
             return 0;
         }
-        if (flag == "--check" || flag == "--list-inputs") {
+        if (flag == "--check" || flag == "--check-classic" || flag == "--list-inputs") {
             QCoreApplication app(argc, argv);
             const auto path = QFile::encodeName(enginePath());
-            const char *action = flag == "--check" ? "--check" : "--list";
+            const char *action = flag == "--list-inputs" ? "--list" : flag.constData();
             execl(path.constData(), path.constData(), action, static_cast<char *>(nullptr));
             std::fprintf(stderr, "Could not start %s: %s\n", path.constData(), std::strerror(errno));
             return 1;
         }
     }
     QApplication app(argc, argv);
-    QApplication::setApplicationName("Vocum");
+    QApplication::setApplicationName("VocumBeta");
+    QApplication::setApplicationDisplayName("Vocum Beta");
     QApplication::setApplicationVersion(QStringLiteral(VOCUM_VERSION));
     QApplication::setOrganizationName("Vocum");
     QApplication::setOrganizationDomain("iruixos.com");

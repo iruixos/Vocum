@@ -61,7 +61,48 @@ static Pitch estimatePitch(const std::array<float, windowSize>& frame) {
     return best;
 }
 
-void Spectrum::analyze(const float* input) {
+// This path mirrors training/temporal/model.py. Analyze only the current
+// window and retain one spectrum for phase and level differences.
+void Spectrum::extractTemporal(temporal::Input& data) {
+    for (int band=0, k=0; band<temporal::bands; ++band) {
+        int count = band < 96 ? 1 : band < 128 ? 4 : 8;
+        float energy = 0, dot = 0;
+        for (int j=0; j<count; ++j, ++k) {
+            const auto& [re, im] = coefficients[k];
+            energy += re*re + im*im;
+            float correlation = re*previousReal[k] + im*previousImag[k];
+            dot += (k%2 ? -correlation : correlation);
+            previousReal[k] = re;
+            previousImag[k] = im;
+        }
+        energy /= count;
+        float level = std::log2(energy+1.e-9f);
+        data[band] = (level+5.f)/9.f;
+        data[band+160] = started ? std::clamp((level-oldLevel[band])*.125f,-2.f,2.f) : 0.f;
+        data[band+320] = (dot/count)/std::sqrt(energy*oldEnergy[band]+1.e-12f);
+        oldLevel[band] = level;
+        oldEnergy[band] = energy;
+    }
+    // Time and edge energy in 1.25 ms slices reveal short mechanical impacts.
+    for (int edge=0; edge<2; ++edge) {
+        float sum = 1.e-9f;
+        float* slices = data.data()+480+edge*16;
+        for (int i=0; i<16; ++i) {
+            float power = 0;
+            for (int j=60*i; j<60*i+60; ++j) {
+                float x = edge ? (j ? frame[j]-frame[j-1] : 0.f) : frame[j];
+                power += x*x;
+            }
+            slices[i] = power;
+            sum += power;
+        }
+        for (int i=0; i<16; ++i)
+            slices[i] = .5f*std::log2(1.f+16.f*slices[i]/sum)-.5f;
+    }
+    started = true;
+}
+
+void Spectrum::analyze(const float* input, temporal::Input* recurrent) {
     std::copy(frame.begin()+hop, frame.end(), frame.begin());
     for (int i=0; i<hop; ++i) frame[hop+i] = std::isfinite(input[i]) ? std::clamp(input[i], -2.f, 2.f) : 0.f;
     for (int i=0; i<windowSize; ++i) signal[i] = frame[i]*window[i];
@@ -70,6 +111,7 @@ void Spectrum::analyze(const float* input) {
 #else
     gst_fft_f32_fft(forward, signal.data(), coefficients.data());
 #endif
+    if (recurrent) return extractTemporal(*recurrent);
     const Pitch pitch = estimatePitch(frame);
     Gains level{}, snr{}, meanSnr{};
     float voiceSnr = 0, total = 1e-8f, bass = 1e-8f;
@@ -184,12 +226,17 @@ void Spectrum::analyze(const float* input) {
     started = true;
 }
 
-void Spectrum::reconstruct(const Gains& gains, float strength, float* output) {
+void Spectrum::reconstruct(const Gains& gains, float strength, float* output,
+                           const Gains* echo, bool recurrent) {
     for (int k=0; k<bins; ++k) {
-        // Smooth isolated bins and give voiced decays a short release.
-        float mask = .75f*gains[k] + .125f*(gains[std::max(0,k-1)] + gains[std::min(bins-1,k+1)]);
-        lastMask[k] = std::max(release*lastMask[k], std::clamp(mask, .025f, 1.f));
-        float gain = 1.f + strength*(lastMask[k]-1.f);
+        float mask = gains[k];
+        if (!recurrent) {
+            // The classic filter smooths isolated bins. Temporal learns its own release.
+            mask = .75f*gains[k] + .125f*(gains[std::max(0,k-1)] + gains[std::min(bins-1,k+1)]);
+            mask = lastMask[k] = std::max(release*lastMask[k], std::clamp(mask, .025f, 1.f));
+        }
+        float gain = 1.f + strength*(mask-1.f);
+        if (echo) gain *= (*echo)[k];
         auto &[real, imaginary] = coefficients[k];
         real *= gain;
         imaginary *= gain;

@@ -1,0 +1,248 @@
+"""Measure the virtual mic in a private PipeWire graph with a known mono source.
+
+No desktop session, physical devices, persistent graph settings or real microphones.
+Use the policy-only WirePlumber profile. All children share a private runtime path.
+"""
+
+import argparse
+import contextlib
+import json
+import os
+import selectors
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+
+RATE = 48000
+
+
+def lag(data):
+    direct, filtered = data.T
+    windows = []
+    for start in range(12000, len(data) - 18000, 12000):
+        x = direct[start : start + 12000].astype(float)
+        y = filtered[start : start + 18000].astype(float)
+        if np.std(x) < 0.002:
+            continue
+        # Only the valid offsets of this FFT correlation are free of wraparound.
+        spectrum = np.fft.rfft(y) * np.fft.rfft(x, len(y)).conj()
+        corr = np.fft.irfft(spectrum, len(y))[: len(y) - len(x) + 1]
+        # Normalize before selecting the peak. A louder neighbouring pitch
+        # period can otherwise beat the exact match on a rising syllable.
+        energy = np.concatenate(([0.0], np.cumsum(y * y)))
+        norms = np.sqrt(np.maximum(0, energy[len(x) :] - energy[: -len(x)]))
+        corr /= np.linalg.norm(x) * norms + 1e-10
+        offset = int(np.argmax(corr))
+        if corr[offset] > 0.8:
+            windows.append(offset)
+    if len(windows) < 4:
+        raise ValueError("Too few usable correlation windows")
+    return {
+        "lag_ms": round(float(np.median(windows)) / 48, 3),
+        "samples": windows,
+        "spread_samples": max(windows) - min(windows),
+    }
+
+
+@contextlib.contextmanager
+def child(argv, env, **kwargs):
+    p = subprocess.Popen(argv, env=env, **kwargs)
+    try:
+        yield p
+    finally:
+        if p.poll() is None:
+            p.terminate()
+        try:
+            p.wait(3)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+
+
+def measure(root, source, engine, model, quantum, duration, echo, classic):
+    work = str(root)
+    env = {
+        "HOME": work,
+        "PATH": os.defpath,
+        "XDG_RUNTIME_DIR": work,
+        "PIPEWIRE_RUNTIME_DIR": work,
+        "PIPEWIRE_REMOTE": "pipewire-0",
+        "XDG_CONFIG_HOME": work + "/config",
+        "XDG_DATA_HOME": work + "/data",
+        "XDG_STATE_HOME": work + "/state",
+        "XDG_CACHE_HOME": work + "/cache",
+    }
+
+    def command(*args):
+        return subprocess.check_output(args, env=env, timeout=4, text=True)
+
+    with contextlib.ExitStack() as stack:
+
+        def run(*args, **kwargs):
+            return stack.enter_context(child(args, env, **kwargs))
+
+        server = run("pipewire")
+        for i in range(100):
+            if (root / "pipewire-0").is_socket():
+                break
+            time.sleep(0.02)
+        if not (root / "pipewire-0").is_socket() or server.poll() is not None:
+            raise RuntimeError("Private server failed to start")
+        policy = run("wireplumber", "-p", "policy")
+        time.sleep(0.4)
+        if policy.poll() is not None:
+            raise RuntimeError("Private policy manager failed to start")
+        command("pw-metadata", "-n", "settings", "0", "clock.force-quantum", str(quantum))
+        common = ["--raw", "--rate", str(RATE), "--format", "f32", "--target", "0"]
+        run(
+            "pw-cat",
+            "-p",
+            *common,
+            "--channels",
+            "1",
+            "-P",
+            "{ node.name = vocum.test.generator media.class = Audio/Source node.virtual = true }",
+            "-",
+            stdin=source,
+        )
+        time.sleep(0.25)
+        options = [] if classic else ["--model", model]
+        if echo:
+            # Synthetic default sink. The private graph never connects to real speakers.
+            command(
+                "pw-cli",
+                "create-node",
+                "adapter",
+                "{ factory.name=support.null-audio-sink node.name=vocum.test.sink "
+                "media.class=Audio/Sink object.linger=true audio.position=[ MONO ] }",
+            )
+            options.append("--echo")
+        p = run(
+            str(engine),
+            "--input",
+            "vocum.test.generator",
+            "--strength",
+            "85",
+            *options,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            bufsize=0,
+        )
+        listener = stack.enter_context(selectors.DefaultSelector())
+        listener.register(p.stdout, selectors.EVENT_READ)
+
+        def event(kind, timeout=8):
+            deadline = time.monotonic() + timeout
+            while listener.select(max(deadline - time.monotonic(), 0)):
+                line = p.stdout.readline()
+                if not line:
+                    raise RuntimeError("Engine exited")
+                obj = json.loads(line)
+                if obj.get("event") == "error":
+                    raise RuntimeError(obj["message"])
+                if obj.get("event") == kind:
+                    return obj
+            raise RuntimeError("Missing engine event " + kind)
+
+        event("ready")
+        raw = stack.enter_context((root / "stereo.raw").open("w+b"))
+        recorder = run(
+            "pw-cat",
+            "-r",
+            *common,
+            "--channels",
+            "2",
+            "-P",
+            "{ node.name = vocum.test.recorder }",
+            "-",
+            stdout=raw,
+        )
+        time.sleep(0.25)
+        command("pw-link", "vocum.test.generator:capture_MONO", "vocum.test.recorder:input_FL")
+        command("pw-link", "vocum.microphone:capture_MONO", "vocum.test.recorder:input_FR")
+        time.sleep(duration)
+        recorder.terminate()
+        recorder.wait(3)
+        if echo:
+
+            def reference_present():
+                return "vocum.echo-reference" in command("pw-cli", "list-objects", "Node")
+
+            if not reference_present():
+                raise RuntimeError("Expected desktop reference")
+            for listen in (True, False):
+                p.stdin.write((json.dumps({"monitor": listen}) + "\n").encode())
+                response = event("monitor")
+                time.sleep(0.25)
+                if response["enabled"] != listen or reference_present() == listen:
+                    raise RuntimeError(f"Unexpected monitor or echo state {response}")
+        p.stdin.write(b'{"stop":true}\n')
+        p.wait(4)
+        if p.returncode:
+            raise RuntimeError("Engine did not exit cleanly")
+        remaining = p.stdout.read().decode().splitlines()
+        summary = next((j for j in map(json.loads, remaining) if j.get("event") == "timing"), {})
+        raw.seek(0)
+        return dict(
+            model="stock" if classic else model,
+            quantum=quantum,
+            echo=echo,
+            **lag(np.fromfile(raw, "<f4").reshape(-1, 2)),
+            **summary,
+        )
+
+
+def main():
+    import soundfile as sf
+
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("engine", type=Path)
+    ap.add_argument("speech", type=Path, help="public 48 kHz mono speech clip")
+    ap.add_argument("--duration", type=float, default=3.5)
+    ap.add_argument("--quantum", type=int, nargs="+", default=[128, 256, 512, 1024])
+    ap.add_argument("--model", choices=["temporal", "classic"], default="temporal")
+    ap.add_argument("--echo", action="store_true")
+    ap.add_argument("--stock", action="store_true", help="run the 1.2.4 helper for comparison")
+    args = ap.parse_args()
+    x, rate = sf.read(args.speech)
+    if (
+        x.ndim != 1
+        or rate != RATE
+        or len(x) < RATE
+        or np.std(x) < 1e-6
+        or args.duration < 2
+        or args.duration > 60
+        or (args.stock and args.echo)
+    ):
+        ap.error(
+            "Use a 48 kHz mono clip and a duration of 2 to 60 seconds. Stock has no echo option."
+        )
+    x = x * (0.035 / np.std(x))
+    for q in args.quantum:
+        if q not in (64, 128, 256, 480, 512, 1024, 2048):
+            ap.error("Unexpected graph quantum")
+        with tempfile.TemporaryDirectory(prefix="vocum-private-") as folder:
+            root = Path(folder)
+            with (root / "input.raw").open("w+b") as source:
+                np.tile(x, 1 + int((args.duration + 12) * RATE / len(x))).astype("<f4").tofile(
+                    source
+                )
+                source.seek(0)
+                result = measure(
+                    root,
+                    source,
+                    args.engine.resolve(),
+                    args.model,
+                    q,
+                    args.duration,
+                    args.echo,
+                    args.stock,
+                )
+                print(json.dumps(result), flush=True)
+
+
+if __name__ == "__main__":
+    main()

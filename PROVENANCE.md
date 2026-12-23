@@ -1,6 +1,6 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the model, artwork and software components used in Vocum 1.2.4.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 1.
 
 ## Source comparison for Vocum 1.0.0
 
@@ -15,7 +15,7 @@ The comparison excluded Vocum documentation, third-party notices, the preview sc
 - [NV Broadcast 1.5.4 release](https://github.com/Hkshoonya/nvidia-broadcast-linux/releases/tag/v1.5.4)
 - [NV Broadcast audio implementation](https://github.com/Hkshoonya/nvidia-broadcast-linux/blob/v1.5.4/src/nvbroadcast/audio/effects.py)
 
-## Speech model
+## Classic speech model
 
 Vocum 1.0.0 used a model with 1,089 parameters. For 1.2.0, we trained a new 1,601-parameter model from scratch using speech synthesized by eSpeak NG and procedurally generated noise, including mechanical keyboard sounds and variable-speed appliances.
 
@@ -39,3 +39,15 @@ When distributing Vocum binaries, include the matching source package so recipie
 
 - [Third-party credits and library notices](THIRD-PARTY.md)
 - [FFTW license and copyright](https://www.fftw.org/doc/License-and-Copyright.html)
+
+## Temporal and speaker experiments
+
+The beta includes the [Temporal training recipe and model card](engine/TEMPORAL.md), the exported float32 weights, the CUDA implementation and the CPU reference. The network was initialized and trained here. DeepFilterNet3, DPDFNet, RNNoise and VoxLock served as external comparisons. None of their checkpoints, kernels or runtimes is in the app. The training and evaluation corpora are public. No personal microphone recordings were used. See [model development credits](THIRD-PARTY.md#temporal-training-and-evaluation) for attribution.
+
+The separate speaker experiment learns from distinct example and target utterances. Its offline recipe is included for development. The application neither enrolls speakers nor loads those experimental weights.
+
+## Speaker echo cancellation
+
+The optional echo canceller, its simulated room test and the reference stream in the PipeWire routing are adapted from [Zazen9’s Vocom snapshot](https://github.com/Zazen9/Vocom/tree/916e7f5186a41cd1bceff4c41f3bf9095e9bd456), in particular [the echo change](https://github.com/Zazen9/Vocom/commit/bb1937d5b). Vocum uses its own name, filter selection and update format. The reference stream is opt-in and pauses during monitoring. The beta drops filter history when the playback reference is lost. The fork’s Rust speech gate and extra output buffer are excluded.
+
+The archive used for the port had SHA-256 0e7d7ee613a2997757d91269e02430830411fe97a638ad15c02c5568bf36a281. Its [MIT notice](https://github.com/Zazen9/Vocom/blob/916e7f5186a41cd1bceff4c41f3bf9095e9bd456/LICENSE) matches the project's [LICENSE](LICENSE).

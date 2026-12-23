@@ -1,0 +1,124 @@
+"""Cross-check the pre-release label, source manifest and model payload."""
+
+import hashlib
+import re
+import struct
+import subprocess
+import sys
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+SOURCE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SOURCE / "packaging"))
+from vocum_build import VERSION, changes, release_tag
+
+sys.path.pop(0)
+
+
+class Beta(unittest.TestCase):
+    def test_delay_during_rising_volume(self):
+        import numpy as np
+
+        if __package__:
+            from .graph import lag
+        else:
+            from graph import lag
+
+        samples = np.arange(96000)
+        tone = 0.12 * np.sin(2 * np.pi * samples / 241)
+        noise = np.random.default_rng(1).normal(0, 0.002, len(samples))
+        direct = (tone + noise) * (0.05 + samples / len(samples))
+        for delay in (0, 1344, 2528, 6000):
+            with self.subTest(delay=delay):
+                delayed = np.pad(direct, (delay, 0))[: len(direct)]
+                data = np.column_stack((direct, delayed)).astype("f")
+                result = lag(data)
+                self.assertEqual(result["samples"], [delay] * 6)
+                self.assertEqual(result["spread_samples"], 0)
+                self.assertEqual(result["lag_ms"], round(delay / 48, 3))
+        with self.assertRaisesRegex(ValueError, "Too few"):
+            lag(np.zeros_like(data))
+
+    def test_versions(self):
+        self.assertEqual("beta-1.3.0-1", release_tag("1.3.0beta1"))
+        self.assertEqual("beta-1.3.0-10", release_tag("1.3.0beta10"))
+        self.assertEqual("beta-1.3.0-1-r2", release_tag("1.3.0beta1", 2))
+        self.assertEqual("release-1.2.4", release_tag("1.2.4"))
+        self.assertEqual("release-1.2.4-r2", release_tag("1.2.4", 2))
+        spec = (SOURCE / "packaging/rpm/vocum.spec").read_text()
+        self.assertEqual(re.search(r"^Version:\s+(\S+)", spec, re.MULTILINE)[1], VERSION)
+        info = ET.parse(SOURCE / "packaging/flatpak/com.iruixos.Vocum.metainfo.xml")
+        release = info.find("./releases/release")
+        self.assertEqual(release.attrib["version"], VERSION)
+        if "beta" in VERSION:
+            self.assertEqual(release.attrib["type"], "development")
+        self.assertTrue(changes().strip())
+        self.assertNotIn(b"## Testing", changes())
+
+    def test_source_inventory(self):
+        files = subprocess.check_output(
+            ["bash", "packaging/source.sh", "--list"], text=True, cwd=SOURCE
+        ).splitlines()
+        self.assertEqual(len(files), len(set(files)))
+        for path in (
+            "engine/temporal.f32",
+            "engine/temporal.cu",
+            "engine/temporal_ptx.hpp",
+            "engine/training/temporal/fit.py",
+            "engine/training/speaker/study.py",
+            "resources/KAD-COPYING",
+            "tests/graph.py",
+            "tests/panel.cpp",
+            "resources/preview-beta.png",
+            f"RELEASE_NOTES_{VERSION}.md",
+        ):
+            self.assertIn(path, files)
+        self.assertEqual([p for p in files if p.endswith(".pem")], ["packaging/updater/public.pem"])
+        self.assertFalse(
+            any(p.endswith((".wav", ".npy", ".npz", ".pt", ".flac", ".AppImage")) for p in files)
+        )
+
+    def test_model(self):
+        data = (SOURCE / "engine/temporal.f32").read_bytes()
+        expected = (SOURCE / "engine/temporal.sha256").read_text().split()
+        self.assertEqual(expected, [hashlib.sha256(data).hexdigest(), "engine/temporal.f32"])
+        self.assertEqual(len(data), 2094112 * 4)
+        self.assertTrue(
+            all((word & 0x7F800000) != 0x7F800000 for (word,) in struct.iter_unpack("<I", data))
+        )
+
+    def test_reject_unverified_library_bundle(self):
+        import tempfile
+
+        sys.path[:0] = [str(SOURCE / "packaging"), str(SOURCE / "packaging/appimage")]
+        try:
+            from v3 import stage
+        finally:
+            del sys.path[:2]
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            with self.assertRaisesRegex(SystemExit, "Expected Vocum-1.2.4"):
+                stage(SOURCE / "PKGBUILD", work, work / "app")
+            self.assertFalse((work / "v3").exists())
+
+    def test_speaker_split(self):
+        folder = SOURCE / "engine/training/temporal"
+
+        def ids(key):
+            return [
+                int(line.split()[1][1:4])
+                for line in (folder / (key + ".sha256")).read_text().splitlines()
+            ]
+
+        test = ids("holdout")
+        dev = ids("development")
+        self.assertEqual(len(test), 64)
+        self.assertEqual(set(test), set(range(225, 233)))
+        self.assertFalse(set(dev).intersection(test))
+        self.assertEqual(sum(i > 240 for i in dev), 3793)
+        self.assertEqual(sum(232 < i <= 240 for i in dev), 272)
+
+
+if __name__ == "__main__":
+    unittest.main()

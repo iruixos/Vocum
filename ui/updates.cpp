@@ -76,7 +76,7 @@ Updates::Updates(QWidget *panel, QSettings &settings, Theme theme, std::function
       installed_(QCoreApplication::applicationVersion()) {
     button_->setTheme(theme);
     panel->installEventFilter(this);
-    dialog_->automatic->setChecked(settings_.value(automaticKey, true).toBool());
+    dialog_->automatic->setChecked(settings_.value(automaticKey, false).toBool());
     // Only an explicit opt-in may enable previews, including after a malformed settings edit.
     dialog_->previews->setChecked(settings_.value(previewKey, false).toString() == "true");
     const auto saved = settings_.value(intervalKey, 6).toString();

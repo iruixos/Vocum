@@ -1,0 +1,80 @@
+// Exercise the actual callback code without connecting to a sound server.
+#include "../audio/routing.cpp"
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+
+using namespace vocum;
+
+void require(bool ok, const char* reason) {
+    if (!ok) {
+        std::fprintf(stderr, "Playout failed: %s\n", reason);
+        std::exit(1);
+    }
+}
+
+struct Sink {
+    Queue q;
+    Playout state;
+    std::vector<float> out;
+    spa_chunk chunk{};
+    spa_data data{};
+    size_t produced = 0, consumed = 0;
+
+    void submit(size_t count) {
+        while (count--) {
+            std::array<float, frame_size> in;
+            for (float& v: in) v = ++produced;
+            q.push(in.data(), in.size());
+        }
+    }
+    void play(size_t period) {
+        out.resize(period);
+        data.chunk = &chunk;
+        data.data = out.data();
+        data.maxsize = out.size() * sizeof(float);
+        require(play_chunk(q, state, data, period) == period, "wrong callback size");
+        require(chunk.size == period*sizeof(float), "wrong SPA byte count");
+        bool any = false;
+        for (float v: out) {
+            if (v != 0) {
+                require(v == ++consumed, "output reordered, skipped or duplicated");
+                any = true;
+            }
+        }
+        require(bool(chunk.flags & SPA_CHUNK_FLAG_EMPTY) == !any, "wrong SPA empty flag");
+    }
+};
+
+int main() {
+    for (size_t period: {64, 96, 128, 192, 240, 256, 320, 441, 480, 512, 960, 1024, 2048, 4096}) {
+        for (size_t offset = 0; offset < frame_size; offset += 13) {
+            Sink s;
+            size_t residual = offset;
+            for (int block = 0; block < 140; ++block) {
+                residual += period;
+                s.submit(residual / frame_size);
+                residual %= frame_size;
+                auto before = s.consumed;
+                s.play(period);
+                if (before) require(s.consumed == before + period, "unexpected gap");
+                require(!s.state.underruns, "startup underrun");
+            }
+            require(s.consumed > 120 * period, "startup too long");
+        }
+    }
+    Sink s;
+    s.submit(2);
+    s.play(256);
+    for (int i = 0; i < 5; ++i) s.play(256);
+    require(s.state.underruns == 1 && s.state.recovery, "starvation should re-prime once");
+    s.submit(1);
+    s.play(256);
+    require(!s.state.playing, "recovery buffer too short");
+    s.submit(1);
+    s.play(256);
+    require(s.state.playing && s.state.underruns == 1, "failed to restart");
+    s.state.reset();
+    require(!s.state.recovery && !s.state.playing && !s.state.startup, "stale connection state");
+    std::puts("PASS 14 graph periods, 37 alignments, continuous samples, underrun recovery and reset");
+}

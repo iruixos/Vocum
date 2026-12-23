@@ -90,11 +90,13 @@ def check_baseline_isa(binary):
 
 
 def build(args):
+    if args.system_libs and args.v3_libraries:
+        raise SystemExit("Use --v3-libraries only for bundled builds")
     order(VERSION, args.revision)
     changes()  # Fail early if the matching update notes are missing.
     runtime = args.runtime.resolve()
     digest_field(runtime)  # Reject invalid runtimes before executing them.
-    if args.system_libs:
+    if args.system_libs or args.v3_libraries:
         check_baseline_isa(runtime)
     target_dir = args.output_dir.resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -115,24 +117,28 @@ def build(args):
             (appdir / name).symlink_to(target)
         prefix = appdir / "usr"
         helper = prefix / "lib/vocum/vocum-engine"
-        if args.system_libs:
+        if args.system_libs or args.v3_libraries:
             from audit_isa import check_baseline_code
 
             for binary in (prefix / "bin/vocum", helper):
                 check_baseline_isa(binary)
                 instructions = check_baseline_code(binary)
                 print(f"Verified x86-64 baseline code in {binary.name} ({instructions} instructions).", flush=True)
+        if args.system_libs:
             architecture = "x86_64-system-libs"
             cpu_note = ("Vocum CPU target: x86-64 baseline\n"
                         "Library provider: host Qt, KDE, GStreamer and PipeWire")
         else:
             (prefix / "bin/qt.conf").write_text("[Paths]\nPrefix=..\nPlugins=lib/qt6/plugins\n")
-            inputs = bundle_libraries(prefix)
+            if args.v3_libraries:
+                from v3 import stage
+                baseline = stage(args.v3_libraries, work, prefix)
+            else:
+                baseline = write_notices(prefix, bundle_libraries(prefix))
             # Restrict the private PipeWire plugin paths to the audio helper. A browser
             # opened from Vocum then inherits the desktop's normal audio environment.
             helper.rename(helper.with_suffix(".bin"))
             copy(HERE / "vocum-engine", helper)
-            baseline = write_notices(prefix, inputs)
             architecture = "x86_64" + (f"-v{baseline}" if baseline > 1 else "")
             cpu_note = f"Maximum x86-64 package architecture level: v{baseline}"
         write_runtime_notice(prefix / "share/licenses", runtime, args.runtime_licenses)
@@ -192,6 +198,8 @@ if __name__ == "__main__":
                         help="runtime component notices (defaults to those for fedfad5)")
     parser.add_argument("--output-dir", type=Path, default=PROJECT)
     parser.add_argument("--revision", type=int, default=1, help="packaging revision, starting at 1 per version")
+    parser.add_argument("--v3-libraries", type=Path,
+                        help="reuse the pinned libraries of Vocum-1.2.4-x86_64-v3.AppImage")
     parser.add_argument("--system-libs", action="store_true",
                         help="package baseline x86-64 Vocum executables that use the host's Qt, KDE and audio libraries")
     build(parser.parse_args())

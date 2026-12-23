@@ -22,8 +22,20 @@ The system-libs AppImage uses the host’s Qt, KDE and audio libraries. The bund
 
 For redistribution, use the inventory to identify the matching upstream sources, distribution patches and build instructions for bundled libraries and make the required corresponding source available with the binaries. The Vocum source archive contains Vocum’s code and packaging scripts. [Arch package sources](https://gitlab.archlinux.org/archlinux/packaging/packages) · [CachyOS package sources](https://github.com/CachyOS/CachyOS-PKGBUILDS)
 
-## Model development
+## Classic model development
 
 The offline trainer can use FFTW to reproduce the historical training run. FFTW is GPL-2.0-or-later. A binary built and distributed with the FFTW backend must satisfy its applicable terms, including the corresponding-source obligations when distributed under the GPL. The separate BSD notice for the FFTW header is included in `FFTW-header-COPYING`. The released audio helper uses GStreamer FFT. [FFTW license and copyright](https://www.fftw.org/doc/License-and-Copyright.html)
 
 NumPy, eSpeak NG, FFTW, Clang and FFmpeg are development tools obtained separately. The model notes list the training and evaluation inputs. Both packages contain the trained weights and compiled kernel within the Vocum engine.
+
+## Temporal training and evaluation
+
+- [CSTR VCTK Corpus 0.92](https://doi.org/10.7488/ds/2645), Junichi Yamagishi, Christophe Veaux and Kirsten MacDonald, University of Edinburgh. Speech © 2019 Junichi Yamagishi, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). We selected mic1 recordings, cut and normalized segments, simulated different microphone responses and mixed noise or second voices.
+- [Mechanical keyboard recordings from KAD](https://github.com/spatam/kad/tree/5d8bb4b3bfa217be3cf6253609814885fbc3a528), © 2025 spatam, [MIT notice](resources/KAD-COPYING). We extracted individual impacts, varied their level and timing and assembled training mixtures.
+- [Audio dataset of keyboard keystrokes, version 4](https://doi.org/10.5281/zenodo.15148876), Pedro Pinto, Diogo Rafael Gonçalves Rodrigues and Gonçalo da Costa Macedo, Polytechnic Institute of Viana do Castelo, 2025, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). We resampled, normalized, assembled and mixed keyboard examples.
+- [Keyboard Sound Dataset](https://zenodo.org/records/16564409), Yoshiyuki Kobayashi, © 2020 Sony Corporation, MIT. The test split supplies independent keyboard families. The separate listening examples include the original notice with the processed clips.
+- PyTorch, NumPy, SciPy and SoundFile are optional development tools. The desktop filter uses the native libraries listed above. Its model is trained from scratch and embedded in the helper. No dataset files, Python training framework or third-party speech checkpoints are distributed with the desktop binaries.
+
+## Echo cancellation
+
+Thanks to Zazen9 for the [Vocom echo implementation](https://github.com/Zazen9/Vocom/commit/bb1937d5b). The adaptive filter, reference capture and room test are adapted under [MIT](LICENSE). See [provenance](PROVENANCE.md#speaker-echo-cancellation) for the source revision and changes.

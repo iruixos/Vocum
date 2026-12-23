@@ -6,6 +6,13 @@ PROJECT = Path(__file__).resolve().parents[1]
 VERSION, = re.findall(r'^pkgver=([0-9][0-9a-z.-]*)$', (PROJECT / 'PKGBUILD').read_text(), re.M)
 
 
+def release_tag(version, revision=1):
+    """Keep the public tag separate from the comparable package version."""
+    beta = re.fullmatch(r'(\d+\.\d+\.\d+)beta([1-9]\d*)', version)
+    tag = f'beta-{beta[1]}-{beta[2]}' if beta else f'release-{version}'
+    return tag if revision == 1 else f'{tag}-r{revision}'
+
+
 def changes():
     """Only ship the user-facing section in the post-update dialog."""
     notes = (PROJECT / f'RELEASE_NOTES_{VERSION}.md').read_text(encoding='utf-8')

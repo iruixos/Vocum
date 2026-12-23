@@ -1,6 +1,7 @@
 #include "autostart.hpp"
 #include "loginportal.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -13,7 +14,7 @@ namespace vocum {
 namespace {
 QString entryPath() {
     const auto config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
-    return config.isEmpty() ? QString{} : QDir(config).filePath("autostart/vocum-login.desktop");
+    return config.isEmpty() ? QString{} : QDir(config).filePath("autostart/vocum-beta-login.desktop");
 }
 
 QString desktopValue(QString value) {
@@ -81,8 +82,9 @@ static bool writeDesktopEntry(LoginMode mode, QString &error) {
     }
 
     const QString image = qEnvironmentVariable("APPIMAGE");
-    QString executable = "vocum";
-    QString check = "vocum";
+    const auto pathToBinary = QCoreApplication::applicationFilePath();
+    QString executable = quotedExecutable(pathToBinary);
+    QString check = desktopValue(pathToBinary);
     if (!image.isEmpty()) {
         if (!QDir::isAbsolutePath(image)) {
             error = "The AppImage path must be absolute to start Vocum at login.";
@@ -94,7 +96,7 @@ static bool writeDesktopEntry(LoginMode mode, QString &error) {
         if (qgetenv("VOCUM_APPIMAGE_EXTRACTED") == "1")
             executable += " --appimage-extract-and-run";
     }
-    QByteArray contents = "[Desktop Entry]\nType=Application\nName=Vocum\nIcon=vocum\nTerminal=false\n";
+    QByteArray contents = "[Desktop Entry]\nType=Application\nName=Vocum Beta\nIcon=vocum\nTerminal=false\n";
     contents += "TryExec=" + check.toUtf8() + "\nExec=" + executable.toUtf8();
     contents += mode == LoginMode::Filter ? " --login-filter\nX-Vocum-LoginMode=filter\n"
                                           : " --login\nX-Vocum-LoginMode=open\n";

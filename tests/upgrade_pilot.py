@@ -18,10 +18,12 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 PACKER = ROOT / 'packaging/appimage'
 sys.path.insert(0, str(ROOT / "packaging"))
-from vocum_build import VERSION
+from vocum_build import VERSION, release_tag
 sys.path.pop(0)
 prefix, patch = re.match(r'^(\d+\.\d+)\.(\d+)', VERSION).groups()
 FIRST = VERSION
+# A beta follows an older stable build on GitHub's Latest route.
+STABLE = '1.2.4' if 'beta' in VERSION else FIRST
 NEXT, FINAL, BROKEN = (f'{prefix}.{int(patch) + i}' for i in range(1, 4))
 PREVIEW = FINAL + '-rc.1'
 
@@ -88,7 +90,7 @@ def send(**fields):
 if '--list' in sys.argv:
     send(default='test', sources=[dict(id='test', name='Studio microphone')])
 else:
-    assert sys.argv[1:] == ['--input', 'test', '--strength', '71']
+    assert sys.argv[1:] == ['--input', 'test', '--strength', '71', '--model', 'temporal']
     log('start')
     send(event='ready', gpu='Test GPU')
     for line in sys.stdin:
@@ -115,7 +117,7 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, stdout=subprocess.DEVNULL, **kwargs)
 
 
-def prepare(work, runtime, bundled):
+def prepare(work, runtime, bundled, v3_libraries):
     # No test key or test transport ever touches the source or release tree.
     src = work / 'source'
     src.mkdir()
@@ -152,8 +154,9 @@ def prepare(work, runtime, bundled):
     code = ('import build, shutil, sys; from types import SimpleNamespace; from pathlib import Path; '
             'build.pack_appdir=lambda appdir,runtime,target:shutil.copytree(appdir,sys.argv[1],symlinks=True); '
             'build.build(SimpleNamespace(runtime=Path(sys.argv[2]),runtime_licenses=Path("runtime-licenses"),'
-            'revision=1,system_libs=sys.argv[3]=="system",output_dir=Path(sys.argv[1]).parent))')
-    run(sys.executable, '-B', '-c', code, stage, runtime, 'bundled' if bundled else 'system', cwd=appimage)
+            'revision=1,v3_libraries=Path(sys.argv[4]) if sys.argv[4] else None,system_libs=sys.argv[3]=="system",output_dir=Path(sys.argv[1]).parent))')
+    run(sys.executable, '-B', '-c', code, stage, runtime, 'bundled' if bundled else 'system',
+        str(v3_libraries.resolve()) if v3_libraries else '', cwd=appimage)
     engine = stage / 'usr/lib/vocum/vocum-engine'
     engine.write_text(ENGINE)
     engine.chmod(0o755)
@@ -163,7 +166,7 @@ def prepare(work, runtime, bundled):
 def make_release(work, runtime, src, stage, version):
     update = stage / 'usr/updates'
     info = json.loads((update / 'build.json').read_text())
-    info.update(version=version, channel='preview' if version == PREVIEW else 'stable')
+    info.update(version=version, channel='preview' if version == PREVIEW or 'beta' in version else 'stable')
     (update / 'build.json').write_text(json.dumps(info, sort_keys=True, separators=(',', ':')))
     (update / 'changes.md').write_text(
         f'Changes for **{version}**.\n\n' + 'The microphone and strength settings were preserved.\n\n' * 25)
@@ -179,23 +182,23 @@ def make_release(work, runtime, src, stage, version):
     directory = work / ('signed-' + version)
     run(sys.executable, '-B', src / 'sign_updates.py', 'create', '--out', directory,
         '--key', work / 'pilot.pem', '--passphrase-file', work / 'passphrase', output)
-    require(json.loads((directory / 'updates-v1.json').read_text())['tag'] == 'release-' + version, 'label')
-    (directory / 'github-tag').write_text('early-access' if version == PREVIEW else 'release-' + version)
+    require(json.loads((directory / 'updates-v1.json').read_text())['tag'] == release_tag(version), 'label')
+    (directory / 'github-tag').write_text('early-access' if version == PREVIEW else release_tag(version))
     output.rename(directory / output.name)
     return directory / output.name
 def exercise(work, screenshots):
     src = work / 'source'
     stage = work / 'appdir'
-    assets = {v: next((work / ('signed-' + v)).glob('*.AppImage')) for v in (FIRST, NEXT, PREVIEW, FINAL, BROKEN)}
+    assets = {v: next((work / ('signed-' + v)).glob('*.AppImage')) for v in dict.fromkeys((STABLE, FIRST, NEXT, PREVIEW, FINAL, BROKEN))}
     live = work / 'My Vocum – pilot.AppImage'
     shutil.copy2(assets[FIRST], live)
     env = dict(PATH=os.defpath, HOME=str(work), TMPDIR=str(work), QT_QPA_PLATFORM='offscreen',
                XDG_RUNTIME_DIR=str(work), XDG_CONFIG_HOME=str(work / 'config'),
                XDG_DATA_HOME=str(work / 'data'), XDG_CACHE_HOME=str(work / 'cache'),
                DBUS_SESSION_BUS_ADDRESS='disabled:')
-    settings = work / 'config/Vocum/Vocum.conf'
+    settings = work / 'config/Vocum/VocumBeta.conf'
     settings.parent.mkdir(parents=True, exist_ok=True)
-    desktop = work / 'config/autostart/vocum-login.desktop'
+    desktop = work / 'config/autostart/vocum-beta-login.desktop'
     desktop.parent.mkdir(exist_ok=True)
     desktop.write_text(f'[Desktop Entry]\nExec="{live}" --appimage-extract-and-run --login\n')
     desktop_hash = checksum(desktop)
@@ -250,7 +253,7 @@ def exercise(work, screenshots):
     run(sys.executable, '-B', src / 'sign_updates.py', 'verify', '--github',
         '--out', work / 'release', published, env=env)
     (work / 'release').rename(work / 'available')
-    publish(FIRST)
+    publish(STABLE)
     network, audio = scenario('later', FIRST + ' scheduled in tray', FIRST + ' ready Vocum ' + NEXT)
     latest = 'github.com /iruixos/Vocum/releases/latest/download/updates-v1.json\n'
     require(network.count(latest) == 2 and '/download/amended-public-tag/' in network and '.atom' not in network,
@@ -304,14 +307,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runtime', type=Path, required=True)
     parser.add_argument('--bundled', action='store_true')
+    parser.add_argument('--v3-libraries',type=Path)
     parser.add_argument('--screenshots', type=Path)
     args = parser.parse_args()
     require(os.getuid() != 0, 'Run as a regular user')
     runtime = args.runtime.resolve()
     with tempfile.TemporaryDirectory(prefix='vocum-pilot-') as tmp:
         work = Path(tmp).resolve()
-        src, stage = prepare(work, runtime, args.bundled)
-        for version in (FIRST, NEXT, PREVIEW, FINAL, BROKEN):
+        src, stage = prepare(work, runtime, args.bundled, args.v3_libraries)
+        for version in dict.fromkeys((STABLE, FIRST, NEXT, PREVIEW, FINAL, BROKEN)):
             make_release(work, runtime, src, stage, version)
         exercise(work, args.screenshots)
 
