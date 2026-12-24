@@ -74,7 +74,32 @@ class SessionTests(unittest.TestCase):
         self.assertEqual([m['type'] for m in messages], ['hello', 'checking', 'ready', 'quit'])
         self.assertEqual(messages[-1]['id'], self.item.digest)
         self.assertTrue(session.resume)
+        self.assertTrue(messages[-2]['can_resume'])
         self.assertIsNotNone(session.confirmed)
+
+    def test_forward_update_never_resumes_a_different_or_unknown_mic_profile(self):
+        for old, new, allowed in [('1.3.0beta8', '1.3.0', False), ('1.2.3', '1.3.0beta9', False),
+                                  ('1.3.0beta9', '1.3.0-rc.1', False),
+                                  ('1.3.0beta8', '1.3.0beta9', True)]:
+            self.install.current = order(old, 1)
+            early = 'beta' in new or 'rc' in new
+            item = Release(new, 1, 60, self.item.digest, 'test', 'early' if early else None, 'x86_64-v3')
+            self.install.release = self.install.check.return_value = self.install.select.return_value = item
+            for picker in (False, True):
+                self.install.prepare.reset_mock()
+                self.install.selected = Choice(item, early) if picker else None
+                request = dict(type='select' if picker else 'check', id=item.digest, include_prereleases=True)
+                approve = dict(request, type='switch' if picker else 'install', resume=True, legacy_v3=False)
+                session, replies = self.session(self.started, request, approve)
+                self.assertIs(replies[-2]['can_resume'], allowed)
+                self.assertIs(session.resume, allowed)
+                if not allowed:
+                    self.assertEqual(replies[-1], dict(type='error', code='selection'))
+                    self.install.prepare.assert_not_called()
+                    session, replies = self.session(self.started, request, dict(approve, resume=False))
+                    self.assertFalse(session.resume)
+                self.assertEqual(replies[-1]['type'], 'quit')
+                self.install.prepare.assert_called_once()
 
     def test_launch_arguments_and_environment(self):
         image = Path('/home/user/Apps/My Vocum.AppImage')

@@ -7,15 +7,18 @@
 #include <cstdlib>
 
 int main(int argc, char** argv) {
-    const float strength = argc>1 ? std::strtof(argv[1],nullptr) : 1.f;
+    char* end = nullptr;
+    const float strength = argc>1 ? std::strtof(argv[1], &end) : 1.f;
+    if (argc>2 || (end && (*end || end==argv[1])) || !(strength >= 0 && strength <= 1)) return 2;
     vocum::Spectrum spectrum;
     std::array<float,vocum::hop> input,output;
     vocum::Gains masks;
-    while (std::fread(input.data(),sizeof(float),input.size(),stdin)==input.size()) {
+    while (const auto bytes = std::fread(input.data(), 1, sizeof(input), stdin)) {
+        if (bytes != sizeof(input)) return 1;
         spectrum.analyze(input.data());
         for (int k=0;k<vocum::bins;++k) masks[k]=vocum::predict(spectrum.observations[k].data());
         spectrum.reconstruct(masks,strength,output.data());
         if (std::fwrite(output.data(),sizeof(float),output.size(),stdout)!=output.size()) return 1;
     }
-    return std::ferror(stdin) ? 1 : 0;
+    return std::ferror(stdin) || std::fflush(stdout) ? 1 : 0;
 }

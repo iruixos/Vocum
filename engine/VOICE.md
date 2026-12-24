@@ -30,9 +30,11 @@ Capture and the virtual microphone share a PipeWire scheduling group. Listen and
 
 The UI reports the loudest 10 ms RMS level in each 100 ms interval, the latest gate decision, threshold and gain, plus any limiting during that interval. This can show a peak beside a closed gate. The sensitivity meter shows the filtered signal before gain. The output meter reports the peak after volume and limiting. Both track live edits. A clipping warning uses the original microphone peak. Digital gain cannot restore a clipped microphone signal.
 
-**GPU selection.** The microphone page asks the helper for compatible CUDA devices on demand. Automatic chooses the first compatible device. Explicit choices are matched by the [CUDA device UUID](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__DEVICE.html) on each new session. The [PCI bus address](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html) is a display label. A missing or ambiguous selection blocks filtering until the user selects a different card or Automatic. Closing without saving discards a draft choice.
+**GPU selection.** The microphone page asks the helper for compatible CUDA devices on demand. Automatic tries compatible devices in order until it can create a context. Explicit choices are matched by the [CUDA device UUID](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__DEVICE.html) on each new session. The [PCI bus address](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html) is a display label. A missing or ambiguous selection blocks filtering until the user selects a different card or Automatic. Closing without saving discards a draft choice.
 
 The worker prepares both CUDA models at startup so it can switch without rebuilding the PipeWire graph. It runs the selected model on each block. Switching clears model history while retaining the overlap between blocks. Echo cancellation opens and releases the playback reference independently.
+
+Beta 9 reads one set of processing controls for each 10 ms block. The worker replaces non-finite input with zero and bounds samples to ±2 before raw monitoring and filtering. Both models emit silence for a full block of digital zeros, even when the neighboring analysis window contains speech. This test has no amplitude threshold. A quiet signal still reaches the filter. Use a hardware mute for privacy.
 
 ### Sensitivity and gain
 
@@ -58,6 +60,8 @@ The reference is a temporary copy of playback. Monitoring through **Listen** sus
 The worker keeps a rolling second of playback in memory. It checks delay over 100 ms windows at 4 kHz, spreading each search over ten worker hops. Three consistent matches can move the playback reference if the acoustic delay is outside the current range. This resets the old room response and never adds a block to the microphone path. You may hear echo while the filter learns a new delay.
 
 The adaptive filter models 250 ms of the room response in 10 ms partitions. Every 40 ms it searches the aligned 8 kHz reference for a direct path. Repeated matches focus adaptation near the delay. High peaks are compared with nine soft compression curves to model loudspeaker distortion. Only the internal reference changes. An independent foreground filter protects the audible path while a background filter learns. A bounded projection and a volume-change check reduce stale playback after a speaker level drop or microphone mute.
+
+Beta 9 checks four neighboring delays together while retaining the order of the sums for each delay. Once all 25 partitions contain silence it skips the two convolution estimates until playback returns. The room response remains available.
 
 The second classifier estimates whether the residual contains an independent local sound. Suppression uses that estimate together with correlation, delay consistency and per-band echo leakage. Brief protection after detecting local speech helps preserve softer sounds between louder ones. Speech from a nearby person is independent of the desktop playback too. Large clock drift, abrupt movement, severe distortion, a different playback device and long reverberation can leave audible echo.
 

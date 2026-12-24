@@ -31,8 +31,8 @@ namespace {
 constexpr int hop = 480;
 std::atomic_bool stopping{false};
 static_assert(std::atomic_bool::is_always_lock_free);
-using VoiceControl = std::atomic<vocum::VoiceSettings>;
-static_assert(VoiceControl::is_always_lock_free);
+using Controls = std::atomic<vocum::ProcessingSettings>;
+static_assert(Controls::is_always_lock_free);
 
 extern "C" void requestStop(int) {
     stopping.store(true, std::memory_order_relaxed);
@@ -69,8 +69,7 @@ void listGpus() {
 
 // Control messages arrive independently of graph activity. Closing the GUI pipe
 // ends the session even if the selected microphone stops delivering buffers.
-void readControls(std::atomic<int>& strength, VoiceControl& voice, vocum::MonitorControl& monitor,
-                  std::atomic<vocum::Model>& model, std::atomic_bool& echo) {
+void readControls(Controls& settings, vocum::MonitorControl& monitor) {
     pollfd input{STDIN_FILENO, POLLIN, 0};
     QByteArray pending;
     while (!stopping.load()) {
@@ -91,16 +90,10 @@ void readControls(std::atomic<int>& strength, VoiceControl& voice, vocum::Monito
                 stopping.store(true);
                 return;
             }
-            int value = command.value("strength").toInt(-1);
-            if (value >= 0 && value <= 100) strength.store(value);
-            if (const auto settings = vocum::parseVoice(command.value("voice").toObject()))
-                voice.store(*settings, std::memory_order_relaxed);
-            const auto selected = command.value("model").toString();
-            if (selected == "temporal" || selected == "classic")
-                model.store(selected == "classic" ? vocum::Model::Classic : vocum::Model::Temporal);
-            if (command.value("echo").isBool()) echo.store(command.value("echo").toBool());
-            if (command.value("monitorRaw").isBool())
-                monitor.raw.store(command.value("monitorRaw").toBool(), std::memory_order_relaxed);
+            // This thread is the sole writer. Publish the complete command
+            // before requesting a change to the private headphone stream.
+            settings.store(vocum::updatedSettings(settings.load(std::memory_order_relaxed), command),
+                           std::memory_order_relaxed);
             const auto listen = command.value("monitor");
             if (listen.isBool()) {
                 using Request = vocum::MonitorControl::Request;
@@ -145,10 +138,8 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
     if (!lock.tryLock(0))
         throw std::runtime_error("Could not reserve the virtual microphone. Check for another running Vocum session.");
 
-    std::atomic<int> strength{initialStrength};
-    std::atomic<vocum::Model> selected{model};
-    std::atomic_bool echoEnabled{cancelEcho};
-    VoiceControl voice{initialVoice};
+    Controls controlsState{vocum::ProcessingSettings{initialVoice, static_cast<std::uint8_t>(initialStrength),
+                                                    model == vocum::Model::Classic, cancelEcho, inputOnly}};
     vocum::MonitorControl monitor;
     bool listening = false;
     monitor.changed = [&](bool enabled, const std::string& error) {
@@ -157,7 +148,7 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
         if (!error.empty()) event.insert("message", QString::fromStdString(error));
         report(event);
     };
-    std::jthread controls([&] { readControls(strength, voice, monitor, selected, echoEnabled); });
+    std::jthread controls([&] { readControls(controlsState, monitor); });
     // Ensure the control reader exits before its thread is joined during exception unwinding.
     struct StopOnExit { ~StopOnExit() { stopping.store(true); } } stopOnExit;
 
@@ -180,15 +171,14 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
     float peakLevel = -100;
     bool limiting = false;
     std::array<float, hop> cancelled{};
-    auto filter = [&](const float* in, const float* playback, float* out) {
-        const int percent = inputOnly ? 0 : strength.load(std::memory_order_relaxed);
-        const bool requestedEcho = echoEnabled.load(std::memory_order_relaxed);
-        const auto settings = inputOnly ? vocum::VoiceSettings{} : voice.load(std::memory_order_relaxed);
+    auto filter = [&](const float* in, const float* playback, float* out, const vocum::ProcessingSettings& current) {
+        const int percent = inputOnly ? 0 : current.strength;
+        const auto settings = inputOnly ? vocum::VoiceSettings{} : current.voice;
         vocum::VoiceLevels status;
         if (denoiser) {
-            model = selected.load(std::memory_order_relaxed);
+            model = current.classic ? vocum::Model::Classic : vocum::Model::Temporal;
             denoiser->setModel(model);
-            if (playback && requestedEcho) {
+            if (playback && current.echo) {
                 if (!echo) echo.emplace();
                 echo->process(in, playback, cancelled.data());
             } else {
@@ -220,7 +210,7 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
                         {"output", std::min(peakOut, 1.0f)}, {"playback", echo.has_value()},
                         {"model", modelName(model)}, {"volumeDb", int(settings.volumeDb)},
                         {"strength", percent}, {"inputOnly", inputOnly},
-                        {"monitorRaw", inputOnly || monitor.raw.load(std::memory_order_relaxed)},
+                        {"monitorRaw", inputOnly || current.raw},
                         {"softGate", settings.sensitivity == vocum::Sensitivity::Automatic &&
                                      percent < vocum::VoiceSettings::fullGateStrength},
                         {"levelDb", peakLevel}, {"gateOpen", status.open},
@@ -232,8 +222,8 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
             blocks = 0;
         }
         if (!listenOnly) {
-            SamplerState state{model, percent, settings, requestedEcho, echo.has_value(), listening,
-                               listening && monitor.raw.load(std::memory_order_relaxed)};
+            SamplerState state{model, percent, settings, current.echo, echo.has_value(), listening,
+                               listening && current.raw};
             if (published != state) {
                 published = state;
                 return state.encode(gpuInfo);
@@ -243,7 +233,7 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
     };
     auto ready = [&] { report({{"event", "ready"}, {"gpu", gpu}, {"model", modelName(model)}}); };
     const int underruns = vocum::run_audio(source.toStdString(), filter, ready, stopping, monitor,
-                                           echoEnabled, listenOnly);
+                                           controlsState, listenOnly);
     report({{"event", "timing"}, {"underruns", underruns}});
 }
 

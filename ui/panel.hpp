@@ -45,6 +45,7 @@ class Panel final : public QWidget {
     void footer(QVBoxLayout *page);
     void updateAction();
     void updateMotion();
+    void updateEnvelope();
 
     Appearance look_;
     QWidget *version_ = nullptr;

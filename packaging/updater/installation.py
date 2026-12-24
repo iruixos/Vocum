@@ -83,6 +83,27 @@ def command(image, *args):
     return [str(image), *(['--appimage-extract-and-run'] if extract else []), *args]
 
 
+def probe_target(image, item):
+    """Test both loaders before asking the GUI to disconnect a live microphone."""
+    def run(flag):
+        try:
+            probe = subprocess.run(command(image, flag), capture_output=True,
+                                   stdin=subprocess.DEVNULL, env=clean_env(), timeout=25)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise UpdateError('incompatible') from exc
+        require(probe.returncode == 0, 'incompatible')
+        return probe.stdout.strip()
+
+    require(run('--version') == f'Vocum {item.version}'.encode(), 'incompatible')
+    # Older AppImages may open the GUI on an unknown argument.
+    if item.number >= order('1.3.0beta4', 1):
+        try:
+            result = json.loads(run('--check-runtime'))
+        except (ValueError, RecursionError) as exc:
+            raise UpdateError('incompatible') from exc
+        require(isinstance(result, dict) and result.get('event') == 'runtime', 'incompatible')
+
+
 def supports_legacy_v3():
     # The first bundled builds need both this ISA level and glibc 2.43.
     # The actual signed executable must still pass its own loader probe.
@@ -236,12 +257,7 @@ class Installation:
             self.stage(item, progress)
         self.raw, self.sig = raw, sig
         self.validate(item)
-        try:
-            probe = subprocess.run(command(self.pending, '--version'), capture_output=True,
-                                   stdin=subprocess.DEVNULL, env=clean_env(), timeout=25)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise UpdateError('incompatible') from exc
-        require(probe.returncode == 0 and probe.stdout.strip() == f'Vocum {item.version}'.encode(), 'incompatible')
+        probe_target(self.pending, item)
         self.release = item
         self.selected = choice
         return item
@@ -329,13 +345,19 @@ class Installation:
         self.check_target(self.release, self.selected)
         self.validate(self.release)
         exchange(self.parent_fd, self.image.name, self.folder_fd)
-        self.sync()
+        try:
+            self.sync()
+        except OSError:
+            # No launch has been attempted. Put the original back if both
+            # files are still ours, without quarantining an untested build.
+            self.restore(failed=False)
+            raise
 
     def sync(self):
         os.fsync(self.parent_fd)
         os.fsync(self.folder_fd)
 
-    def restore(self):
+    def restore(self, *, failed=True):
         self.check_dirs()
         require(os.path.samestat(self.original, regular(self.pending))
                 and digest(self.pending) == self.old_hash, 'changed')
@@ -345,7 +367,8 @@ class Installation:
             require(digest(self.image) == self.release.digest, 'changed')
             exchange(self.parent_fd, self.image.name, self.folder_fd)
         self.sync()
-        self.state['failed'] = self.release.digest
+        if failed:
+            self.state['failed'] = self.release.digest
         self.finish()
 
     def finish(self):

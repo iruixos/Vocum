@@ -44,4 +44,15 @@ inline std::optional<VoiceSettings> parseVoice(const QJsonObject& obj) {
     v.lowCut = obj.value("lowCut").toBool();
     return v;
 }
+
+inline ProcessingSettings updatedSettings(ProcessingSettings next, const QJsonObject& command) {
+    const int value = command.value("strength").toInt(-1);
+    if (value >= 0 && value <= 100) next.strength = value;
+    if (const auto voice = parseVoice(command.value("voice").toObject())) next.voice = *voice;
+    const auto model = command.value("model").toString();
+    if (model == "temporal" || model == "classic") next.classic = model == "classic";
+    if (command.value("echo").isBool()) next.echo = command.value("echo").toBool();
+    if (command.value("monitorRaw").isBool()) next.raw = command.value("monitorRaw").toBool();
+    return next;
+}
 }

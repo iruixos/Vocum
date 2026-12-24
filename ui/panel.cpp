@@ -63,7 +63,7 @@ class Suppression final : public QSlider {
     }
 
     void setEnvelope(double value) {
-        if (qAbs(envelope_ - value) < .01) return;
+        if (envelope_ == value || (value > 0 && qAbs(envelope_ - value) < .01)) return;
         envelope_ = value;
         if (!dock_) update();
     }
@@ -499,6 +499,7 @@ class SignalArt final : public QWidget {
     QSize sizeHint() const override { return {246, 98}; }
     QSize minimumSizeHint() const override { return {110, 78}; }
     void setEnvelope(double level) {
+        if (envelope_ == level) return;
         envelope_ = level;
         update();
     }
@@ -532,6 +533,7 @@ class Level final : public QWidget {
   public:
     Level(bool filtered, bool mini = false) : filtered_(filtered), mini_(mini) {
         setAccessibleName(QString(filtered ? "Filtered" : "Input") + " peak in dBFS");
+        setAccessibleDescription(value_ + " dBFS");
         setToolTip(accessibleName());
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
@@ -541,7 +543,9 @@ class Level final : public QWidget {
         update();
     }
     void setPeak(double peak) {
-        db_ = peak > 0 && std::isfinite(peak) ? std::clamp(20. * std::log10(peak), -60., 0.) : -60.;
+        const double db = peak > 0 && std::isfinite(peak) ? std::clamp(20. * std::log10(peak), -60., 0.) : -60.;
+        if (db == db_) return;
+        db_ = db;
         value_ = db_ <= -60 ? QStringLiteral("−∞") : QString::number(db_, 'f', 1);
         setAccessibleDescription(value_ + " dBFS");
         update();
@@ -875,22 +879,23 @@ void Panel::footer(QVBoxLayout *page) {
 
 void Panel::updateMotion() {
     motion_ = allowsMotion(*this);
-    if (!motion_) {
-        static_cast<Suppression *>(strength)->setEnvelope(0);
-        signal_->setEnvelope(0);
-    }
+    updateEnvelope();
 }
 
 void Panel::setLevels(double inputPeak, double filteredPeak) {
     raw_->setPeak(inputPeak);
     filtered_->setPeak(filteredPeak);
     mini_->setPeak(filteredPeak);
-    if (!motion_ || !isVisible() || window()->isMinimized()) return;
-    const auto level = filtered_->fraction();
-    if (!look_.dock)
-        static_cast<Suppression *>(strength)->setEnvelope(level);
-    else if (!look_.compact)
-        signal_->setEnvelope(level);
+    updateEnvelope();
+}
+
+void Panel::updateEnvelope() {
+    // Clear both layouts on stop, including while hidden in the tray. The
+    // Skyline artwork and Mastering dial don't respond to sound levels.
+    const bool animate = motion_ && isVisible() && !window()->isMinimized() && look_.theme != Theme::Skyline;
+    const double level = animate ? filtered_->fraction() : 0.;
+    static_cast<Suppression *>(strength)->setEnvelope(!look_.dock && look_.theme != Theme::Mastering ? level : 0.);
+    signal_->setEnvelope(look_.dock && !look_.compact ? level : 0.);
 }
 
 void Panel::setEchoState(const QString &detail) {

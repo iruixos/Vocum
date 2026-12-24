@@ -22,8 +22,8 @@ int main(int argc, char** argv) {
     vocum::temporal::Input features;
     vocum::Gains masks;
 #endif
-    while (auto count = std::fread(input.data(),sizeof(float),input.size(),stdin)) {
-        if (count!=input.size()) return 1;
+    while (const auto bytes = std::fread(input.data(), 1, sizeof(input), stdin)) {
+        if (bytes != sizeof(input)) return 1;
 #ifdef VOCUM_EVAL_CUDA
         denoiser.process(input.data(),output.data(),strength);
 #else
@@ -35,5 +35,5 @@ int main(int argc, char** argv) {
 #endif
         if (std::fwrite(output.data(),sizeof(float),output.size(),stdout)!=output.size()) return 1;
     }
-    return std::ferror(stdin) ? 1 : 0;
+    return std::ferror(stdin) || std::fflush(stdout) ? 1 : 0;
 }

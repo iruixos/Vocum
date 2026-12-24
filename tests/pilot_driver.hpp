@@ -61,7 +61,8 @@ void start(QWidget &panel) {
     require(title && info && automatic && interval && previews && resume && check && dismiss && install, "controls");
     require(primary != install, "panel primary");
     const bool picker = mode.startsWith("picker-");
-    const bool filtering = picker || mode == "restart" || mode == "later" || mode == "stop" || mode == "tamper";
+    const bool filtering = picker || mode == "restart" || mode == "later" || mode == "stop" ||
+                           mode == "tamper" || mode == "cross-profile";
     const auto initial = panel.size();
     QObject::connect(poll, &QTimer::timeout, &panel, [=, &panel, phase = 0, ticks = 0, stable = 0]() mutable {
         if (++ticks > 950) {
@@ -87,7 +88,8 @@ void start(QWidget &panel) {
                 require(!notes->verticalScrollBar()->value(), "long notes should start at the top");
                 require(!notes->openExternalLinks() && !notes->openLinks(), "offline notes");
                 if (mode == "restart" && primary->text() != "Stop filtering") return;
-                if (mode == "stop" || picker) require(primary->text() == "Start filtering", "filter stayed off");
+                if (mode == "stop" || mode == "cross-profile" || picker)
+                    require(primary->text() == "Start filtering", "filter stayed off");
                 require(!monitor->isChecked(), "monitor resumed unexpectedly");
                 panel.resize(initial.width(), 350);
                 require(result->height() <= 350 && result->width() <= panel.width(), "short confirmation fits");
@@ -276,7 +278,9 @@ void start(QWidget &panel) {
             require(dialog->isVisible() && qApp->activeModalWidget() == dialog, "ready modal");
             require(dialog->size().boundedTo(panel.size()) == dialog->size() && panel.size() == initial, "no resize");
             require(install->isVisible() && dismiss->text() == "Later", "ready actions");
-            require(resume->isVisible() == filtering && !resume->isChecked(), "resume opt in");
+            const bool canResume = mode == "restart" || (mode == "later" && !version().contains("beta"));
+            require(resume->isVisible() == canResume && !resume->isChecked(), "resume opt in");
+            if (mode == "cross-profile") require(info->text().contains("stay off"), "microphone profile warning");
             require(motion->state() == (mode == "reduced" ? QAbstractAnimation::Stopped :
                                       QAbstractAnimation::Running), "motion preference");
             require(motion->loopCount() == -1, "continuous motion");

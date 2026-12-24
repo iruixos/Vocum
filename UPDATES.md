@@ -1,8 +1,8 @@
-# Publishing Vocum 1.3.0 Beta 8
+# Publishing Vocum 1.3.0 Beta 9
 
-[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta8.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
+[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta9.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
 
-The preview is **`beta-1.3.0-8`**. Its application version is **`1.3.0beta8`**, packaging revision **1**. Mark it as a **pre-release** and keep stable as Latest. A new beta profile starts with automatic checks and **Include pre-releases** off.
+The preview is **`beta-1.3.0-9`**. Its application version is **`1.3.0beta9`**, packaging revision **1**. Mark it as a **pre-release** and keep stable as Latest. A new beta profile starts with automatic checks and **Include pre-releases** off.
 
 ## Beta assets
 
@@ -10,11 +10,11 @@ Upload these ten files with their exact names. The updater needs both manifest f
 
 | Files | Count | Purpose |
 | --- | ---: | --- |
-| `Vocum-1.3.0beta8-x86_64.AppImage` and its `.sha256` | 2 | Recommended bundled build |
-| `Vocum-1.3.0beta8-x86_64-v3.AppImage` and its `.sha256` | 2 | Same baseline payload, dedicated identity for earlier v3 installations |
-| `Vocum-1.3.0beta8-x86_64-system-libs.AppImage` and its `.sha256` | 2 | Host Qt, KDE and audio libraries |
-| `vocum-1.3.0beta8.tar.gz` | 1 | Vocum source, models, notices, tests and packaging recipes |
-| `Vocum-1.3.0beta8-third-party-sources.tar` | 1 | Source packages for bundled libraries and the Type 2 runtime |
+| `Vocum-1.3.0beta9-x86_64.AppImage` and its `.sha256` | 2 | Recommended bundled build |
+| `Vocum-1.3.0beta9-x86_64-v3.AppImage` and its `.sha256` | 2 | Same baseline payload, dedicated identity for earlier v3 installations |
+| `Vocum-1.3.0beta9-x86_64-system-libs.AppImage` and its `.sha256` | 2 | Host Qt, KDE and audio libraries |
+| `vocum-1.3.0beta9.tar.gz` | 1 | Vocum source, models, notices, tests and packaging recipes |
+| `Vocum-1.3.0beta9-third-party-sources.tar` | 1 | Source packages for bundled libraries and the Type 2 runtime |
 | `updates-v1.json` and `updates-v1.json.sig` | 2 | One signed preview manifest covering all three AppImages |
 
 Renaming a file cannot change its embedded identity. The v3 build carries a distinct, authenticated marker. Check [the source inventory](packaging/appimage/source-files.tsv) before changing any bundled dependencies.
@@ -46,8 +46,8 @@ Use the upstream [AppImage Type 2 runtime](https://github.com/AppImage/type2-run
 
 ```bash
 set -euo pipefail
-version=1.3.0beta8
-tag=beta-1.3.0-8
+version=1.3.0beta9
+tag=beta-1.3.0-9
 runtime=/path/to/runtime-x86_64
 build="$PWD/dist/local/$tag"
 python3 -IB packaging/appimage/portable_release.py --runtime "$runtime" --check
@@ -122,13 +122,15 @@ python3 -B sign_updates.py verify --github --out "$out" "$out"/*.AppImage
 
 ## Next beta
 
-1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README and these instructions. The UI uses the package version. For Beta 8, `1.3.0beta8` produces `beta-1.3.0-8`. A stable version continues to produce `release-<version>`.
+1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README and these instructions. The UI uses the package version. For Beta 9, `1.3.0beta9` produces `beta-1.3.0-9`. A stable version continues to produce `release-<version>`.
 2. Write `RELEASE_NOTES_<version>.md` before building. The source package and installed documentation include only the note matching the build version. Keep older notes in the release history. The post-update confirmation embeds up to 64 KiB of the **What’s new** section, stopping at the next level-two heading. Reuse [the Beta header](resources/readme-header-beta.png) for the next beta and update the tag in the GitHub release description.
 3. Each version starts at packaging revision 1. A packaging-only rebuild of an existing version uses `--revision 2` and appends `-r2`. A new beta increments the beta number. Retain byte-identical original files for any unchanged editions. Never reuse an existing version and revision for different bytes.
 
 ## Installation and recovery
 
-The [supervisor](packaging/updater/supervisor.py) uses a private control channel with the [panel](ui/updates.cpp). Diagnostics bypass the updater. The [installer](packaging/updater/installation.py) stages a compatible candidate next to the current AppImage, verifies its digest and checks its version. **Restart & install** approves that specific build. The panel stops the audio helper, the supervisor exchanges files atomically and waits for the new GUI to acknowledge the expected build. Listening always starts off. Resuming filtering requires explicit consent and a saved beta input.
+The [supervisor](packaging/updater/supervisor.py) uses a private control channel with the [panel](ui/updates.cpp). Diagnostics bypass the updater. The [installer](packaging/updater/installation.py) stages a compatible candidate next to the current AppImage, verifies its digest and checks its version. For targets from 1.3.0 Beta 4 onwards it also checks the audio helper with `--check-runtime` before the panel offers a restart. Older builds lack that diagnostic.
+
+**Restart & install** approves that specific build. The panel stops the audio helper, the supervisor exchanges files atomically and waits for the new GUI to acknowledge the expected build. Listening always starts off. Resuming filtering requires explicit consent, a saved input and a newer build in the same known profile. A switch between beta and stable, a downgrade or a target with an unknown profile starts idle. This policy takes effect when the installed updater is Beta 9 or newer.
 
 If startup fails before acknowledgement, the supervisor attempts to restore the previous file and skip the failed digest. A slow, still-running process is left alone. If recovery fails, quit all copies and restore a known-good AppImage. Keep the adjacent `.vocum-update-*` directory until diagnosis is complete. It may hold the previous executable.
 

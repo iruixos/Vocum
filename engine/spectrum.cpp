@@ -1,4 +1,5 @@
 #include "spectrum.hpp"
+#include "sample.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -119,7 +120,7 @@ void Spectrum::extractTemporal(temporal::Input& data) {
 
 void Spectrum::analyze(const float* input, temporal::Input* recurrent) {
     std::copy(frame.begin()+hop, frame.end(), frame.begin());
-    for (int i=0; i<hop; ++i) frame[hop+i] = std::isfinite(input[i]) ? std::clamp(input[i], -2.f, 2.f) : 0.f;
+    for (int i=0; i<hop; ++i) frame[hop+i] = sanitize(input[i]);
     for (int i=0; i<windowSize; ++i) signal[i] = frame[i]*window[i];
 #ifdef VOCUM_TRAINING_FFTW
     fftwf_execute(forward);
@@ -128,7 +129,7 @@ void Spectrum::analyze(const float* input, temporal::Input* recurrent) {
 #endif
     if (recurrent) return extractTemporal(*recurrent);
     const Pitch pitch = estimatePitch(frame);
-    Gains level{}, snr{}, meanSnr{};
+    Gains level{}, snr{}, meanSnr{}, logAverage{};
     float voiceSnr = 0, total = 1e-8f, bass = 1e-8f;
     // Track local power minima across 4 x 200 ms windows. The MLP sees
     // both this noise estimate and the unnormalized observation.
@@ -136,6 +137,9 @@ void Spectrum::analyze(const float* input, temporal::Input* recurrent) {
         const auto &[real, imaginary] = coefficients[k];
         power[k] = real*real + imaginary*imaginary;
         average[k] = started ? .80f*average[k] + .20f*power[k] : power[k];
+        // After a long mute the decay can stick on subnormal floats.
+        // This cutoff is over twenty orders below the feature noise floor.
+        if (average[k] < 1.e-30f) average[k] = 0.f;
         if (!started) for (auto& block : blockMin) block[k] = power[k];
         runningMin[k] = std::min(runningMin[k], average[k]);
         float floor = runningMin[k];
@@ -145,7 +149,8 @@ void Spectrum::analyze(const float* input, temporal::Input* recurrent) {
         const float logFloor = std::log2(floor + 1e-8f);
         level[k] = std::log2(power[k]+1e-8f);
         snr[k] = level[k] - logFloor;
-        meanSnr[k] = std::log2(average[k]+1e-8f) - logFloor;
+        logAverage[k] = std::log2(average[k]+1e-8f);
+        meanSnr[k] = logAverage[k] - logFloor;
         if (k >= 4 && k<=80) voiceSnr += std::min(8.f, meanSnr[k])/77.f;
         total += power[k];
         if (k<=28) bass += power[k];
@@ -194,6 +199,7 @@ void Spectrum::analyze(const float* input, temporal::Input* recurrent) {
     const float lowDelta = started ? logMid-lastMid : 0;
     const float pitchHistory = recentPitch;
     recentPitch = .87f*recentPitch+.13f*pitch.confidence;
+    if (recentPitch < 1.e-30f) recentPitch = 0.f;
     // Let a sharp onset shed the preceding vowel's gain. Speech tails
     // and gradual changes keep the normal release, without lookahead.
     const float onset = std::clamp((highDelta-1.f)*.28f,0.f,1.f);
@@ -203,11 +209,18 @@ void Spectrum::analyze(const float* input, temporal::Input* recurrent) {
     lastHigh = logHigh;
     lastMid = logMid;
     const float harmonicSpacing = (windowSize/6.f) / pitch.period;
+    const int step = std::lround(harmonicSpacing);
+    const float bassFraction = std::log2(bass/total)/6.f;
+    // Fixed coordinates of Classic's input bins are shared by every hop.
+    static const Gains frequency = [] {
+        Gains values;
+        for (int k = 0; k < bins; ++k) values[k] = std::log2(1.f+k)/8.f;
+        return values;
+    }();
     for (int k=0; k<bins; ++k) {
         auto idx = [k](int d) { return std::clamp(k+d, 0, bins-1); };
         float nearLevel = (level[idx(-1)]+level[idx(1)])*.5f;
         float wideLevel = (level[idx(-4)]+level[idx(4)]+level[idx(-8)]+level[idx(8)])*.25f;
-        int step = std::lround(harmonicSpacing);
         float position = k/harmonicSpacing;
         float context = 0, history = 0;
         for (int d=-3;d<=3;d++) {
@@ -215,13 +228,13 @@ void Spectrum::analyze(const float* input, temporal::Input* recurrent) {
             history += average[idx(d)];
         }
         observations[k] = {
-            std::log2(1.f+k)/8.f, level[k]/12.f, snr[k]/6.f, meanSnr[k]/6.f,
+            frequency[k], level[k]/12.f, snr[k]/6.f, meanSnr[k]/6.f,
             (level[k]-nearLevel)/6.f, (level[k]-wideLevel)/6.f,
             (snr[idx(-1)]+snr[idx(1)])/12.f, (snr[idx(-3)]+snr[idx(3)])/12.f,
-            (level[k]-previousLog[k])/6.f, voiceSnr/6.f, std::log2(bass/total)/6.f,
+            (level[k]-previousLog[k])/6.f, voiceSnr/6.f, bassFraction,
             pitch.confidence, std::abs(position-std::round(position))*2.f,
             (snr[idx(-step)]+snr[idx(step)])/12.f, logTotal/12.f,
-            std::log2(average[k]+1e-8f)/12.f,
+            logAverage[k]/12.f,
             transient/4.f, sharp/4.f, midFlatness, highFlatness,
             (logMid-logTotal)/8.f, (logHigh-logTotal)/8.f, totalDelta/8.f,
             lowDelta/8.f, highDelta/8.f, rise/(156*5.f), pitchHistory,
@@ -265,9 +278,9 @@ void Spectrum::reconstruct(const Gains& gains, float strength, float* output,
         output[i] = signal[i]*window[i]/windowSize + tail[i];
         tail[i] = signal[i+hop]*window[i+hop]/windowSize;
     }
-    // A digital mute must stay silent even at a join between two different
-    // echo masks. Match the emitted hop, not the one just captured.
-    if (echo && std::all_of(frame.begin(), frame.begin()+hop, [](float x){ return x == 0; }))
+    // Either spectral mask can spread sound into a neighbouring muted hop.
+    // Keep the next overlap tail intact and silence only the hop being emitted.
+    if (std::all_of(frame.begin(), frame.begin()+hop, [](float x){ return x == 0; }))
         std::fill_n(output, hop, 0.f);
 }
 }

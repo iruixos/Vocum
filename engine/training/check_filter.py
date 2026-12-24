@@ -1,8 +1,34 @@
 """Fast checks of the delayed dry path and suppression between utterances."""
 from argparse import ArgumentParser
 from pathlib import Path
+import subprocess
 import numpy as np
 from evaluate import HOP, energy, filter_audio, fixture
+
+def check_input(binary):
+    for args in (["-1"], ["1.1"], ["nan"], ["85%"], ["0", "1"]):
+        assert subprocess.run([binary, *args], input=b"", timeout=10).returncode == 2
+    for size in (1, 4 * HOP - 1, 4 * HOP + 1):
+        assert subprocess.run([binary], input=bytes(size), stdout=subprocess.DEVNULL, timeout=10).returncode == 1
+    print(f"PASS {binary.name} rejects invalid strengths and truncated blocks")
+
+
+def check_mute(binary):
+    # A silent hop next to a loud onset or cutoff must stay silent even
+    # with voice controls and the echo reference both disabled.
+    samples = np.zeros((12, HOP), dtype="<f4")
+    samples[2, -30:] = .6
+    samples[4, :30] = .25
+    samples[6:8] = np.random.default_rng(67).normal(0, .15, (2, HOP))
+    active = np.any(samples != 0, axis=1)
+    for amount in (0, .85, 1):
+        result = filter_audio(binary, samples.flatten(), amount).reshape(samples.shape)
+        np.testing.assert_array_equal(result[~active], 0)
+        assert np.all(np.any(result[active] != 0, axis=1)), "lost the next onset"
+        if amount == 0:
+            np.testing.assert_allclose(result, samples, atol=1e-6, rtol=0)
+    print(f"PASS {binary.name} exact digital mute beside onsets and cutoffs")
+
 
 def check(binary):
     rng = np.random.default_rng(1741)
@@ -37,4 +63,11 @@ def check(binary):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    check(parser.parse_args().binary.resolve())
+    parser.add_argument("--classic", type=Path)
+    args = parser.parse_args()
+    check_input(args.binary.resolve())
+    check_mute(args.binary.resolve())
+    if args.classic:
+        check_input(args.classic.resolve())
+        check_mute(args.classic.resolve())
+    check(args.binary.resolve())

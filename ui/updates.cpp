@@ -95,8 +95,8 @@ Updates::Updates(QWidget *panel, QSettings &settings, Theme theme, std::function
       installed_(QCoreApplication::applicationVersion()) {
     button_->setTheme(theme);
     panel->installEventFilter(this);
-    dialog_->automatic->setChecked(settings_.value(automaticKey, false).toBool());
-    // Only an explicit opt-in may enable previews, including after a malformed settings edit.
+    // Malformed settings must not enable network checks or previews.
+    dialog_->automatic->setChecked(settings_.value(automaticKey, false).toString() == "true");
     dialog_->previews->setChecked(settings_.value(previewKey, false).toString() == "true");
     const auto saved = settings_.value(intervalKey, 6).toString();
     int index = dialog_->interval->findData(saved.toInt());
@@ -372,7 +372,7 @@ void Updates::install() {
     if (browsing_ || listing_ || !dialog_->isVisible() || !supported_ ||
         state_ != State::Ready || digest_.isEmpty() || (preview_ && !preferences().previews)) return;
     state_ = State::Installing;
-    resume_ = !selection_.value("downgrade").toBool() && filtering_ && dialog_->resume->isChecked();
+    resume_ = canResume_ && filtering_ && dialog_->resume->isChecked();
     render();
     if (selection_.isEmpty())
         send({{"type", "install"}, {"id", digest_}, {"resume", resume_}});
@@ -443,7 +443,7 @@ bool Updates::receive(const QJsonObject &msg) {
         installed_ += revision(msg["revision"].toInt());
         const auto result = msg["result"].toString();
         if (settings_.contains(restoreKey)) {
-            if ((result == "restored" || result == "unchanged") && settings_.value(restoreKey).toBool()) {
+            if ((result == "restored" || result == "unchanged") && settings_.value(restoreKey).toString() == "true") {
                 const QSignalBlocker block(dialog_->previews);
                 dialog_->previews->setChecked(true);
                 settings_.setValue(previewKey, true);
@@ -497,8 +497,11 @@ bool Updates::receive(const QJsonObject &msg) {
                 auto verified = msg;
                 verified.remove("type");
                 verified.remove("selected");
+                verified.remove("can_resume");
                 if (selection_ != verified) return false;
             } else if (msg["downgrade"].toBool() || msg["legacy_v3"].toBool()) return false;
+            canResume_ = msg["can_resume"].toBool() && !msg["downgrade"].toBool();
+            dialog_->resume->setChecked(false);
             candidate_ = buildName(msg);
             state_ = State::Ready;
             pendingNotice_ = !dialog_->isVisible();
@@ -544,6 +547,10 @@ void Updates::render() {
         text = "Version " + installed_ + " is installed. ";
         text += filtering_ ? "Restarting disconnects Vocum Microphone. Choose Later if you’re in a call. Listening will stay off."
                            : "Restart Vocum to finish installing the verified update.";
+        if (!canResume_ && !downgrade) {
+            text = "This build may use a different microphone profile. Filtering and Listen stay off after restart.";
+            if (filtering_) text += " Choose Later if you’re in a call.";
+        }
         if (downgrade) {
             title = "Downgrade to " + candidate_;
             text = "This replaces Vocum " + installed_ + " with an older verified build. ";
@@ -588,7 +595,7 @@ void Updates::render() {
     dialog_->automatic->setEnabled(!installing);
     dialog_->previews->setEnabled(!installing && !busy && !listing_ && !browsing_);
     dialog_->interval->setEnabled(!installing && dialog_->automatic->isChecked());
-    dialog_->resume->setVisible(!browsing_ && ready && filtering_ && !downgrade);
+    dialog_->resume->setVisible(!browsing_ && ready && filtering_ && canResume_);
     dialog_->versions->setVisible(available);
     dialog_->pickerNote->setText(note.trimmed());
     dialog_->pickerNote->setVisible(!note.isEmpty());

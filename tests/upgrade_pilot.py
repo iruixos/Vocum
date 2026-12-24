@@ -236,6 +236,9 @@ def exercise(work, screenshots):
         require(audio.splitlines().count('stop') == audio.splitlines().count('start'), audio)
         return network, audio
 
+    profile(auto='invalid', early='invalid')
+    network, _ = scenario('disabled', 'disabled')
+    require(not network, 'malformed setting enabled network checks')
     profile(hour='invalid')
     for mode in ('native', 'flatpak'):
         network, _ = scenario(mode, 'manual guidance', args=[stage / 'usr/bin/vocum'],
@@ -275,8 +278,13 @@ def exercise(work, screenshots):
     (work / 'config/kdeglobals').write_text('[KDE]\nAnimationDurationFactor=0\n')
     scenario('reduced', 'ready Vocum ' + NEXT)
     (work / 'config/kdeglobals').unlink()
-    network, _ = scenario('restart', FIRST + ' ready', NEXT + ' installed matching notes')
-    require(assets[NEXT].name not in network and network.count(latest) == 1, 'staged file not reused')
+    if STABLE != FIRST:
+        network, audio = scenario('cross-profile', FIRST + ' ready', NEXT + ' installed matching notes')
+        require(audio.splitlines() == ['start', 'monitor on', 'stop'], 'different profile resumed capture')
+        require(assets[NEXT].name not in network and network.count(latest) == 1, 'staged file not reused')
+        shutil.copy2(assets[STABLE], live)
+    network, _ = scenario('restart', STABLE + ' ready', NEXT + ' installed matching notes')
+    require(network.count(latest) == 1, 'duplicate check on restart')
     require(checksum(live) == checksum(assets[NEXT]), 'update failed')
     require((work / 'audio').read_text().splitlines() == ['start', 'monitor on', 'stop', 'start', 'stop'],
             'resume did not wait for clean shutdown, or restarted listening')

@@ -77,6 +77,16 @@ void testOptions() {
         ok &= !parseVoice(o).has_value();
     }
     expect(ok, "incomplete, out-of-range or mistyped voice settings rejected");
+    const ProcessingSettings initial{{}, 85, false, false, false};
+    const auto changed = updatedSettings(initial, {{"strength", 0}, {"voice", voiceOptions(automatic)},
+                                                    {"model", "classic"}, {"echo", true}, {"monitorRaw", true}});
+    expect(changed == ProcessingSettings{automatic, 0, true, true, true},
+           "one live control snapshot includes the model, voice, strength, echo and headphone source");
+    expect(updatedSettings(changed, {{"strength", 101}, {"voice", QJsonObject{}}, {"echo", 1},
+                                     {"model", "bad"}, {"monitorRaw", "false"}}) == changed,
+           "malformed live controls preserve active values");
+    expect(updatedSettings(changed, {{"strength", 100}, {"monitorRaw", false}}) ==
+           ProcessingSettings{automatic, 100, true, true, false}, "unrelated controls survive partial edits");
 }
 
 void testManual() {

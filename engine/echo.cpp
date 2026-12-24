@@ -1,4 +1,5 @@
 #include "echo.hpp"
+#include "sample.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -11,8 +12,39 @@ constexpr float step = .7f; // The background filter may diverge; the foreground
 constexpr float regularization = windowSize * 25 * 1e-6f;
 constexpr float silentPlayback = hop * 1e-8f;
 
-float sanitize(float sample) { return std::isfinite(sample) ? std::clamp(sample, -2.f, 2.f) : 0.f; }
 float compressReference(float x, float curve) { return x / std::sqrt(1.f + .75f * (curve * x * x)); }
+
+// Evaluate adjacent lags together so the compiler can use packed arithmetic
+// without reassociating the dot products. Each lane visits samples in order.
+template<int Count, std::size_t Width, std::size_t Size>
+void searchLags(const std::array<float, Width>& mic, const std::array<float, Size>& far,
+                int first, float energy, float floor, float& best, int& match) {
+    constexpr int lanes = 4;
+    static_assert(Count % lanes == 0 && Size >= Width + Count);
+    const float* newest = far.data() + Size - Width - first;
+    // A silent section of the reference cannot beat a positive threshold.
+    if (std::all_of(newest - (Count - 1), newest + Width, [](float x) { return x == 0; })) return;
+    for (int lag = 0; lag < Count; lag += lanes) {
+        const float* ref = newest - (lag + lanes - 1);
+        std::array<float, lanes> dot{}, power;
+        power.fill(floor);
+        for (std::size_t i = 0; i < Width; ++i) {
+            for (int j = 0; j < lanes; ++j) {
+                const float sample = ref[i + j];
+                dot[j] += mic[i] * sample;
+                power[j] += sample * sample;
+            }
+        }
+        // Preserve the earliest match when multiple lags tie.
+        for (int j = lanes - 1; j >= 0; --j) {
+            const float score = dot[j] * dot[j] / (power[j] * energy);
+            if (score > best) {
+                best = score;
+                match = first + lag + lanes - 1 - j;
+            }
+        }
+    }
+}
 }
 
 // Estimate the bulk delay separately from the 250 ms room response. Only
@@ -40,19 +72,7 @@ struct EchoCanceller::Reference {
     void search() {
         if (energy <= .001f) return;
         constexpr int count = range / period;
-        for (int lag = phase * count; lag < (phase + 1) * count; ++lag) {
-            const float* p = scan.far.data() + range - lag;
-            float dot = 0, ss = .0001f;
-            for (int i = 0; i < width; ++i) {
-                dot += scan.mic[i] * p[i];
-                ss += p[i] * p[i];
-            }
-            const float score = dot * dot / (ss * energy);
-            if (score > best) {
-                best = score;
-                peak = lag;
-            }
-        }
+        searchLags<count>(scan.mic, scan.far, phase * count, energy, .0001f, best, peak);
     }
 
     bool push(const float* mic, const float* playback) {
@@ -144,7 +164,7 @@ void EchoCanceller::clearFilters() {
     playbackLevel.fill(0);
     delay = candidate = -1;
     oldNear = oldFar = 0;
-    scans = playbackTail = constrained = 0;
+    scans = playbackTail = historyTail = constrained = 0;
     for (auto* filter : {&history, &background, &foreground})
         for (auto& partition : *filter)
             partition.fill({});
@@ -195,19 +215,7 @@ void EchoCanceller::track(const float* mic, const float* playback) {
     if (power < 1.e-5f) return;
     float best = .23f;
     int match = -1;
-    for (int lag = 0; lag < partitions * stride; ++lag) {
-        const float* ref = far.data() + partitions * stride - lag;
-        float dot = 0, ss = 1.e-5f;
-        for (int k = 0; k < span; ++k) {
-            dot += ref[k] * near[k];
-            ss += ref[k] * ref[k];
-        }
-        const float score = dot * dot / (ss * power);
-        if (score > best) {
-            match = lag;
-            best = score;
-        }
-    }
+    searchLags<partitions * stride>(near, far, 0, power, 1.e-5f, best, match);
     if (match < 0) return;
     direct = best;
     if (candidate >= 0 && std::abs(match - candidate) < 8 && (delay < 0 || std::abs(match - delay) > 8)) {
@@ -285,12 +293,15 @@ void EchoCanceller::adapt(const float* error, float rate) {
     Bins gradient;
     transform(signal.data(), gradient);
     // Normalize each bin by the playback power across the whole modelled path.
+    Gains power{};
+    for (int p = 0; p < partitions; ++p) {
+        const auto& playback = history[(newest + partitions - p) % partitions];
+        for (int k = 0; k < bins; ++k)
+            power[k] += focus[p] * std::norm(playback[k]);
+    }
     for (int k = 0; k < bins; ++k) {
-        float power = 0;
-        for (int p = 0; p < partitions; ++p)
-            power += focus[p] * std::norm(history[(newest + partitions - p) % partitions][k]);
-        normalizer[k] = .7f * normalizer[k] + .3f * power;
-        gradient[k] *= rate * step / (std::max(.7f * power, normalizer[k]) + regularization);
+        normalizer[k] = .7f * normalizer[k] + .3f * power[k];
+        gradient[k] *= rate * step / (std::max(.7f * power[k], normalizer[k]) + regularization);
     }
     for (int p = 0; p < partitions; ++p) {
         const auto& playback = history[(newest + partitions - p) % partitions];
@@ -316,12 +327,23 @@ void EchoCanceller::process(const float* microphone, const float* playback, floa
         lastPlayback[i] = signal[hop + i] = compression > 0 ? compressReference(sample, compression) : sample;
         playbackEnergy += lastPlayback[i] * lastPlayback[i];
     }
-    transform(signal.data(), history[newest]);
+    // Both halves of this overlap-save window must be exactly silent.
+    // Keep the learned room response and work through all remaining
+    // nonzero partitions before skipping the two convolutions.
+    if (playbackEnergy > 0 || std::any_of(signal.begin(), signal.end(), [](float x) { return x != 0; })) {
+        transform(signal.data(), history[newest]);
+        historyTail = partitions;
+    } else if (historyTail > 0) {
+        history[newest].fill({});
+        --historyTail;
+    }
     track(microphone, playback);
 
     std::array<float, hop> trial{}, echo{}, residual{};
-    estimate(background, trial.data());
-    estimate(foreground, echo.data());
+    if (historyTail > 0) {
+        estimate(background, trial.data());
+        estimate(foreground, echo.data());
+    }
     float trialEnergy = 0, echoEnergy = 0, cross = 0;
     for (int i = 0; i < hop; ++i) {
         const float sample = sanitize(microphone[i]);

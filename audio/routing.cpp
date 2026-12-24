@@ -1,4 +1,5 @@
 #include "routing.hpp"
+#include "engine/sample.hpp"
 
 #include <pipewire/pipewire.h>
 #include <pipewire/extensions/metadata.h>
@@ -20,7 +21,10 @@ namespace vocum {
 namespace {
 
 constexpr size_t frame_size = 480;
-constexpr size_t queue_capacity = 8192;
+constexpr size_t reserve_frames = frame_size + 96; // hop plus 2 ms of scheduling margin
+constexpr size_t max_quantum = 8192;
+// A full graph cycle may arrive with a partial inference hop still queued.
+constexpr size_t queue_capacity = max_quantum + frame_size + reserve_frames;
 constexpr char source_name[] = "vocum.microphone";
 constexpr char capture_name[] = "vocum.capture";
 using Clock = std::chrono::steady_clock;
@@ -117,16 +121,17 @@ struct Playout {
     size_t prefix(size_t queued, size_t frames) {
         if (playing) return 0;
         if (!queued || !frames) return frames;
-        if (recovery) {
+        if (recovery && frames <= max_quantum / 2) {
             // A slow worker gets the original full-quantum startup buffer.
-            playing = queued >= std::min(frames + frame_size, queue_capacity);
+            playing = queued >= frames + frame_size;
             return playing ? 0 : frames;
         }
-        constexpr size_t reserve = frame_size + 96; // hop plus 2 ms of scheduling margin
+        // Two very large cycles won't fit together. Re-prime those with
+        // the normal startup margin instead of discarding the first cycle.
         size_t elapsed = std::clamp(startup, queued, queued + frame_size - 1);
         startup = elapsed + frames;
-        if (elapsed <= reserve) return frames;
-        size_t available = std::min(queued, elapsed - reserve);
+        if (elapsed <= reserve_frames) return frames;
+        size_t available = std::min(queued, elapsed - reserve_frames);
         playing = true;
         return frames - std::min(frames, available);
     }
@@ -148,6 +153,7 @@ size_t play_chunk(Queue& queue, Playout& state, spa_data& plane, uint64_t reques
     size_t filled = queue.pop(destination + prefix, frames - prefix);
     if (prefix + filled < frames) {
         std::fill(destination + prefix + filled, destination + frames, 0.0f);
+        state.startup = 0;
         state.playing = false;
         state.recovery = true;
         ++state.underruns;
@@ -668,7 +674,7 @@ std::vector<InputDevice> list_inputs() {
 
 int run_audio(const std::string& input_id, const ProcessBlock& process,
                const std::function<void()>& ready, const std::atomic_bool& stop, MonitorControl& monitor,
-               const std::atomic_bool& cancel_echo, bool listen_only) {
+               const std::atomic<ProcessingSettings>& settings, bool listen_only) {
     Connection session;
     session.open();
     std::unique_lock guard(session);
@@ -695,7 +701,8 @@ int run_audio(const std::string& input_id, const ProcessBlock& process,
             monitor.changed(update->enabled, update->error);
             guard.lock();
         }
-        session.update_reference(!listen_only && cancel_echo.load(std::memory_order_relaxed));
+        const auto current = settings.load(std::memory_order_relaxed);
+        session.update_reference(!listen_only && current.echo);
         if (session.captured.size() < frame_size) {
             if (Clock::now() - session.last_input > std::chrono::seconds(5))
                 throw std::runtime_error("The selected microphone stopped sending audio.");
@@ -704,9 +711,10 @@ int run_audio(const std::string& input_id, const ProcessBlock& process,
         }
         bool echo = session.take_frame(input.data(), playback.data());
         guard.unlock();
-        const auto setup = process(input.data(), echo ? playback.data() : nullptr, output.data());
+        for (float& sample : input) sample = sanitize(sample);
+        const auto setup = process(input.data(), echo ? playback.data() : nullptr, output.data(), current);
         guard.lock();
-        session.submit(output.data(), input.data(), monitor.raw.load(std::memory_order_relaxed));
+        session.submit(output.data(), input.data(), current.raw);
         session.describe(setup);
     }
     return session.underruns();

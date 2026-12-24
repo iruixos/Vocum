@@ -321,12 +321,14 @@ class VoiceMeter final : public QWidget {
   public:
     explicit VoiceMeter(bool output = false) : output_(output) {
         setAccessibleName(output ? "Filtered microphone output" : "Level before sensitivity and gain");
+        setAccessibleDescription("Silent");
         setToolTip(output ? "Peak level sent to Vocum Microphone after volume and gain."
                           : "The marker shows the live opening threshold.");
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setFixedHeight(18);
     }
     void showLevel(int db, int threshold, bool continuous) {
+        if (db_ == db && threshold_ == threshold && continuous_ == continuous) return;
         db_ = db;
         threshold_ = threshold;
         continuous_ = continuous;
@@ -358,7 +360,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, Preferences saved, Updates &upda
                                std::function<void()> scanGpus)
     : AeroDialog(parent), saved_(std::move(saved)), look_(saved_.look), updates_(updates),
       preview_(std::move(preview)), refresh_(std::move(refresh)), previewAudio_(std::move(previewAudio)),
-      listen_(std::move(listen)), scanGpus_(std::move(scanGpus)) {
+      listen_(std::move(listen)), scanGpus_(std::move(scanGpus)), draftInput_(saved_.input) {
     setObjectName("vocumSettings");
     setWindowTitle("Vocum Beta settings");
     setModal(true);
@@ -588,7 +590,7 @@ void SettingsDialog::buildMicrophone() {
     processing->addWidget(gpuHint_ = label("Looking for compatible NVIDIA GPUs…"));
     connect(gpuChoice_, &QComboBox::currentIndexChanged, this, [this] {
         gpuChoice_->setToolTip(Qt::convertFromPlainText(gpuChoice_->currentText()));
-        gpuHint_->setText(gpuChoice_->currentIndex() == 0 ? "Automatic uses the first compatible NVIDIA GPU."
+        gpuHint_->setText(gpuChoice_->currentIndex() == 0 ? "Automatic uses the first available compatible NVIDIA GPU."
             : gpuChoice_->currentData(Qt::UserRole + 1).toBool()
                 ? "This GPU is unavailable. Select Automatic or reconnect it before filtering."
                 : "Vocum will use this GPU even if the device order changes.");
@@ -601,6 +603,7 @@ void SettingsDialog::buildMicrophone() {
     destination->addWidget(voice, 0, Qt::AlignLeft);
     connect(voice, &QPushButton::clicked, this, [this] { select(Voice); });
     connect(input_, &QComboBox::currentIndexChanged, this, [this] {
+        draftInput_ = selectedInput();
         describe();
         // A missing saved mic can be replaced in this dialog before Save.
         if (input_->isEnabled()) {
@@ -821,11 +824,11 @@ void SettingsDialog::audioChanged(bool send) {
     if (send) previewAudio_(value);
 }
 
-void SettingsDialog::syncListen(bool listening, bool available, bool raw, const QString &message) {
+void SettingsDialog::syncListen(bool listening, bool available, bool canSwitch, bool raw, const QString &message) {
     const QSignalBlocker guard(listenButton_);
     const QSignalBlocker sourceGuard(listenSource_);
     if (listening) listenSource_->setCurrentIndex(raw ? 1 : 0);
-    listenSource_->setEnabled(available);
+    listenSource_->setEnabled(available && canSwitch);
     listenButton_->setChecked(listening);
     listenButton_->setEnabled(available);
     listenButton_->setText(listening ? "Stop listening" : "Listen");
@@ -1070,13 +1073,16 @@ void SettingsDialog::syncSession(const Panel &panel, bool scanning, bool loginBu
     const auto &source = *panel.input;
     if (!scanning) {
         const QSignalBlocker guard(input_);
-        const auto preferred = inputLoaded_ ? input_->currentData().toString() : saved_.input;
+        // Keep the draft by ID across removal and reconnection. A refresh
+        // must never silently substitute the panel's microphone for it.
+        if (draftInput_.isEmpty()) draftInput_ = source.currentData().toString();
         input_->clear();
         for (int i = 0; i < source.count(); ++i)
             input_->addItem(source.itemText(i), source.itemData(i));
-        const auto pos = input_->findData(preferred);
-        input_->setCurrentIndex(pos < 0 ? source.currentIndex() : pos);
-        inputLoaded_ = true;
+        const int pos = input_->findData(draftInput_);
+        input_->setPlaceholderText(pos < 0 && !draftInput_.isEmpty() ? "Selected microphone unavailable"
+                                                                     : "Select a microphone");
+        input_->setCurrentIndex(pos);
     }
     input_->setEnabled(source.isEnabled());
     gpuChoice_->setEnabled(panel.refresh->isEnabled());

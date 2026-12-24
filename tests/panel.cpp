@@ -945,6 +945,37 @@ void testConsoleMeter() {
 void testInstruments(VocumWindow &window) {
     auto *panel = static_cast<Panel *>(get<QWidget>(&window, "controlPanel"));
     auto *dial = panel->strength;
+    if (QApplication::platformName() == "offscreen") {
+        // A hidden window receives a final zero when its worker stops.
+        // Reopening it must never restore a stale peak or repaint silence.
+        panel->setLevels(0, 0);
+        settle();
+        const auto quiet = dial->grab().toImage();
+        panel->setLevels(1, 1);
+        settle();
+        window.hide();
+        panel->setLevels(0, 0);
+        window.show();
+        settle();
+        check(dial->grab().toImage() == quiet, "stopping in the tray clears the dial");
+        struct Counter : QObject {
+            int paints = 0;
+            bool eventFilter(QObject *, QEvent *event) override {
+                if (event->type() == QEvent::Paint) ++paints;
+                return false;
+            }
+        } counter;
+        panel->installEventFilter(&counter);
+        for (int i = 0; i < 5; ++i) {
+            panel->setLevels(0, 0);
+            settle();
+        }
+        check(!counter.paints, "stable silence should not repaint the panel");
+        panel->setLevels(.5, .5);
+        settle();
+        check(counter.paints > 0, "changing peaks still repaint the panel");
+        panel->setLevels(0, 0);
+    }
     auto *d = settings(window);
     press(d, "navThemes");
     for (const auto &s : themeList()) {
@@ -1129,7 +1160,7 @@ int main(int argc, char **argv) {
     app.setQuitOnLastWindowClosed(false);
     const auto scenario = app.arguments().value(1);
     trayPresent = scenario != "--return" && scenario != "--no-tray" && scenario != "--dock-geometry";
-    VocumWindow window(QIcon(":/vocum/vocum.svg"), scenario == "--missing-login",
+    VocumWindow window(QIcon(":/vocum/vocum.svg"), scenario == "--missing-login" || scenario == "--login-settings",
                        scenario == "--tray-host" ? +[] { return QSystemTrayIcon::isSystemTrayAvailable(); }
                                                  : &simulatedTrayAvailable);
     window.show();
@@ -1139,6 +1170,42 @@ int main(int argc, char **argv) {
     auto *start = get<QPushButton>(&window, "primary");
     auto *slider = get<QSlider>(&window, "suppression");
     QTimer::singleShot(0, &app, [&] {
+        if (scenario == "--login-settings") {
+            auto *retry = get<QTimer>(&window, "loginRetry");
+            check(QTest::qWaitFor([&] { return retry->isActive(); }), "login waiting for a saved input");
+            auto *d = settings(window);
+            check(!retry->isActive(), "opening settings cancels unattended microphone startup");
+            check(!get(d, "settingsListen")->isEnabled() && !start->isEnabled(), "no substitute microphone");
+            press(d, "cancelSettings");
+            check(!retry->isActive() && QSettings().value("input") == "other", "login choice retained");
+            app.quit();
+            return;
+        }
+        if (scenario == "--draft-reconnect") {
+            check(QTest::qWaitFor([&] { return start->isEnabled(); }), "initial microphones");
+            auto *d = settings(window);
+            press(d, "navMicrophone");
+            auto *input = get<QComboBox>(d, "settingsInput");
+            input->setCurrentIndex(input->findData("other"));
+            auto refresh = [&](const QByteArray &behavior) {
+                QFile config(QDir::homePath() + "/behavior");
+                check(config.open(QFile::WriteOnly) && config.write(behavior) == behavior.size(), "input change");
+                config.close();
+                press(d, "refreshInputs");
+                check(QTest::qWaitFor([&] { return get(d, "refreshInputs")->isEnabled(); }), "rescan");
+            };
+            refresh("only-sample");
+            check(input->count() == 1 && input->currentIndex() == -1 && !get(d, "settingsListen")->isEnabled() &&
+                  !get(d, "loginMode2")->isEnabled(), "no silent switch to a different input");
+            refresh("");
+            check(input->currentData() == "other" && get(d, "settingsListen")->isEnabled(),
+                  "reconnected draft selection restored");
+            refresh("only-sample");
+            press(d, "saveSettings");
+            check(QSettings().value("input") == "sample", "unavailable draft cannot replace the saved mic");
+            app.quit();
+            return;
+        }
         if (scenario == "--missing-login" || scenario == "--missing-device") {
             auto *inputs = get<QComboBox>(&window, "inputMicrophone");
             check(QTest::qWaitFor([&] { return inputs->isEnabled(); }), "alternate inputs found");

@@ -26,12 +26,16 @@ def check(engine, directory):
     run("--check", error="opened first card")
     run("--check", REVERSE="1", error="opened second card")
     for model in ("--check", "--check-classic"):
+        run(model, BUSY="1", error="opened second card")
+        run(model, BUSY="2", REVERSE="1", error="opened first card")
+        run(model, BUSY="12", error="second card busy")
+        run(model, "--gpu", cards[0]["id"], BUSY="1", error="first card busy")
         run(model, "--gpu", cards[1]["id"], error="opened second card")
         run(model, "--gpu", cards[1]["id"], REVERSE="1", error="opened second card")
         run(model, "--gpu", cards[1]["id"], REMOVE="1", error="unavailable")
         run(model, "--gpu", cards[0]["id"], DUPLICATE="1", error="unavailable")
         run(model, "--gpu", "unknown", error="unavailable")
-    print("PASS CUDA discovery, order changes, both models, unavailable, duplicate and unsupported GPUs")
+    print("PASS CUDA discovery, automatic fallback, pinned GPU, both models, missing, duplicate and unsupported GPUs")
 
 
 if __name__ == "__main__":

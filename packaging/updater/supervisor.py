@@ -22,7 +22,7 @@ EXIT_RESUME_FILTER = 43
 # Run under Python -I so imports cannot come from the working directory.
 sys.path.insert(0, str(HERE))
 from installation import Installation, clean_env, command, digest, regular
-from releases import PICKER_CACHE_SECONDS, UpdateError, publication_dates, require
+from releases import PICKER_CACHE_SECONDS, STAGES, UpdateError, publication_dates, require
 
 
 def acknowledge(info):
@@ -142,6 +142,14 @@ class Session:
                     downgrade=item.number < self.install.current,
                     legacy_v3=item.edition != self.info['edition'])
 
+    def can_resume(self, item):
+        # --login-filter opens the target's saved microphone. Stable and beta
+        # have independent profiles. Don't assume a profile for other stages.
+        current, target = self.install.current, item.number
+        early = self.install.selected.prerelease if self.install.selected else item.source_tag is not None
+        return (target > current and target[3] == current[3]
+                and STAGES[target[3]] == ('beta' if early else None))
+
     def serve(self):
         try:
             with os.fdopen(self.channel[0], 'rb') as stream:
@@ -177,7 +185,8 @@ class Session:
                                     isinstance(msg.get('id'), str), 'selection')
                             item = self.install.select(msg['id'], self.progress, include_prereleases=previews,
                                                        legacy=legacy)
-                            self.send('ready', selected=True, **self.describe(item, self.install.selected.prerelease))
+                            self.send('ready', selected=True, can_resume=self.can_resume(item),
+                                      **self.describe(item, self.install.selected.prerelease))
                         elif kind == 'check':
                             previews = msg.get('include_prereleases', False)
                             require(type(previews) is bool)
@@ -185,6 +194,7 @@ class Session:
                             release = self.install.check(self.progress, include_prereleases=previews)
                             if release:
                                 self.send('ready', version=release.version, revision=release.revision,
+                                          can_resume=self.can_resume(release),
                                           prerelease=release.source_tag is not None, id=release.digest)
                             else:
                                 self.send('current')
@@ -198,11 +208,9 @@ class Session:
                                 require(item == choice.release and msg.get('legacy_v3') is
                                         (item.edition != self.info['edition']), 'selection')
                                 require(msg.get('include_prereleases') is True or not choice.prerelease, 'channel')
-                                # An older build can interpret the microphone or its settings
-                                # differently. Always open it with capture off.
-                                require(not msg['resume'] or item.number > self.install.current, 'selection')
                             else:
                                 require(item.number > self.install.current, 'downgrade')
+                            require(not msg['resume'] or self.can_resume(item), 'selection')
                             self.install.prepare()
                             self.resume = msg['resume']
                             self.confirmed = time.monotonic()

@@ -12,11 +12,11 @@ int main(int argc, char** argv) {
     Denoiser denoiser(classic ? Model::Classic : Model::Temporal);
     Activity detector;
     std::array<float, hop> input{}, output{};
-    while (const auto n = std::fread(input.data(), sizeof(float), hop, stdin)) {
-        if (n != hop) return 1;
+    while (const auto bytes = std::fread(input.data(), 1, sizeof(input), stdin)) {
+        if (bytes != sizeof(input)) return 1;
         denoiser.process(input.data(), output.data(), 1.f);
         const auto values = detector.analyze(denoiser.frame(), classic);
         if (std::fwrite(values.data(), sizeof(float), values.size(), stdout) != values.size()) return 1;
     }
-    return std::ferror(stdin) ? 1 : 0;
+    return std::ferror(stdin) || std::fflush(stdout) ? 1 : 0;
 }

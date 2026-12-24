@@ -151,7 +151,13 @@ struct Denoiser::Impl {
             const auto& gpu = cards[index];
             if (!gpuId.empty() && gpu.id != gpuId) continue;
             // Blocking waits keep the audio worker from busy-spinning on the CPU.
-            driver.check(driver.create(&context,4,gpu.device), "Opening GPU context");
+            Handle opened = nullptr;
+            const int result = driver.create(&opened, 4, gpu.device);
+            // Enumeration can include a busy or exclusive card. Automatic
+            // may try the next one, but never redirect a pinned session.
+            if (result && gpuId.empty() && index + 1 < cards.size()) continue;
+            driver.check(result, "Opening GPU context");
+            context = opened;
             deviceName = gpu.name;
             activeIndex = static_cast<int>(index);
             if (cards.size() > 1 && !gpu.bus.empty()) deviceName += " · PCI " + gpu.bus;

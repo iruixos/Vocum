@@ -109,8 +109,19 @@ int main() {
                 "steady headphone source must stay transparent");
     }
     std::puts("PASS isolated, click-free headphone source transitions within one block");
+    raw = {NAN, INFINITY, -INFINITY, -1.e20f, 1.e20f, 1.2f};
+    for (float& sample : raw) sample = sanitize(sample);
+    require(raw[0] == 0 && raw[1] == 0 && raw[2] == 0 && raw[3] == -2 && raw[4] == 2 && raw[5] == 1.2f,
+            "invalid raw samples or lost headroom");
+    for (bool original : {true, false, true}) {
+        const float* samples = mix.select(raw.data(), filtered.data(), original);
+        for (size_t i = 0; i < frame_size; ++i)
+            require(std::isfinite(samples[i]) && std::abs(samples[i]) <= 2.f && filtered[i] == .8f,
+                    "invalid headphone samples or edits to the virtual microphone");
+    }
+    std::puts("PASS invalid raw samples removed before headphone playback and source switches");
     checkChunks();
-    for (size_t period: {64, 96, 128, 192, 240, 256, 320, 441, 480, 512, 960, 1024, 2048, 4096}) {
+    for (size_t period: {64, 96, 128, 192, 240, 256, 320, 441, 480, 512, 960, 1024, 2048, 4096, 6144, 8192}) {
         for (size_t offset = 0; offset < frame_size; offset += 13) {
             Sink s;
             size_t residual = offset;
@@ -124,6 +135,15 @@ int main() {
                 require(!s.state.underruns, "startup underrun");
             }
             require(s.consumed > 120 * period, "startup too long");
+            while (s.state.playing) s.play(period);
+            require(s.state.underruns == 1, "starvation should leave no old samples");
+            for (int block = 0; block < 40; ++block) {
+                residual += period;
+                s.submit(residual / frame_size);
+                residual %= frame_size;
+                s.play(period);
+            }
+            require(s.state.playing && s.state.underruns == 1, "second underrun after recovery");
         }
     }
     Sink s;
@@ -139,5 +159,5 @@ int main() {
     require(s.state.playing && s.state.underruns == 1, "failed to restart");
     s.state.reset();
     require(!s.state.recovery && !s.state.playing && !s.state.startup, "stale connection state");
-    std::puts("PASS 14 graph periods, 37 alignments, continuous samples, underrun recovery and reset");
+    std::puts("PASS 16 graph periods through 8192 frames, 37 alignments, continuous samples, recovery and reset");
 }

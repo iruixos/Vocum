@@ -174,6 +174,8 @@ class VocumWindow : public QWidget {
         trayCheck_.setParent(this);
         connect(&trayCheck_, &QTimer::timeout, this, [this] { syncTray(); });
         trayCheck_.start(3000);
+        loginRetry_.setObjectName("loginRetry");
+        loginRetry_.setParent(this);
         loginRetry_.setSingleShot(true);
         connect(&loginRetry_, &QTimer::timeout, this, [this] { discover(); });
         if (loginPending_) loginWait_.start();
@@ -415,7 +417,8 @@ class VocumWindow : public QWidget {
         else if (!available) message = scanning_ ? "Looking for microphones…" : "Choose a microphone to listen.";
         else message = running ? "Your call hears changes live. Save to keep them. Listen with headphones."
                                : "Use headphones to preview your voice. Save to keep your changes.";
-        dialog_->syncListen(listening, available, monitorRaw_, message);
+        const bool canSwitch = mode_ == Mode::Idle || (running && !monitorPending_);
+        dialog_->syncListen(listening, available, canSwitch, monitorRaw_, message);
     }
 
     void openSettings() {
@@ -426,6 +429,12 @@ class VocumWindow : public QWidget {
             return;
         }
         if (dialog_) return;
+        if (loginPending_) {
+            // Editing settings takes over from unattended login. A device
+            // reconnect must not start capture while previewing a draft.
+            cancelLoginStart();
+            renderState();
+        }
         vocum::Preferences saved;
         saved.look = look_;
         saved.closeToTray = closeToTray_;
@@ -502,7 +511,7 @@ class VocumWindow : public QWidget {
         if (mode_ == Mode::Idle || listenOnly_) {
             if (value.gpu != old.gpu) settings_.setValue("processingGpu", value.gpu);
             const int input = panel_->input->findData(value.input);
-            if (!scanning_ && input >= 0 && value.input != old.input) {
+            if (!scanning_ && input >= 0 && (value.input != old.input || input != panel_->input->currentIndex())) {
                 panel_->input->setCurrentIndex(input);
                 selectInput();
             }
@@ -716,12 +725,11 @@ class VocumWindow : public QWidget {
         if (quitAfterStop_ || updateExit_) return;
         // Only the supervisor's final, digest-matched request can reach this
         // path. Never restart the monitor output or change the login mode.
-        const bool active = !listenOnly_ && (mode_ == Mode::Running || mode_ == Mode::Starting);
-        const bool waiting = loginPending_ && !preferredInput_.isEmpty();
+        const bool active = !listenOnly_ && mode_ == Mode::Running;
         cancelLoginStart();
         if (resume && active) settings_.setValue("input", panel_->input->currentData());
         settings_.sync();
-        updateExit_ = resume && (active || waiting) && settings_.status() == QSettings::NoError ? 43 : 42;
+        updateExit_ = resume && active && settings_.status() == QSettings::NoError ? 43 : 42;
         if (tray_) tray_->hide();
         setEnabled(false);
         searchTimer_.stop();
@@ -923,7 +931,7 @@ class VocumWindow : public QWidget {
 
     void renderState() {
         const bool idle = mode_ == Mode::Idle;
-        updates_->setFiltering(loginPending_ || (!listenOnly_ && (mode_ == Mode::Starting || mode_ == Mode::Running)));
+        updates_->setFiltering(!listenOnly_ && mode_ == Mode::Running);
         panel_->input->setEnabled(idle && !scanning_ && panel_->input->count() > 0);
         panel_->refresh->setEnabled(idle && !scanning_);
         panel_->model->setEnabled(idle || mode_ == Mode::Running);
@@ -1056,6 +1064,16 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
+    // Diagnostic commands must never fall through to a desktop launch.
+    // Only the exact login command authorizes automatic microphone use.
+    const bool loginFilter = argc == 2 && flag == "--login-filter";
+    for (int i = 1; i < argc; ++i) {
+        const QByteArray arg = argv[i];
+        if ((arg.startsWith("--") && !loginFilter && !(argc == 2 && arg == "--login")) || arg == "-h") {
+            std::fputs("Invalid arguments. Run vocum --help for usage.\n", stderr);
+            return 2;
+        }
+    }
     QApplication app(argc, argv);
     QApplication::setApplicationName("VocumBeta");
     QApplication::setApplicationDisplayName("Vocum Beta");
@@ -1068,7 +1086,6 @@ int main(int argc, char **argv) {
     app.setStyle("Fusion");
     const QIcon icon(":/vocum/vocum.svg");
     const auto windowIcons = vocum::waylandIcons();
-    const bool loginFilter = app.arguments().contains("--login-filter");
     VocumWindow window(icon, loginFilter);
     vocum::connectGuiActivation(instance, window);
     if (!loginFilter || !window.hasTray()) window.show();

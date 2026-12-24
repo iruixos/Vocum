@@ -160,6 +160,23 @@ class ReleaseTests(unittest.TestCase):
             result = releases.latest(self.key, self.edition, include_prereleases=True)
             self.assertEqual(result[0], item)
 
+    def test_conflicting_highest_release_is_not_selected_by_feed_order(self):
+        stable = self.pair('2.0.10')
+        builds = [self.picker_manifest('2.1.0beta1', digest=c * 64) for c in 'ab']
+        for first, second in [builds, builds[::-1]]:
+            with patch('releases.atom_tags', return_value=['one', 'two']), \
+                 patch('releases.metadata', side_effect=[*stable, *first, *second]), \
+                 self.assertRaisesRegex(UpdateError, 'conflict'):
+                releases.latest(self.key, self.edition, include_prereleases=True)
+
+    def test_invalid_preview_cannot_mean_up_to_date(self):
+        stable = self.pair('2.0.10')
+        with patch('releases.atom_tags', return_value=['beta', 'bare']), \
+             patch('releases.metadata', side_effect=[*stable, self.pair('2.1.0beta1')[0],
+                                                    b'x' * 64, UpdateError('missing')]), \
+             self.assertRaisesRegex(UpdateError, 'signature'):
+            releases.latest(self.key, self.edition, include_prereleases=True, current=releases.order('2.0.10', 1))
+
     def test_new_stable_has_priority_when_finishing_beta(self):
         with patch('releases.atom_tags') as feed, patch('releases.metadata', side_effect=self.pair('1.3.0')):
             release, _, _ = releases.latest(self.key, self.edition, include_prereleases=True,
@@ -468,7 +485,7 @@ class ReleaseTests(unittest.TestCase):
         return install
 
     @contextmanager
-    def fixture_feed(self, payload=None):
+    def fixture_feed(self, payload=None, runtime=b'{"event":"runtime"}'):
         real_run = subprocess.run
         with patch('installation.latest', return_value=self.release()), \
              patch('releases.response', return_value=io.BytesIO(payload or self.data)), \
@@ -476,9 +493,46 @@ class ReleaseTests(unittest.TestCase):
             def probe(args, **kwargs):
                 if args[-1] == '--version':
                     return subprocess.CompletedProcess(args, 0, stdout=b'Vocum 2.0.10\n')
+                if args[-1] == '--check-runtime':
+                    return subprocess.CompletedProcess(args, 0 if runtime else 1, stdout=runtime)
                 return real_run(args, **kwargs)
             runner.side_effect = probe
             yield
+
+    def test_preflight_never_passes_unknown_flags_to_legacy_images(self):
+        item = self.release()[0]
+        for version in installation.LEGACY_V3:
+            probe = subprocess.CompletedProcess([], 0, stdout=f'Vocum {version}\n'.encode())
+            with patch('installation.subprocess.run', return_value=probe) as runner:
+                installation.probe_target(self.folder / 'pending', replace(item, version=version))
+                runner.assert_called_once()
+                self.assertEqual(runner.call_args.args[0][-1], '--version')
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_gui_without_a_working_audio_helper_never_becomes_ready(self):
+        install = self.installation()
+        old = install.image.read_bytes()
+        for runtime in [b'', b'invalid', b'{"event":"error"}', b'[]']:
+            with self.fixture_feed(runtime=runtime), self.assertRaisesRegex(UpdateError, 'incompatible'):
+                install.check(lambda *a: None)
+            self.assertIsNone(install.release)
+            self.assertEqual(install.image.read_bytes(), old)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_sync_failure_after_exchange_restores_original_without_quarantining(self):
+        install = self.installation()
+        old = install.image.read_bytes()
+        with self.fixture_feed():
+            install.check(lambda *a: None)
+        install.prepare()
+        with patch.object(install, 'sync', side_effect=[OSError('failed sync'), None]), \
+             self.assertRaisesRegex(OSError, 'failed sync'):
+            install.swap()
+        self.assertEqual(install.image.read_bytes(), old)
+        self.assertEqual(install.pending.read_bytes(), self.data)
+        state = json.loads(install.state_file.read_text())
+        self.assertNotIn('trial', state)
+        self.assertNotIn('failed', state)
 
     @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
     def test_damaged_download_not_executable(self):

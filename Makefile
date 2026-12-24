@@ -83,8 +83,33 @@ $(gui_resources): resources/vocum.qrc resources/skyline.png $(wildcard resources
 $(gui_moc): ui/loginportal.hpp | $(BUILD)
 	"$(MOC)" "$<" -o "$@"
 
-$(BUILD)/vocum: Makefile PKGBUILD $(gui_sources) $(glass_sources) $(gui_resources) $(gui_moc) $(wildcard ui/*.hpp) $(voice_headers) | $(BUILD)
-	$(compile) $(glass_flags) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' -DVOCUM_ENGINE_RELATIVE_PATH='"$(engine_relative_path)"' $(shell $(PKG_CONFIG) --cflags $(gui_libs)) -I"$(KF6_INCLUDEDIR)/KDBusAddons" $(gui_sources) $(glass_sources) "$(gui_resources)" "$(gui_moc)" $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs)) -lKF6DBusAddons -o "$@"
+# Share the widgets, generated resources and portal code with the panel tests.
+# The test adapter includes main.cpp with its own main, so link exactly one entry point.
+gui_flags := $(glass_flags) $(shell $(PKG_CONFIG) --cflags $(gui_libs)) -I"$(KF6_INCLUDEDIR)/KDBusAddons"
+gui_defines = -DVOCUM_VERSION='"$(VOCUM_VERSION)"' -DVOCUM_ENGINE_RELATIVE_PATH='"$(engine_relative_path)"'
+gui_generated = $(gui_resources:.cpp=.o) $(gui_moc:.cpp=.o)
+gui_objects = $(patsubst %.cpp,$(BUILD)/%.o,$(gui_sources) $(filter %.cpp,$(glass_sources)))
+gui_common = $(filter-out $(BUILD)/ui/main.o,$(gui_objects)) $(gui_generated) $(filter %.o,$(glass_sources))
+
+$(BUILD)/ui:
+	mkdir -p "$@"
+
+$(BUILD)/ui/wayland_icons.o: $(if $(filter $(BUILD)/xdg-icon.o,$(glass_sources)),$(BUILD)/xdg-icon.h)
+$(BUILD)/ui/wayland_blur.o: $(BUILD)/background-effect.h
+$(BUILD)/ui/main.o $(BUILD)/test-panel.o: PKGBUILD
+$(BUILD)/ui/%.o: ui/%.cpp Makefile | $(BUILD)/ui
+	$(compile) $(gui_flags) $(gui_defines) -MMD -MP -c "$<" -o "$@"
+
+$(gui_generated): $(BUILD)/%.o: $(BUILD)/%.cpp Makefile
+	$(compile) $(gui_flags) -MMD -MP -c "$<" -o "$@"
+
+$(BUILD)/test-panel.o: tests/panel.cpp Makefile | $(BUILD)
+	$(compile) $(gui_flags) $(gui_defines) $(shell $(PKG_CONFIG) --cflags Qt6Test) -MMD -MP -c "$<" -o "$@"
+
+-include $(gui_objects:.o=.d) $(gui_generated:.o=.d) $(BUILD)/test-panel.d
+
+$(BUILD)/vocum: $(BUILD)/ui/main.o $(gui_common)
+	$(compile) $^ $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs)) -lKF6DBusAddons -o "$@"
 
 $(BUILD)/vocum-engine: Makefile PKGBUILD $(engine_sources) engine/temporal.f32 audio/routing.hpp $(wildcard engine/*.hpp) $(voice_headers) | $(BUILD)
 	$(compile) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' $(shell $(PKG_CONFIG) --cflags $(engine_libs)) $(engine_sources) $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(engine_libs)) -ldl -pthread -o "$@"
@@ -134,18 +159,18 @@ $(BUILD)/test-voice: tests/voice.cpp $(voice_sources) engine/spectrum.cpp $(voic
 	$(compile) $(filter %.cpp,$^) $(reference_libs) $(shell $(PKG_CONFIG) --cflags --libs Qt6Core) -o "$@"
 
 .PHONY: test
-test: $(BUILD)/test-echo $(BUILD)/test-voice $(BUILD)/test-playout $(BUILD)/temporal-reference $(BUILD)/test-panel $(BUILD)/vocum-engine
+test: $(BUILD)/test-echo $(BUILD)/test-voice $(BUILD)/test-playout $(BUILD)/temporal-reference $(BUILD)/classic-reference $(BUILD)/test-panel $(BUILD)/vocum-engine
 	$(BUILD)/test-echo
 	$(BUILD)/test-voice
 	$(BUILD)/test-playout
 	python3 -B tests/gpus.py $(BUILD)/vocum-engine
 	python3 -B tests/panel.py $(BUILD)/test-panel
-	python3 -B engine/training/check_filter.py $(BUILD)/temporal-reference
+	python3 -B engine/training/check_filter.py $(BUILD)/temporal-reference --classic $(BUILD)/classic-reference
 	python3 -B -m unittest discover -s tests
 	python3 -B packaging/appimage/test_apprun.py
 
-$(BUILD)/test-playout: tests/playout.cpp audio/routing.cpp audio/routing.hpp | $(BUILD)
+$(BUILD)/test-playout: tests/playout.cpp audio/routing.cpp audio/routing.hpp engine/sample.hpp engine/voice_settings.hpp | $(BUILD)
 	$(compile) tests/playout.cpp $(shell $(PKG_CONFIG) --cflags --libs libpipewire-0.3) -o "$@"
 
-$(BUILD)/test-panel: Makefile PKGBUILD tests/panel.cpp $(gui_sources) $(glass_sources) $(gui_resources) $(gui_moc) $(wildcard ui/*.hpp) $(voice_headers) | $(BUILD)
-	$(compile) $(glass_flags) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' -DVOCUM_ENGINE_RELATIVE_PATH='"$(engine_relative_path)"' $(shell $(PKG_CONFIG) --cflags $(gui_libs) Qt6Test) -I"$(KF6_INCLUDEDIR)/KDBusAddons" tests/panel.cpp $(filter-out ui/main.cpp,$(gui_sources)) $(glass_sources) "$(gui_resources)" "$(gui_moc)" $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs) Qt6Test) -lKF6DBusAddons -o "$@"
+$(BUILD)/test-panel: $(BUILD)/test-panel.o $(gui_common)
+	$(compile) $^ $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs) Qt6Test) -lKF6DBusAddons -o "$@"

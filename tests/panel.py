@@ -21,6 +21,9 @@ if sys.argv[1:] == ['--list-gpus']:
     print(json.dumps(dict(gpus=cards[::-1] if mode == 'reverse' else cards[:1] if mode == 'one' else cards)))
     sys.exit()
 if sys.argv[1:] == ['--list']:
+    if mode == 'only-sample':
+        print(json.dumps(dict(default='sample', sources=[dict(id='sample', name='USB microphone')])))
+        sys.exit()
     if mode == 'duplicates':
         print(json.dumps(dict(default='twice', sources=[
             dict(id=' '), dict(id='vocum.microphone'), dict(id='twice'), dict(id='twice'),
@@ -252,6 +255,8 @@ def main():
         check_picker(root, env)
         for scenario, profile, mode in (
             ("--missing-login", "input=missing", ""),
+            ("--login-settings", "input=other", "only-sample"),
+            ("--draft-reconnect", "input=sample", ""),
             ("--missing-device", "input=missing", "duplicates"),
             ("--watchdog", "strength=broken", "default"),
         ):

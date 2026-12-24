@@ -48,7 +48,7 @@ class SettingsDialog final : public AeroDialog {
                    std::function<void(const AudioSettings &)> previewAudio, std::function<void(bool, bool)> listen,
                    std::function<void()> scanGpus);
     void syncSession(const Panel &panel, bool scanning, bool loginBusy, bool trayAvailable, const QString &gpu);
-    void syncListen(bool listening, bool available, bool raw, const QString &message);
+    void syncListen(bool listening, bool available, bool canSwitch, bool raw, const QString &message);
     QString selectedInput() const;
     QString selectedGpu() const;
     void setGpus(const QJsonArray &devices);
@@ -104,7 +104,8 @@ class SettingsDialog final : public AeroDialog {
     int clipWarning_ = 0;
     QPushButton *refreshButton_, *highlight_;
     QWidget *highlightRow_;
-    bool themeChosen_ = false, openUpdates_ = false, inputLoaded_ = false;
+    QString draftInput_;
+    bool themeChosen_ = false, openUpdates_ = false;
 };
 
 } // namespace vocum

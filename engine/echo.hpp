@@ -58,7 +58,7 @@ private:
     GstFFTF32 *forward = nullptr, *inverse = nullptr;
     float backgroundError = 0, foregroundError = 0;
     float covariance = 0, variance = 0, coherence = 0;
-    int playbackTail = 0;
+    int playbackTail = 0, historyTail = 0;
     int newest = 0, constrained = 0;
 };
 }

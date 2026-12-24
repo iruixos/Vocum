@@ -73,6 +73,7 @@ class Beta(unittest.TestCase):
         self.assertEqual("beta-1.3.0-6", release_tag("1.3.0beta6"))
         self.assertEqual("beta-1.3.0-7", release_tag("1.3.0beta7"))
         self.assertEqual("beta-1.3.0-8", release_tag("1.3.0beta8"))
+        self.assertEqual("beta-1.3.0-9", release_tag("1.3.0beta9"))
         self.assertEqual("beta-1.3.0-10", release_tag("1.3.0beta10"))
         self.assertEqual("beta-1.3.0-1-r2", release_tag("1.3.0beta1", 2))
         self.assertEqual("release-1.2.4", release_tag("1.2.4"))
@@ -126,6 +127,7 @@ class Beta(unittest.TestCase):
             "resources/Wayland-icons-COPYING",
             "ui/ext-background-effect-v1.xml",
             "engine/voice.cpp",
+            "engine/sample.hpp",
             "service/voice_options.hpp",
             "engine/training/speaker/study.py",
             "resources/KAD-COPYING",

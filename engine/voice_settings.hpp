@@ -4,8 +4,7 @@
 namespace vocum {
 enum class Sensitivity : std::uint8_t { Open, Automatic, Manual };
 
-// A complete snapshot fits in a single atomic load on the audio worker.
-struct alignas(8) VoiceSettings {
+struct VoiceSettings {
     static constexpr int minThreshold = -72, maxThreshold = -20;
     static constexpr int minTarget = -28, maxTarget = -16;
     static constexpr int minVolume = -24, warnVolume = 12, maxVolume = 24;
@@ -18,5 +17,16 @@ struct alignas(8) VoiceSettings {
     std::int8_t volumeDb = 0;
     bool enabled() const { return autoGain || lowCut || sensitivity != Sensitivity::Open || volumeDb != 0; }
     bool operator==(const VoiceSettings&) const = default;
+};
+
+// One control message becomes visible at one audio block boundary. The
+// worker, headphone mixer and live setup description all use that block's copy.
+struct alignas(8) ProcessingSettings {
+    VoiceSettings voice;
+    std::uint8_t strength;
+    bool classic : 1;
+    bool echo : 1;
+    bool raw : 1;
+    bool operator==(const ProcessingSettings&) const = default;
 };
 }

@@ -14,6 +14,9 @@
   <url type="homepage">https://vocum.app/</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.3.0beta9" type="development" date="2026-12-24">
+      <description><p>Keep fully muted audio silent and use less CPU for speaker echo cancellation. AppImage updates leave filtering off when switching between beta and stable microphone profiles.</p></description>
+    </release>
     <release version="1.3.0beta8" type="development" date="2026-12-24">
       <description><p>Try four new themes and smoother voice levels after short pauses. AppImage users can choose an older signed version. Vocum Sampler can capture the current filter settings while recording.</p></description>
     </release>

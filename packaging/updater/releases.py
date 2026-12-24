@@ -445,6 +445,8 @@ def latest(key, edition, *, include_prereleases=False, current=None):
         raise UpdateError('feed') from exc
     # An Atom entry can describe an older release, a pre-release or a bare tag.
     # Compare only authenticated builds, never feed dates or title text.
+    conflict = False
+    verification_failure = None
     for tag in tags:
         try:
             raw = metadata(NAME, LIMIT, tag)
@@ -457,9 +459,19 @@ def latest(key, edition, *, include_prereleases=False, current=None):
                 if not best or (current is not None and best[0].number <= current):
                     raise
                 break
+            # Ignore bare tags and older builds without a compatible edition.
+            # A failed verification cannot establish that we're up to date.
+            if str(exc) not in ('missing', 'edition', 'expired'):
+                verification_failure = exc
             continue
         if not best or item.number > best[0].number:
             best = item, raw, signature
+            conflict = False
+        elif item.number == best[0].number and item.digest != best[0].digest:
+            conflict = True
+    require(not conflict, 'conflict')
+    if verification_failure and (not best or (current is not None and best[0].number <= current)):
+        raise verification_failure
     if not best:
         raise failure
     return best

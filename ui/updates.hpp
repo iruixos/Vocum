@@ -74,7 +74,7 @@ private:
     bool browsing_ = false, listing_ = false, resumeStartup_ = false;
     State state_ = State::Idle;
     bool connected_ = false, supported_ = false, preview_ = false;
-    bool filtering_ = false, resume_ = false, pendingNotice_ = false;
+    bool filtering_ = false, canResume_ = false, resume_ = false, pendingNotice_ = false;
 };
 
 }

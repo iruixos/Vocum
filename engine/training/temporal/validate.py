@@ -22,7 +22,9 @@ def apply(model, x, win, strength):
         -1,
     )
     output = torch.fft.irfft(z * (1 + strength * (full - 1))) * win
-    return (output[:, 1:, :HOP] + output[:, :-1, HOP:]).flatten(1)
+    emitted = output[:, 1:, :HOP] + output[:, :-1, HOP:]
+    muted = (frames[:, 1:, :HOP] == 0).all(dim=-1, keepdim=True)
+    return emitted.masked_fill(muted, 0).flatten(1)
 
 
 def power(x):

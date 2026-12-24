@@ -19,9 +19,9 @@
 
 Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording, and streaming on Linux. The speech model runs on your NVIDIA GPU. Audio stays on your machine, and the model ships with the app.
 
-**Vocum 1.3.0 Beta 8** brings [four new themes](#startup-and-appearance), smoother automatic gain when you start speaking again and a [version picker](#choose-a-version) for switching to earlier signed releases.
+**Vocum 1.3.0 Beta 9** keeps muted blocks silent, reduces CPU time for speaker echo cancellation and protects your microphone selection during updates.
 
-[**Download the portable AppImage**](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-8/Vocum-1.3.0beta8-x86_64.AppImage) · [Checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-8/Vocum-1.3.0beta8-x86_64.AppImage.sha256) · [What changed](RELEASE_NOTES_1.3.0beta8.md)
+[**Download the portable AppImage**](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-9/Vocum-1.3.0beta9-x86_64.AppImage) · [Checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-9/Vocum-1.3.0beta9-x86_64.AppImage.sha256) · [What changed](RELEASE_NOTES_1.3.0beta9.md)
 
 Put on headphones and press **Listen** in standby to hear your raw microphone. Start filtering to hear the change, or switch sources in **Settings → Voice & Filter**. [Set up Discord](#voice-calls-and-discord) · [Preview Aero glass](#aero-glass) · [Check your Linux desktop](#install)
 
@@ -31,11 +31,11 @@ Put on headphones and press **Listen** in standby to hear your raw microphone. S
 
 **Temporal** targets typing noise during speech. Choose **Classic** for the 1.2.4 noise model. Both work with the new [local speech and echo detectors](engine/VOICE.md). Nearby voices can still come through.
 
-[Beta 8 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-8) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta8.md) · [Measurements](engine/TEMPORAL.md) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
+[Beta 9 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-9) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta9.md) · [Measurements](engine/TEMPORAL.md) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
 
 ## Quick start
 
-1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-8/Vocum-1.3.0beta8-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-8/Vocum-1.3.0beta8-x86_64.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
+1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-9/Vocum-1.3.0beta9-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-9/Vocum-1.3.0beta9-x86_64.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
 2. Stop filtering in other copies. Select your physical **Input microphone**, put on headphones and press **Listen** on the main panel. You’ll hear your raw input. Press the same button again to stop.
 3. Open **Settings → Voice & Filter**. Choose **Filtered** and press **Listen**. Try **Use call settings** with Temporal at 85%. Switch between **Raw input** and **Filtered** as you type and speak. **Save settings** keeps your edits. Closing this private Settings preview stops it.
 4. Select **Start filtering** and choose **Vocum Microphone** in your calling app. Listen for clipped syllables or keyboard clicks. [Share feedback](https://github.com/iruixos/Vocum/issues) with the model, suppression, mic, GPU and PipeWire buffer size if known. Keep recordings private unless everyone in them agreed to share.
@@ -58,10 +58,10 @@ The isolated environments exercised X11 and Wayland windows, the updater’s fil
 
 ### Bundled AppImage (recommended)
 
-Save the [AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-8/Vocum-1.3.0beta8-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-8/Vocum-1.3.0beta8-x86_64.AppImage.sha256) to a folder you own. In that folder, run the following commands.
+Save the [AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-9/Vocum-1.3.0beta9-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-9/Vocum-1.3.0beta9-x86_64.AppImage.sha256) to a folder you own. In that folder, run the following commands.
 
 ```sh
-app=Vocum-1.3.0beta8-x86_64.AppImage
+app=Vocum-1.3.0beta9-x86_64.AppImage
 sha256sum -c "$app.sha256" &&
   chmod +x "$app" &&
   "./$app" --check-runtime &&
@@ -75,9 +75,9 @@ If [FUSE is unavailable](https://docs.appimage.org/user-guide/troubleshooting/fu
 
 ### AppImage with system libraries
 
-The [smaller system-libs file](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-8/Vocum-1.3.0beta8-x86_64-system-libs.AppImage) and [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-8/Vocum-1.3.0beta8-x86_64-system-libs.AppImage.sha256) are for desktops that already provide compatible Qt 6.8+ with SVG and the appropriate Wayland or XCB plugins, KDE Frameworks 6 (KDBusAddons and KWindowSystem), GStreamer FFT, PipeWire and a recent C++ runtime. Test it with `--check-runtime`. If any library is missing, use the bundled build. On a read-only system such as Bazzite, keep the bundled file in your home directory.
+The [smaller system-libs file](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-9/Vocum-1.3.0beta9-x86_64-system-libs.AppImage) and [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-9/Vocum-1.3.0beta9-x86_64-system-libs.AppImage.sha256) are for desktops that already provide compatible Qt 6.8+ with SVG and the appropriate Wayland or XCB plugins, KDE Frameworks 6 (KDBusAddons and KWindowSystem), GStreamer FFT, PipeWire and a recent C++ runtime. Test it with `--check-runtime`. If any library is missing, use the bundled build. On a read-only system such as Bazzite, keep the bundled file in your home directory.
 
-Existing `x86_64-v3` installations can still update. The [v3 download](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-8/Vocum-1.3.0beta8-x86_64-v3.AppImage) contains the same baseline code and libraries as the recommended bundle and keeps its own updater identity. New installations only need one AppImage.
+Existing `x86_64-v3` installations can still update. The [v3 download](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-9/Vocum-1.3.0beta9-x86_64-v3.AppImage) contains the same baseline code and libraries as the recommended bundle and keeps its own updater identity. New installations only need one AppImage.
 
 ### AppImage updates
 
@@ -87,7 +87,7 @@ Use a separate AppImage for this pre-release. The same file can be replaced by a
 - **Check and download at startup** starts off in this beta. If enabled, the first check runs after three seconds. **Repeat** defaults to **Every 6 hours**, including while hidden in the tray. Choose **Never** for startup only, or repeat every 1, 6, 12 or 24 hours. An automatic failure stays quiet. A manual check shows the reason.
 - **Include pre-releases** is off by default. Enabling it checks recent signed previews as well as the stable release. Turning it off clears an offered preview. If one is already installed, Vocum waits for a newer stable build.
 - Downloads run in the background. When a verified update is ready, the version pulses until installation, or stays highlighted if you prefer reduced motion. **Later** keeps the download, pauses further checks and lets the current session continue. A hidden or minimized window waits for you to reopen it. Quitting normally never installs an update.
-- **Restart & install** temporarily disconnects Vocum Microphone. Wait until your call or recording ends. Filtering starts off unless you explicitly choose **Resume filtering after restart**. Listening always starts off. A successful restart shows the new version and its scrollable release notes once.
+- **Restart & install** temporarily disconnects Vocum Microphone. Wait until your call or recording ends. You can choose **Resume filtering after restart** for a newer beta using the same profile. Switching to stable or downgrading starts with filtering off. Listening always starts off. A successful restart shows the new version and its scrollable release notes once.
 
 Updates use GitHub Releases over HTTPS. The updater sends no microphone audio, device list or preferences. Like other downloads, the connection exposes your IP address and the requested filenames to GitHub. The AppImage checks the signed release information, matches its own edition and verifies the file before requesting a restart. A failed launch triggers an attempt to restore the previous copy. If Vocum cannot safely update, use a manual download.
 
@@ -109,7 +109,7 @@ Installing stable turns off preview checks in this beta profile. The stable app 
 
 On first use, Vocum prefers the desktop’s default input if PipeWire reports an available match. Check the selection before pressing **Start filtering**. A saved microphone takes priority. If it disappears, reconnect it and refresh, or choose another input explicitly. Vocum excludes its own output and ambiguous duplicate device IDs.
 
-Stop filtering or listening to change your microphone or GPU. Under **Settings → Microphone → NVIDIA processing GPU**, leave **Automatic** to use the first compatible GPU, or select a specific card. The PCI address distinguishes identical models. Vocum saves a local GPU identifier when you choose **Save settings**. If the card disappears, select Automatic or reconnect it and use **Refresh**. Vocum won’t silently move a pinned session to another card.
+Stop filtering or listening to change your microphone or GPU. Under **Settings → Microphone → NVIDIA processing GPU**, **Automatic** tries the next compatible GPU if it can’t open the first one. You can also choose a specific card. The PCI address distinguishes identical models. Vocum saves a local GPU identifier when you choose **Save settings**. If the card disappears, select Automatic or reconnect it and use **Refresh**. Vocum won’t silently move a pinned session to another card.
 
 **Compare with headphones.** From standby, **Listen** on the main panel plays the raw mic without CUDA or a virtual mic. While listening, select **Start filtering** to hear the processed audio and create Vocum Microphone. For private comparisons, start in **Voice & Filter** and switch the headphone source there. During a call, changing that source alone keeps Vocum Microphone on the processed signal. Listening pauses speaker echo cancellation.
 
@@ -153,7 +153,7 @@ Open the gear for **Settings**. Save your changes or cancel to restore your prev
 | Page | What to try |
 | --- | --- |
 | Appearance | Switch between **Orbit** and **Dock**, choose segmented or continuous meters and reduce motion. The peak readings keep updating. |
-| Themes | Preview **Dark**, **Skyline**, **The Developer**, **Retro Terminal**, **Aero**, **Vapourwave**, **Synthesizer** or **Northern Lights**. Beta 8 adds **Celestial**, **Singularity**, **Reference** and **Mastering**. |
+| Themes | Preview **Dark**, **Skyline**, **The Developer**, **Retro Terminal**, **Aero**, **Vapourwave**, **Synthesizer** or **Northern Lights**. Also try **Celestial**, **Singularity**, **Reference** and **Mastering**. |
 | [Microphone](resources/preview-gpu.png) | Select a microphone and processing GPU. Use Refresh to scan again. |
 | [Voice & Filter](#voice-calls-and-discord) | Listen while adjusting output volume, suppression, speaker echo, low cut, sensitivity and gain. |
 | Startup | Choose a login action and decide whether closing the window hides Vocum in the tray. |
@@ -169,7 +169,7 @@ Open the gear for **Settings**. Save your changes or cancel to restore your prev
 
 **Each new theme has its own ribbon V.** Celestial pairs gold rings with a star field. Singularity uses violet and cyan circuitry. Reference has a warm, machined dial. Mastering uses a green, amber and red scale on the filtered peak meter. The scale follows your audio level independently of the suppression percentage.
 
-[![All twelve themes in Beta 8](resources/preview-themes.png)](resources/preview-themes.png)
+[![All twelve themes in Beta 9](resources/preview-themes.png)](resources/preview-themes.png)
 
 View the full-size ribbon artwork for [Celestial](resources/vocum-ribbon-celestial.png), [Singularity](resources/vocum-ribbon-singularity.png), [Reference](resources/vocum-ribbon-reference.png) and [Mastering](resources/vocum-ribbon-mastering.png).
 
@@ -222,7 +222,7 @@ make -j2
 
 Run `make test` with Qt Test, Python 3, NumPy and OpenSSL installed. The panel tests use an isolated profile, sample audio events and local browser-link checks. They do not need a microphone.
 
-Beta 8 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
+Beta 9 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
 
 ### Rebuild the portable packages
 
