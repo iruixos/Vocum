@@ -121,7 +121,7 @@ class Tile final : public QAbstractButton {
         setFocusPolicy(Qt::StrongFocus);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
-    QSize sizeHint() const override { return {150, layout_ ? 143 : 100}; }
+    QSize sizeHint() const override { return {150, (layout_ ? 114 : 71) + qMax(29, fontMetrics().height() + 10)}; }
     QSize minimumSizeHint() const override { return {96, sizeHint().height()}; }
 
   protected:
@@ -144,7 +144,9 @@ class Tile final : public QAbstractButton {
         clip.addRoundedRect(box, radius, radius);
         p.save();
         p.setClipPath(clip);
-        const auto art = box.adjusted(0, 0, 0, -29);
+        const auto caption = fontMetrics().boundingRect(
+            QRect(0, 0, qMax(1, int(box.width()) - 8), height()), Qt::AlignCenter | Qt::TextWordWrap, text());
+        const auto art = box.adjusted(0, 0, 0, -qMax(29, caption.height() + 8));
         p.fillRect(box, s.surface);
         if (layout_)
             paintLayout(p, art, dock_);
@@ -153,7 +155,7 @@ class Tile final : public QAbstractButton {
         const auto bar = box.adjusted(0, art.height(), 0, 0);
         p.fillRect(bar, selected ? s.selection : s.raised);
         p.setPen(selected && dev ? s.buttonInk() : s.colors.ink);
-        p.drawText(bar, Qt::AlignCenter, fontMetrics().elidedText(text(), Qt::ElideRight, qRound(bar.width() - 6)));
+        p.drawText(bar.adjusted(4, 0, -4, 0), Qt::AlignCenter | Qt::TextWordWrap, text());
         p.restore();
         p.setPen(QPen(hasFocus()     ? s.colors.focus
                       : selected     ? s.hotInk
@@ -515,9 +517,7 @@ void SettingsDialog::buildThemes() {
         auto *item = new Tile(s.name, s.id);
         item->setObjectName("theme-" + themeSlug(s.id));
         themes_->addButton(item, int(s.id));
-        // Two wide choices share the last row.
-        const bool wide = i >= 6;
-        tiles->addWidget(item, i / 3, wide ? (i - 6) * 3 : (i % 3) * 2, 1, wide ? 3 : 2);
+        tiles->addWidget(item, i / 3, (i % 3) * 2, 1, 2);
         ++i;
     }
     for (int col = 0; col < 6; ++col)
@@ -530,6 +530,19 @@ void SettingsDialog::buildThemes() {
     highlight_ = action({}, "chooseHighlight");
     highlight_->setIconSize({20, 20});
     picker->addWidget(highlight_);
+    // Arrow navigation inside an exclusive button group can bypass the
+    // scroll area's Tab handling. Keep the newly focused tile in view.
+    auto *gallery = static_cast<QScrollArea *>(stack_->widget(Themes));
+    connect(qApp, &QApplication::focusChanged, gallery, [gallery](QWidget *, QWidget *now) {
+        if (!now || !gallery->isAncestorOf(now)) return;
+        // The Developer reveals an extra row and changes the style. Wait for
+        // that layout pass and always re-read focus in case the page closed.
+        QMetaObject::invokeMethod(gallery, [gallery] {
+            auto *focused = QApplication::focusWidget();
+            if (focused && gallery->widget()->isAncestorOf(focused))
+                gallery->ensureWidgetVisible(focused, 8, 10);
+        }, Qt::QueuedConnection);
+    });
     connect(themes_, &QButtonGroup::idToggled, this, [this](int index, bool checked) {
         if (!checked || look_.theme == Theme(index)) return;
         look_.theme = Theme(index);

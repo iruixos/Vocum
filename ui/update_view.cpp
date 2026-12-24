@@ -5,16 +5,20 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QFile>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLocale>
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSignalBlocker>
+#include <QStandardItemModel>
 #include <QStyle>
 #include <QStyleHints>
 #include <QTextBrowser>
@@ -43,11 +47,13 @@ VersionButton::VersionButton(QWidget *parent) : QAbstractButton(parent) {
 #endif
 }
 
-void VersionButton::setRelease(const QString &installed, const QString &available) {
-    setText("v" + installed);
+void VersionButton::setRelease(const QString &installed, const QString &available, int percent) {
+    installedLabel_ = "v" + installed;
+    setText(percent >= 0 ? QString("↓ %1%").arg(percent) : installedLabel_);
     ready_ = !available.isEmpty();
-    setAccessibleName("Vocum " + installed + " updates");
-    setToolTip(ready_ ? "Vocum " + available + " is ready to install" : "Open Vocum updates");
+    const auto downloading = QString("Downloading Vocum  ·  %1%").arg(percent);
+    setAccessibleName(percent >= 0 ? downloading : "Vocum " + installed + " updates");
+    setToolTip(percent >= 0 ? downloading : ready_ ? "Vocum " + available + " is ready to install" : "Open Vocum updates");
     setAccessibleDescription(toolTip());
     syncMotion();
     updateGeometry();
@@ -67,7 +73,8 @@ void VersionButton::syncMotion() {
 
 QSize VersionButton::sizeHint() const {
     // Reserve the dot and outline even when idle so a download cannot move the footer.
-    return {fontMetrics().horizontalAdvance(text()) + 36, fontMetrics().height() + 12};
+    return {qMax(fontMetrics().horizontalAdvance(installedLabel_),
+                 fontMetrics().horizontalAdvance("↓ 100%")) + 36, fontMetrics().height() + 12};
 }
 
 void VersionButton::showEvent(QShowEvent *event) {
@@ -210,6 +217,24 @@ UpdateDialog::UpdateDialog(QWidget *parent) : AeroDialog(parent) {
     detail = line({});
     detail->setObjectName("status");
     body->addWidget(detail);
+    versions = new QComboBox;
+    versions->setObjectName("updateVersions");
+    versions->setAccessibleName("Verified Vocum versions");
+    versions->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    versions->setMaxVisibleItems(12);
+    versions->setIconSize({16, 16});
+    versions->setModel(new QStandardItemModel(versions));
+    styleChoices(versions);
+    body->addWidget(versions);
+    pickerWarning = line({}, "updateWarning");
+    body->addWidget(pickerWarning);
+    pickerNote = line({});
+    body->addWidget(pickerNote);
+    legacy = new QCheckBox("Switch this AppImage to x86-64-v3");
+    legacy->setObjectName("useLegacyV3");
+    body->addWidget(legacy);
+    refresh = action("Refresh", "refreshVersions");
+    body->addWidget(refresh);
     progress = new QProgressBar;
     progress->setAccessibleName("Update download");
     progress->setRange(0, 100);
@@ -255,6 +280,8 @@ UpdateDialog::UpdateDialog(QWidget *parent) : AeroDialog(parent) {
     preferenceError = line("Vocum could not save these preferences. They apply to this session only.");
     preferenceError->hide();
     body->addWidget(preferenceError);
+    choose = action("Choose version…", "chooseVersion");
+    body->addWidget(choose);
     scroll_->setWidget(content);
     content->setAutoFillBackground(false);
     scroll_->viewport()->setAutoFillBackground(false);
@@ -266,11 +293,55 @@ UpdateDialog::UpdateDialog(QWidget *parent) : AeroDialog(parent) {
     releases = action("Open releases", "openReleases");
     install = action("Restart && install", "primary");
     install->setAccessibleName("Restart and install");
+    prepare = action("Prepare update", "prepareVersion");
     buttons->addStretch();
-    for (auto *b : {dismiss, releases, check, install}) buttons->addWidget(b);
+    for (auto *b : {dismiss, releases, check, install, prepare}) buttons->addWidget(b);
     layout->addLayout(buttons);
-    connect(dismiss, &QPushButton::clicked, this, &QDialog::reject);
     connect(this, &QDialog::finished, this, [this] { resume->setChecked(false); });
+}
+
+void UpdateDialog::setVersions(const QList<VersionChoice> &choices) {
+    const auto previous = versions->currentData().toJsonObject();
+    const QSignalBlocker guard(versions);
+    const QSignalBlocker reset(legacy);
+    versions->clear();
+    auto *model = static_cast<QStandardItemModel *>(versions->model());
+    QList<VersionChoice> stable, early;
+    for (const auto &choice : choices)
+        (choice.offer["prerelease"].toBool() ? early : stable).append(choice);
+    int selected = -1;
+    for (bool preview : {false, true}) {
+        const auto &group = preview ? early : stable;
+        if (group.isEmpty()) continue;
+        if (!stable.isEmpty() && !early.isEmpty()) {
+            auto *heading = new QStandardItem(preview ? "Pre-releases" : "Stable releases");
+            heading->setFlags(Qt::NoItemFlags);
+            auto bold = versions->font();
+            bold.setBold(true);
+            heading->setFont(bold);
+            model->appendRow(heading);
+        }
+        for (const auto &[name, offer, stamp] : group) {
+            const auto local = QDateTime::fromString(stamp, Qt::ISODate).toLocalTime();
+            const auto date = local.isValid() ? QLocale::c().toString(local.date(), "d MMM yyyy")
+                                              : QString("Date unavailable");
+            auto caption = name;
+            if (offer["legacy_v3"].toBool()) caption += "  ·  v3";
+            if (offer["latest"].toBool()) caption += "  ·  Latest stable";
+            else if (!preview) caption += "  ·  Stable";
+            else if (stable.isEmpty()) caption += "  ·  Pre-release";
+            const int row = versions->count();
+            const auto icon = glyph(preview ? Glyph::Layers : Glyph::Shield, currentStyle().hotInk, 16);
+            versions->addItem(icon, caption + "  ·  " + date, offer);
+            const QString info = (preview && !stable.isEmpty() ? "Pre-release " : "") + caption + "  ·  " + date +
+                (local.isValid() ? " at " + local.toString("HH:mm") + " (local time)" : QString());
+            versions->setItemData(row, info, Qt::AccessibleTextRole);
+            versions->setItemData(row, info, Qt::ToolTipRole);
+            if (selected < 0 || offer == previous) selected = row;
+        }
+    }
+    versions->setCurrentIndex(selected);
+    legacy->setChecked(false);
 }
 
 void UpdateDialog::reject() {
@@ -293,6 +364,7 @@ void UpdateDialog::fit() {
     wrap(automatic, "Check and download at startup", room - 34);
     wrap(previews, "Include pre-releases", room - 34);
     wrap(resume, "Resume filtering after restart", room);
+    wrap(legacy, "Switch this AppImage to x86-64-v3", room);
     // Account for a scrollbar already present in the preceding state. Its
     // width can change line breaks while Qt is resizing the dialog.
     const int contentHeight = scroll_->widget()->layout()->totalHeightForWidth(room - 2);

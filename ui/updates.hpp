@@ -49,6 +49,10 @@ private:
     void savePreferences(bool channelChanged);
     void schedule();
     void check();
+    void browse(bool refresh);
+    void endBrowse();
+    bool receiveVersions(const QJsonObject &message);
+    void prepareVersion();
     void install();
     void render();
     void presentNotice();
@@ -65,6 +69,9 @@ private:
     QSocketNotifier *notifier_ = nullptr;
     QByteArray buffer_;
     QString installed_, candidate_, digest_, detail_;
+    QJsonObject selection_;
+    QString listWarning_, downloadingId_;
+    bool browsing_ = false, listing_ = false, resumeStartup_ = false;
     State state_ = State::Idle;
     bool connected_ = false, supported_ = false, preview_ = false;
     bool filtering_ = false, resume_ = false, pendingNotice_ = false;

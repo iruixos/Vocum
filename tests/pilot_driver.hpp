@@ -60,7 +60,8 @@ void start(QWidget &panel) {
     auto *install = dialog->findChild<QPushButton *>("primary");
     require(title && info && automatic && interval && previews && resume && check && dismiss && install, "controls");
     require(primary != install, "panel primary");
-    const bool filtering = mode == "restart" || mode == "later" || mode == "stop" || mode == "tamper";
+    const bool picker = mode.startsWith("picker-");
+    const bool filtering = picker || mode == "restart" || mode == "later" || mode == "stop" || mode == "tamper";
     const auto initial = panel.size();
     QObject::connect(poll, &QTimer::timeout, &panel, [=, &panel, phase = 0, ticks = 0, stable = 0]() mutable {
         if (++ticks > 950) {
@@ -86,7 +87,7 @@ void start(QWidget &panel) {
                 require(!notes->verticalScrollBar()->value(), "long notes should start at the top");
                 require(!notes->openExternalLinks() && !notes->openLinks(), "offline notes");
                 if (mode == "restart" && primary->text() != "Stop filtering") return;
-                if (mode == "stop") require(primary->text() == "Start filtering", "filter stayed off");
+                if (mode == "stop" || picker) require(primary->text() == "Start filtering", "filter stayed off");
                 require(!monitor->isChecked(), "monitor resumed unexpectedly");
                 panel.resize(initial.width(), 350);
                 require(result->height() <= 350 && result->width() <= panel.width(), "short confirmation fits");
@@ -185,6 +186,15 @@ void start(QWidget &panel) {
                 phase = 1;
                 return;
             }
+            if (picker) {
+                versionButton->click();
+                auto *choose = dialog->findChild<QPushButton *>("chooseVersion");
+                require(choose && choose->isVisible() && choose->isEnabled(), "version browser");
+                choose->click();
+                require(!startup->isActive() && !repeat->isActive(), "browsing pauses checks");
+                phase = 10;
+                return;
+            }
             if (mode == "optout" || mode == "preview") {
                 versionButton->click();
                 if (!previews->isChecked()) previews->click();
@@ -196,6 +206,51 @@ void start(QWidget &panel) {
                 require(!startup->isActive() && !repeat->isActive(), "manual cancels timers");
             }
             phase = 2;
+            return;
+        }
+        if (picker && phase >= 10) {
+            auto *versions = dialog->findChild<QComboBox *>("updateVersions");
+            auto *prepare = dialog->findChild<QPushButton *>("prepareVersion");
+            if (phase <= 12) {
+                if (!versions->isVisible()) return;
+                const bool early = mode == "picker-preview";
+                require(versions->count() == (early ? 4 : 1), "signed builds, groups and current exclusion");
+                if (early) {
+                    require(versions->itemText(0) == "Stable releases" && versions->itemText(2) == "Pre-releases"
+                            && !(versions->model()->flags(versions->model()->index(2, 0)) & Qt::ItemIsEnabled),
+                            "non-selectable headings");
+                    versions->setCurrentIndex(3);
+                }
+                require(versions->currentText().contains("Dec 2026") &&
+                        versions->currentData().toJsonObject()["prerelease"].toBool() == early,
+                        "dated version from the right channel");
+                require(dismiss->text() == "Back" && !install->isVisible() && !check->isVisible(), "browse actions");
+                if (phase == 10) {
+                    dismiss->click();
+                    require(previews->isChecked() && (startup->isActive() || repeat->isActive()),
+                            "Back preserves preferences");
+                    dialog->findChild<QPushButton *>("chooseVersion")->click();
+                } else if (phase == 11) {
+                    dialog->findChild<QPushButton *>("refreshVersions")->click();
+                } else {
+                    require(prepare->isEnabled() && prepare->text() == "Prepare downgrade", "explicit action");
+                    snapshot(dialog, mode);
+                    prepare->click();
+                }
+                ++phase;
+            } else if (phase == 13 && install->isVisible()) {
+                require(title->text().startsWith("Downgrade to ") && !resume->isVisible() &&
+                        !install->isDefault() && install->text().contains("downgrade"), "downgrade consent");
+                require(monitor->isChecked() && !read("audio").contains("stop"), "filtering while choosing");
+                snapshot(dialog, mode + "-confirm");
+                dismiss->click();
+                require(!dialog->isVisible() && previews->isChecked(), "Later preserves the channel");
+                record("deferred " + mode.mid(7));
+                versionButton->click();
+                require(install->isVisible(), "reopen chosen build");
+                ++phase;
+                install->click();
+            }
             return;
         }
         if (phase == 1 && repeat->isActive()) {

@@ -13,7 +13,10 @@ class QWidget;
 
 namespace vocum {
 
-enum class Theme { Dark, Skyline, Developer, RetroTerminal, Aero, Vapourwave, Synthesizer, NorthernLights };
+enum class Theme {
+    Dark, Skyline, Developer, RetroTerminal, Aero, Vapourwave, Synthesizer, NorthernLights,
+    Celestial, Singularity, Reference, Mastering
+};
 
 struct ThemeColors {
     QColor ink, muted, focus;
@@ -28,6 +31,10 @@ struct ThemeSpec {
     ThemeColors colors;
     QColor page, surface, raised, line, softLine, hotInk, selection, warning;
     bool developer() const { return id == Theme::Developer; }
+    bool instrument() const {
+        return id == Theme::Celestial || id == Theme::Singularity ||
+               id == Theme::Reference || id == Theme::Mastering;
+    }
     QColor buttonInk() const;
     QColor good() const;
     int radius(int normal = 7) const;

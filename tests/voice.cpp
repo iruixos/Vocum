@@ -196,6 +196,57 @@ void testVolume() {
            "automatic gain and sensitivity preserve the requested reduction");
 }
 
+void testGainReturn() {
+    auto warm = [](Fixture& f) {
+        f.voiced(.004f);
+        for (int i = 0; i < 150; ++i) {
+            f.output = f.input;
+            f.tick(automatic);
+        }
+    };
+    auto gap = [](Fixture& f, int count) {
+        f.input.fill(0);
+        bool silent = true;
+        for (int i = 0; i < count; ++i) {
+            f.output = f.input;
+            const auto s = f.tick(automatic);
+            if (i > 24) silent &= f.peak() == 0 && s.gain <= 0;
+        }
+        return silent;
+    };
+    auto resume = [](Fixture& f, float level, float echo = 0) {
+        f.voiced(level);
+        float peakGain = 0;
+        bool confirmed = true;
+        for (int i = 0; i < 12; ++i) {
+            f.output = f.input;
+            const auto s = f.tick(automatic, echo);
+            if (i < 2) confirmed &= s.gain <= 0;
+            peakGain = std::max(peakGain, s.gain);
+        }
+        expect(confirmed, "unconfirmed return receives no stored boost");
+        return peakGain;
+    };
+    Fixture quiet, loud, echo, stale, reset;
+    warm(quiet);
+    expect(gap(quiet, 65), "a pause never applies the remembered boost");
+    const float gain = resume(quiet, .004f);
+    expect(gain >= 7 && gain < 12, "quiet speech recovers bounded gain within 120 ms");
+    warm(loud);
+    gap(loud, 65);
+    expect(resume(loud, .20f) <= 0, "a loud return cannot inherit the previous quiet boost");
+    warm(echo);
+    gap(echo, 65);
+    expect(resume(echo, .004f, 1.f) <= 0, "playback cannot reactivate the remembered boost");
+    warm(stale);
+    gap(stale, 151);
+    expect(resume(stale, .004f) < 3, "after a long silence gain starts conservatively");
+    warm(reset);
+    gap(reset, 60);
+    reset.tick({});
+    expect(resume(reset, .004f) < 3, "turning automatic gain off clears the remembered boost");
+}
+
 void testGain() {
     Fixture f;
     f.voiced(.01f);
@@ -243,6 +294,7 @@ int main() {
     testSuppression();
     testVolume();
     testGain();
+    testGainReturn();
     expect(tone(20) < -20 && std::abs(tone(200)) < .15, "70 Hz low cut rejects rumble and preserves 200 Hz");
     return failures ? 1 : 0;
 }

@@ -132,6 +132,8 @@ struct Denoiser::Impl {
     Spectrum spectrum;
     Gains masks{};
     std::string deviceName;
+    std::vector<std::string> models;
+    int activeIndex = -1;
 
     ~Impl() {
         // We own this context. Destroying it releases its module and both device
@@ -141,14 +143,17 @@ struct Denoiser::Impl {
 
     void initialize(bool switchable, const std::string& gpuId) {
         const auto cards = driver.devices();
+        for (const auto& card : cards) models.push_back(card.name);
         if (!gpuId.empty() && std::count_if(cards.begin(), cards.end(),
                [&](const Gpu& gpu) { return gpu.id == gpuId; }) != 1)
             throw std::runtime_error("The selected NVIDIA GPU is unavailable. Choose another GPU or Automatic in Settings → Microphone.");
-        for (const auto& gpu : cards) {
+        for (std::size_t index = 0; index < cards.size(); ++index) {
+            const auto& gpu = cards[index];
             if (!gpuId.empty() && gpu.id != gpuId) continue;
             // Blocking waits keep the audio worker from busy-spinning on the CPU.
             driver.check(driver.create(&context,4,gpu.device), "Opening GPU context");
             deviceName = gpu.name;
+            activeIndex = static_cast<int>(index);
             if (cards.size() > 1 && !gpu.bus.empty()) deviceName += " · PCI " + gpu.bus;
             break;
         }
@@ -237,6 +242,8 @@ Denoiser::Denoiser(Model model, bool switchable, const std::string& gpuId) : imp
 }
 Denoiser::~Denoiser() = default;
 std::string Denoiser::gpuName() const { return impl->deviceName; }
+const std::vector<std::string>& Denoiser::gpuModels() const { return impl->models; }
+int Denoiser::gpuIndex() const { return impl->activeIndex; }
 void Denoiser::setModel(Model model) {
     if (impl->model == model) return;
     if (!impl->memory || !impl->kernel) throw std::logic_error("This denoiser was built for one model.");

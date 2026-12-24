@@ -15,5 +15,9 @@
         <file>vocum-ribbon-retro-terminal.png</file>
         <file>vocum-ribbon-synthesizer.png</file>
         <file>vocum-ribbon-vapourwave.png</file>
+        <file>vocum-ribbon-celestial.png</file>
+        <file>vocum-ribbon-singularity.png</file>
+        <file>vocum-ribbon-reference.png</file>
+        <file>vocum-ribbon-mastering.png</file>
     </qresource>
 </RCC>

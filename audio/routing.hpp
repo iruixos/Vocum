@@ -31,9 +31,12 @@ struct MonitorControl {
 // speakers; otherwise it is null. All streams, including optional headphone playback
 // and the speaker capture, exist only during this call. In listen-only mode
 // the graph never publishes a virtual microphone or taps the speaker sink.
+// The worker may return a nonempty setup description when settings change.
+// This is a best-effort property of the live virtual mic, never a file.
+using ProcessBlock = std::function<std::string(const float* input, const float* playback, float* output)>;
 // Returns the number of virtual microphone underruns during this run.
 int run_audio(const std::string& input_id,
-               const std::function<void(const float* input, const float* playback, float* output)>& process,
+               const ProcessBlock& process,
                const std::function<void()>& ready,
                const std::atomic_bool& stop, MonitorControl& monitor,
                const std::atomic_bool& cancel_echo, bool listen_only);

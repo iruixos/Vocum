@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 import hashlib
 import http.client
 import json
@@ -16,6 +17,8 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 from xml.etree import ElementTree
 
 ROOT = 'https://github.com/iruixos/Vocum/releases'
+DATES_URL = 'https://api.github.com/repos/iruixos/Vocum/releases?per_page=30'
+DATES_TIMEOUT = 4
 HOSTS = {'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
 EDITIONS = ('x86_64-system-libs', 'x86_64-v3', 'x86_64')
 LIMIT = 65536
@@ -24,6 +27,9 @@ NAME = 'updates-v1.json'
 ATOM = '{http://www.w3.org/2005/Atom}'
 ATOM_LIMIT = 1024 * 1024
 MAX_ENTRIES = 5
+MAX_CHOICES = 10
+PICKER_CACHE_SECONDS = 300
+PICKER_SCAN_SECONDS = 45
 PART = r'(0|[1-9][0-9]{0,8})'
 VERSION = re.compile(rf'{PART}\.{PART}\.{PART}(?:-?(alpha|beta|rc)\.?([1-9][0-9]{{0,8}}))?')
 STAGES = ('alpha', 'beta', 'rc', None)
@@ -82,6 +88,8 @@ class Release:
     digest: str
     name: str
     source_tag: str | None = None
+    edition: str = ''
+    label: str = field(default='', compare=False)  # Only for matching publication dates.
 
     @property
     def url(self):
@@ -139,7 +147,7 @@ def authenticate(raw, signature, key, edition, *, source_tag=None, allow_preview
         require(item['name'] == name and type(size) is int and 20 <= size <= MAX_SIZE)
         require(isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest))
         if build == edition:
-            chosen = Release(version, rev, size, digest, name, source_tag)
+            chosen = Release(version, rev, size, digest, name, source_tag, build, doc['tag'])
     require(chosen, 'edition')
     return chosen
 
@@ -147,15 +155,18 @@ def authenticate(raw, signature, key, edition, *, source_tag=None, allow_preview
 @contextmanager
 def response(url, maximum, *, exact=False, missing='missing'):
     """HTTPS only, with a bounded set of GitHub asset redirects and no ambient credentials."""
+    dates = url == DATES_URL
     for _ in range(5):
         parsed = urlsplit(url)
-        require(parsed.scheme == 'https' and parsed.netloc in HOSTS and not parsed.fragment, 'redirect')
+        require(parsed.scheme == 'https' and (dates or parsed.netloc in HOSTS) and not parsed.fragment, 'redirect')
         path = parsed.path + ('?' + parsed.query if parsed.query else '')
-        conn = http.client.HTTPSConnection(parsed.hostname, timeout=15, context=ssl.create_default_context())
+        conn = http.client.HTTPSConnection(parsed.hostname, timeout=DATES_TIMEOUT if dates else 15,
+                                           context=ssl.create_default_context())
         try:
             conn.request('GET', path, headers={'User-Agent': 'Vocum-Updater', 'Accept-Encoding': 'identity'})
             with conn.getresponse() as reply:
                 if reply.status in (301, 302, 303, 307, 308):
+                    require(not dates, 'redirect')
                     location = reply.getheader('Location')
                     require(location and len(location) <= 8192, 'redirect')
                     url = urljoin(url, location)
@@ -182,7 +193,7 @@ def response(url, maximum, *, exact=False, missing='missing'):
 def read_small(url, limit, missing):
     with response(url, limit, missing=missing) as reply:
         raw = bytearray()
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + (DATES_TIMEOUT if url == DATES_URL else 30)
         while len(raw) <= limit:
             chunk = reply.read1(limit + 1 - len(raw))
             if not chunk:
@@ -193,12 +204,36 @@ def read_small(url, limit, missing):
         return bytes(raw)
 
 
+def publication_dates():
+    """Optional picker labels. GitHub Atom's updated time can reflect later edits."""
+    raw = read_small(DATES_URL, 2 * 1024 * 1024, 'missing')
+    try:
+        rows = json.loads(raw.decode('utf-8'), object_pairs_hook=unique)
+    except (ValueError, RecursionError) as exc:
+        raise UpdateError('invalid') from exc
+    require(isinstance(rows, list) and len(rows) <= 30)
+    dates = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get('draft'):
+            continue
+        tag, stamp = row.get('tag_name'), row.get('published_at')
+        if not valid_tag(tag) or not isinstance(stamp, str) or not re.fullmatch(
+                r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', stamp):
+            continue
+        try:
+            datetime.fromisoformat(stamp[:-1])
+        except ValueError:
+            continue
+        dates[tag] = stamp
+    return dates
+
+
 def metadata(leaf, limit, source_tag=None):
     missing = 'signature_missing' if leaf == NAME + '.sig' else 'missing'
     return read_small(asset_url(leaf, source_tag), limit, missing)
 
 
-def atom_tags():
+def atom_tags(limit=MAX_ENTRIES):
     """Discover bounded, same-repository release links. Titles and notes are untrusted."""
     raw = read_small(ROOT + '.atom', ATOM_LIMIT, 'feed')
     try:
@@ -218,22 +253,174 @@ def atom_tags():
             tag = unquote(href[len(prefix):])
             if valid_tag(tag) and tag not in tags:
                 tags.append(tag)
-                if len(tags) == MAX_ENTRIES:
+                if len(tags) == limit:
                     return tags
                 break
     return tags
 
 
-def stable_release(key, edition):
+def picker_item(raw, signature, key, edition, *, tag=None, previews=False, legacy=False):
+    """Only the manual menu can request an older bundled target.
+
+    First demand an exact edition match. The sole exception is a signed
+    pre-portability build with no x86_64 artifact on a checked v3 host.
+    """
+    try:
+        return authenticate(raw, signature, key, edition, source_tag=tag, allow_preview=previews)
+    except UpdateError as exc:
+        if str(exc) != 'edition' or not legacy or edition != 'x86_64':
+            raise
+    item = authenticate(raw, signature, key, 'x86_64-v3', source_tag=tag, allow_preview=previews)
+    require(item.version in LEGACY_V3, 'edition')
+    return item
+
+
+LEGACY_V3 = frozenset(('1.2.3', '1.2.4', '1.3.0beta1', '1.3.0beta2', '1.3.0beta3'))
+
+
+def stable_release(key, edition, *, legacy=False):
     for attempt in range(2):
         try:
             raw = metadata(NAME, LIMIT)
             signature = metadata(NAME + '.sig', 64)
-            return authenticate(raw, signature, key, edition), raw, signature
+            return picker_item(raw, signature, key, edition, legacy=legacy), raw, signature
         except UpdateError as exc:
             if attempt or str(exc) not in ('offline', 'signature'):
                 raise
             time.sleep(1)
+
+
+# The manual picker follows LinkWatch’s signed, session-only release list.
+@dataclass(frozen=True)
+class Choice:
+    release: Release
+    prerelease: bool
+
+
+@dataclass(frozen=True)
+class CachedManifest:
+    fetched: float
+    raw: bytes
+    signature: bytes
+
+
+class VersionList(list[Choice]):
+    """A usable list can still be incomplete if discovery was interrupted."""
+
+    def __init__(self, items, warning):
+        super().__init__(items)
+        self.warning = warning
+
+
+def picker_read(deadline, read, *args):
+    """Retry a transient read once. Never retry a rate limit or an absent asset."""
+    for attempt in range(2):
+        require(time.monotonic() < deadline, 'offline')
+        try:
+            return read(*args)
+        except UpdateError as exc:
+            if attempt or str(exc) not in ('offline', 'feed'):
+                raise
+            time.sleep(0.5)
+
+
+def picker_tags():
+    # A published Latest with no usable release links is not a complete feed.
+    tags = atom_tags(MAX_CHOICES)
+    require(tags, 'feed')
+    return tags
+
+
+def version_choices(key, edition, current, *, include_prereleases, cache=None, refresh=False,
+                    legacy=False):
+    """Build an on-demand menu. Only verified metadata can name a version."""
+    stable = None
+    try:
+        stable, _, _ = stable_release(key, edition, legacy=legacy)
+    except UpdateError as exc:
+        if not include_prereleases or str(exc) not in ('missing', 'edition', 'expired', 'channel'):
+            raise
+    entries = {}
+    if stable:
+        entries[stable.number] = Choice(stable, False)
+    # Cache only signed tag documents for this running AppImage. Always read
+    # Latest live, recheck expiry and channel, and fetch again before staging.
+    if cache is None:
+        cache = {}
+    deadline = time.monotonic() + PICKER_SCAN_SECONDS
+    warning = ''
+    online = True
+    try:
+        tags = picker_read(deadline, picker_tags)
+    except UpdateError as exc:
+        warning = 'limited' if str(exc) == 'limited' else 'feed'
+        online = False
+        tags = list(cache)
+    # A successful feed removes withdrawn tags. Never extend the lifetime of
+    # a cached pair just because the menu was opened again.
+    retained = {}
+    for tag in tags:
+        saved = cache.get(tag)
+        if saved and time.monotonic() - saved.fetched >= PICKER_CACHE_SECONDS:
+            saved = None
+        pair = saved
+        if online and (refresh or not saved):
+            try:
+                raw = picker_read(deadline, metadata, NAME, LIMIT, tag)
+                sig = picker_read(deadline, metadata, NAME + '.sig', 64, tag)
+                pair = CachedManifest(time.monotonic(), raw, sig)
+            except UpdateError as exc:
+                code = str(exc)
+                if code == 'limited':
+                    warning, online = 'limited', False
+                elif code == 'offline':
+                    warning = 'offline'
+                else:
+                    # Older releases can predate the updater. A live rejection
+                    # must never fall back to an old copy of that document.
+                    if code != 'missing' or saved:
+                        warning = warning or 'verification'
+                    continue
+        if pair is None:
+            continue
+        try:
+            item = picker_item(pair.raw, pair.signature, key, edition, tag=tag,
+                               previews=include_prereleases, legacy=legacy)
+        except UpdateError as exc:
+            if str(exc) == 'openssl':
+                warning = 'openssl'
+                break
+            if str(exc) not in ('edition', 'channel', 'expired'):
+                warning = warning or 'verification'
+            continue
+        retained[tag] = pair
+        # Atom has no pre-release flag. Treat numeric builds ahead of Latest
+        # just as cautiously as an explicitly signed preview.
+        early = channel_for(item.version) == 'preview' or not stable or item.number > stable.number
+        if early and not include_prereleases:
+            continue
+        previous = entries.setdefault(item.number, Choice(item, early))
+        if previous.release.digest != item.digest:
+            cache.clear()
+            raise UpdateError('conflict')
+    cache.clear()
+    cache.update(retained)
+    choices = [entries[n] for n in sorted(entries, reverse=True) if n != current]
+    choices.sort(key=lambda choice: (choice.prerelease, choice.release.source_tag is not None))
+    if warning and not choices:
+        raise UpdateError(warning)
+    return VersionList(choices[:MAX_CHOICES], warning)
+
+
+def selected_release(key, edition, choice):
+    """Reconfirm the exact offer even if Latest or a tag changed while browsing."""
+    tag = choice.release.source_tag
+    raw = metadata(NAME, LIMIT, tag)
+    sig = metadata(NAME + '.sig', 64, tag)
+    item = picker_item(raw, sig, key, edition, tag=tag, previews=choice.prerelease,
+                       legacy=choice.release.edition != edition)
+    require(item == choice.release, 'selection')
+    return item, raw, sig
 
 
 def latest(key, edition, *, include_prereleases=False, current=None):
@@ -243,6 +430,9 @@ def latest(key, edition, *, include_prereleases=False, current=None):
     failure = None
     try:
         best = stable_release(key, edition)
+        # Finish the current beta cycle before looking for another one.
+        if current and current[3] != STAGES.index(None) and best[0].number > current:
+            return best
     except UpdateError as exc:
         if str(exc) not in ('missing', 'edition', 'expired', 'channel'):
             raise
@@ -276,6 +466,7 @@ def latest(key, edition, *, include_prereleases=False, current=None):
 
 
 def download(release, output, progress):
+    progress(release, 0)
     digest = hashlib.sha256()
     received = 0
     deadline = time.monotonic() + 600
@@ -295,6 +486,6 @@ def download(release, output, progress):
                 raise UpdateError('storage') from exc
             now = time.monotonic()
             if now >= next_report or received == release.size:
-                progress(received, release.size)
+                progress(release, received)
                 next_report = now + 0.2
     require(received == release.size and digest.hexdigest() == release.digest, 'corrupt')

@@ -7,6 +7,7 @@
 #include "../ui/update_view.hpp"
 #include <QAbstractItemView>
 #include <QDesktopServices>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
@@ -15,6 +16,7 @@
 #include <QTest>
 #include <QTextBrowser>
 #include <QUrl>
+#include <QtMath>
 
 namespace {
 using namespace vocum;
@@ -136,7 +138,17 @@ void testThemes(VocumWindow &window) {
     check(get(d, "layoutOrbit")->isChecked() && !get(d, "minimiseToTray")->isChecked(), "first run defaults");
     check(!d->findChild<QAbstractButton *>("layoutStudio"), "only Orbit and Dock");
     press(d, "browseThemes");
-    check(themeList().size() == 8, "eight themes");
+    const QStringList slugs{"dark", "skyline", "the-developer", "retro-terminal", "aero", "vapourwave",
+                            "synthesizer", "northern-lights", "celestial", "singularity", "reference", "mastering"};
+    check(themeList().size() == size_t(slugs.size()), "twelve themes");
+    for (int i = 0; i < slugs.size(); ++i) {
+        const auto &s = themeList()[i];
+        check(int(s.id) == i && themeSlug(s.id) == slugs[i] && themeFromSlug(slugs[i]) == s.id,
+              "unique theme IDs and stable slugs");
+        auto tiles = d->findChildren<QAbstractButton *>("theme-" + slugs[i]);
+        check(tiles.size() == 1 && tiles.first()->isCheckable() && tiles.first()->isEnabled() &&
+              tiles.first()->accessibleName() == s.name, "one accessible tile per theme");
+    }
     grab(d, "settings-themes");
     get(d, "theme-aero")->toggle();
     check(currentStyle().id == Theme::Aero, "accessible theme toggle previews glass");
@@ -309,7 +321,7 @@ void testMarks(VocumWindow &window) {
                     std::fprintf(stderr, "scroll %s %s: %d px\n", style.name, page, area->verticalScrollBar()->maximum());
                 check(area->verticalScrollBar()->maximum() == 0, "About and Compatibility fit at default size");
             }
-            if (style.id == Theme::Aero || style.developer())
+            if (style.id == Theme::Aero || style.developer() || (style.instrument() && QString(page) == "Voice"))
                 grab(d, themeSlug(style.id) + "-" + QString(page).toLower());
         }
         press(d, "saveSettings");
@@ -317,6 +329,27 @@ void testMarks(VocumWindow &window) {
         settle();
         const auto mark = image(updates);
         check(!seen.contains(mark), "update mark follows theme changes on a reused dialog");
+        if (style.instrument()) {
+            check(QFile::exists(":/vocum/vocum-ribbon-" + themeSlug(style.id) + ".png"),
+                  "themed ribbon is part of the executable");
+            const auto tile = window.windowIcon();
+            check(!tile.isNull() && tile.cacheKey() == updates->windowIcon().cacheKey(),
+                  "updater and window use the same icon");
+            for (int size : {16, 22, 24, 32, 48, 64, 128, 256}) {
+                const auto icon = tile.pixmap(QSize(size, size), 1.).toImage();
+                check(icon.size() == QSize(size, size), "themed icon at the requested size");
+                int bright = 0;
+                for (int y = 0; y < size; ++y)
+                    for (int x = 0; x < size; ++x) {
+                        const auto pixel = icon.pixel(x, y);
+                        bright += qAlpha(pixel) > 192 && qGray(pixel) > 100;
+                    }
+                check(bright > size * size / 14, "ribbon is visible against tray background");
+                if (qEnvironmentVariableIsSet("TEST_VOCUM_SCREENSHOTS"))
+                    check(icon.save(QDir::homePath() + "/icon-" + themeSlug(style.id) + "-" +
+                                    QString::number(size) + ".png"), "icon snapshot");
+            }
+        }
         seen.append(mark);
         grab(updates, "updates-" + themeSlug(style.id));
         updates->close();
@@ -332,7 +365,7 @@ void testMarks(VocumWindow &window) {
     testPicker(d, true);
     press(d, "saveSettings");
     check(!seen.contains(image(updates)), "Developer custom highlight updates logo");
-    std::puts("PASS reused update dialog and confirmation marks in all 8 themes, highlight and page fit");
+    std::puts("PASS reused update dialog and confirmation marks in all 12 themes, highlight and page fit");
 }
 
 void testCompare(VocumWindow &window) {
@@ -717,7 +750,7 @@ void checkDockBounds(VocumWindow &window, bool compact) {
 }
 
 void testDockGeometry(VocumWindow &window) {
-    const bool live = currentStyle().developer();
+    const bool live = currentStyle().developer() || currentStyle().instrument();
     const auto theme = themeSlug(currentStyle().id);
     const auto activate = [](QWidget *widget) {
         if (QGuiApplication::platformName() == "wayland") {
@@ -735,6 +768,7 @@ void testDockGeometry(VocumWindow &window) {
         press(&window, "primary");
         check(QTest::qWaitFor([&] { return get(&window, "monitorOutput")->isEnabled(); }), "live Dock fixture");
     }
+    if (currentStyle().instrument()) grab(&window, "live-" + theme);
     auto *d = settings(window);
     activate(d);
     press(d, "layoutDock");
@@ -799,6 +833,269 @@ void testDockGeometry(VocumWindow &window) {
           qPrintable(QString("return to Orbit at %1 × %2").arg(window.width()).arg(window.height())));
     QFile done(QDir::homePath() + "/passed-" + theme);
     check(done.open(QFile::WriteOnly), "Dock test result");
+}
+
+void testThemeSave(VocumWindow &window, const QString &slug, bool restart) {
+    const auto theme = themeFromSlug(slug);
+    check(themeSpec(theme).instrument(), "registered instrument theme");
+    const auto initial = restart ? theme : Theme::Aero;
+    check(currentStyle().id == initial, "theme restored on launch");
+    if (restart) {
+        for (const QString other : {"the-developer", "aero"}) {
+            auto *d = settings(window);
+            press(d, "navThemes");
+            check(get(d, "theme-" + slug)->isChecked(), "saved gallery selection");
+            press(d, "theme-" + other);
+            check(currentStyle().id == themeFromSlug(other), "return to an existing theme");
+            press(d, "cancelSettings");
+            check(currentStyle().id == theme, "restore instrument after preview");
+        }
+        return;
+    }
+    for (const QString exit : {"cancel", "escape", "close", "save"}) {
+        auto *d = settings(window);
+        press(d, "navThemes");
+        press(d, "theme-" + slug);
+        check(currentStyle().id == theme && !aeroBlur(window) && !aeroBlur(*d), "instrument preview without blur");
+        if (exit == "save") press(d, "saveSettings");
+        else if (exit == "cancel") press(d, "cancelSettings");
+        else if (exit == "escape") QTest::keyClick(d, Qt::Key_Escape);
+        else d->close();
+        settle();
+        const auto expected = exit == "save" ? theme : initial;
+        check(currentStyle().id == expected && QSettings().value("theme").toString() == themeSlug(expected),
+              "close, cancel and Escape roll back, Save persists");
+    }
+}
+
+void testLiveThemes(VocumWindow &window, bool change) {
+    auto *monitor = get(&window, "monitorOutput");
+    auto *echo = get(&window, "echoCancellation");
+    press(&window, "primary");
+    check(QTest::qWaitFor([&] { return echo->accessibleDescription() == "Playback connected"; }), "live echo");
+    for (bool listen : {false, true}) {
+        if (listen) {
+            press(&window, "monitorOutput");
+            check(QTest::qWaitFor([&] { return monitor->isEnabled() && monitor->isChecked(); }), "Listen started");
+        }
+        auto *d = settings(window);
+        press(d, "navThemes");
+        for (const auto &s : themeList()) {
+            if (!s.instrument()) continue;
+            if (change) press(d, "theme-" + themeSlug(s.id));
+            check(monitor->isChecked() == listen && echo->isChecked() &&
+                  get<QSlider>(&window, "suppression")->value() == 85 &&
+                  get<QComboBox>(&window, "inputMicrophone")->currentData() == "sample" &&
+                  get<QComboBox>(&window, "noiseFilter")->currentData() == "temporal",
+                  "live preview preserves monitored input, model, echo and strength");
+        }
+        press(d, listen ? "saveSettings" : "cancelSettings");
+        check(monitor->isChecked() == listen, "existing Listen belongs to the main window");
+    }
+    press(&window, "monitorOutput");
+    check(QTest::qWaitFor([&] { return monitor->isEnabled() && !monitor->isChecked(); }), "Listen stopped");
+    press(&window, "primary");
+    check(QTest::qWaitFor([&] { return get<QComboBox>(&window, "inputMicrophone")->isEnabled(); }), "stop filtering");
+}
+
+void testConsoleMeter() {
+    const auto empty = currentStyle().colors.meterEmpty;
+    const auto bar = [](bool smooth, bool filtered, double level) {
+        QImage img(520, 19, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        paintMeter(p, {10, 4, 500, 10}, filtered, level, smooth);
+        p.end();
+        return img;
+    };
+    const auto smooth = bar(true, true, 1.);
+    for (auto [x, color] : {std::pair{10, "#55db98"}, {325, "#55db98"}, {395, "#ffda70"},
+                            {445, "#ffda70"}, {470, "#ff6060"}, {509, "#ff6060"}})
+        check(smooth.pixelColor(x, 9) == QColor(color), "Mastering meter stops");
+    check(smooth.pixelColor(360, 9).red() > 154 && smooth.pixelColor(360, 9).red() < 181 &&
+          smooth.pixelColor(458, 9).green() > 125 && smooth.pixelColor(458, 9).green() < 186, "interpolation");
+    for (bool continuous : {false, true}) {
+        const auto off = bar(continuous, true, 0.);
+        const auto neutral = bar(continuous, false, 1.);
+        for (double level : {.03, .64, .78, .9, 1.}) {
+            const auto partial = bar(continuous, true, level);
+            int lit = 0;
+            for (int x = 10; x < 510; ++x) {
+                const auto color = partial.pixelColor(x, 9);
+                const auto unlit = off.pixelColor(x, 9);
+                check(!unlit.alpha() || unlit == empty, "no false signal in silence");
+                if (!color.alpha() || color == empty) continue;
+                // Rasterising a segment starts at a fractional x. Compare with
+                // adjacent full-bar samples to allow subpixel stop rounding.
+                const auto left = smooth.pixelColor(qMax(10, x - 1), 9);
+                const auto right = smooth.pixelColor(qMin(509, x + 1), 9);
+                auto between = [](int c, int a, int b) { return qMin(a,b) <= c && c <= qMax(a,b); };
+                check(between(color.red(), left.red(), right.red()) &&
+                      between(color.green(), left.green(), right.green()) &&
+                      between(color.blue(), left.blue(), right.blue()), "unchanged full-width scale under clipping");
+                check(neutral.pixelColor(x, 9) != color, "neutral input");
+                check(x < 10 + level * 500 + 5, "lit fraction");
+                ++lit;
+            }
+            check(lit > (continuous ? 490 : 315) * level, "lit meter visible");
+        }
+    }
+}
+
+void testInstruments(VocumWindow &window) {
+    auto *panel = static_cast<Panel *>(get<QWidget>(&window, "controlPanel"));
+    auto *dial = panel->strength;
+    auto *d = settings(window);
+    press(d, "navThemes");
+    for (const auto &s : themeList()) {
+        if (!s.instrument()) continue;
+        const auto name = themeSlug(s.id);
+        press(d, "theme-" + name);
+        if (s.id == Theme::Mastering) testConsoleMeter();
+        testDial(dial);
+        QTest::keyClick(dial, Qt::Key_Left);
+        check(dial->value() == 84, "one-point increment");
+        QTest::keyClick(dial, Qt::Key_PageUp);
+        check(dial->value() == 94, "ten-point increment");
+        QTest::keyClick(dial, Qt::Key_PageDown);
+        check(dial->value() == 84, "ten-point decrement");
+        const auto scale = std::min({dial->width() / 270., dial->height() / 244., 1.55});
+        const QPointF center(dial->width() * .5, dial->height() * .5 + 11 * scale);
+        const auto point = [&](int value) {
+            const auto a = qDegreesToRadians(-136. + 2.72 * value);
+            return center + QPointF(std::sin(a), -std::cos(a)) * (100 * scale);
+        };
+        for (int value : {0, 1, 50, 85, 99, 100}) {
+            QTest::mouseClick(dial, Qt::LeftButton, {}, point(value).toPoint());
+            check(dial->value() == value, "dial handle and hit test agree");
+            for (double peak : {0., 1.}) {
+                panel->setLevels(peak * .5, peak);
+                const QImage dialImage = dial->grab().toImage();
+                const auto grip = (point(value) * dialImage.devicePixelRatio()).toPoint();
+                check(dialImage.pixelColor(grip) == s.colors.ink && dial->value() == value,
+                      "handle location unaffected by peaks");
+                int meters = 0;
+                for (auto *child : panel->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) {
+                    if (!child->accessibleName().endsWith("peak in dBFS")) continue;
+                    const bool input = child->accessibleName().startsWith("Input");
+                    const auto reading = peak == 0 ? "−∞ dBFS" : input ? "-6.0 dBFS" : "0.0 dBFS";
+                    check(child->accessibleDescription() == reading, "dBFS independent of the theme");
+                    ++meters;
+                }
+                check(meters == 3, "including compact meter");
+                if (qEnvironmentVariableIsSet("TEST_VOCUM_SCREENSHOTS") && dialImage.devicePixelRatio() == 1)
+                    grab(dial, QString("dial-%1-%2-%3").arg(name).arg(value).arg(peak == 0 ? "quiet" : "peak"));
+            }
+        }
+        QTest::mouseClick(dial, Qt::LeftButton, {}, (center + QPointF(0, 100 * scale)).toPoint());
+        check(dial->value() == 100, "lower gap retains the previous value");
+        dial->setValue(85);
+        press(d, "navAppearance");
+        if (!get(d, "reduceMotion")->isChecked()) press(d, "reduceMotion");
+        panel->setLevels(0, 0);
+        const auto idle = dial->grab().toImage();
+        panel->setLevels(1, 1);
+        check(!allowsMotion(*panel) && idle == dial->grab().toImage(), "art still with motion disabled");
+        press(d, "reduceMotion");
+        press(d, "navThemes");
+    }
+    d->resize(715, 435);
+    auto font = d->font();
+    font.setPixelSize(19);
+    d->setFont(font);
+    settle();
+    auto *area = qobject_cast<QScrollArea *>(d->findChild<QStackedWidget *>()->currentWidget());
+    check(area && !area->horizontalScrollBar()->maximum(), "large font gallery fits");
+    for (const auto &s : themeList()) {
+        auto *tile = get(d, "theme-" + themeSlug(s.id));
+        auto *first = get(d, "theme-dark");
+        const auto i = int(s.id);
+        check(qAbs(first->width() - tile->width()) <= 2 &&
+              qAbs(tile->x() - first->x() - (i % 3) * (first->width() + 9)) <= 4 &&
+              tile->y() == first->y() + (i / 3) * (first->height() + 9), "four equal rows of three");
+        const auto caption = tile->fontMetrics().boundingRect(QRect(0, 0, tile->width() - 18, tile->height()),
+                Qt::AlignCenter | Qt::TextWordWrap, tile->text());
+        check(caption.width() <= tile->width() - 16 && caption.height() <= tile->height() - 32,
+              "whole tile caption at large font");
+    }
+    const auto focus = [&](const QString &id) {
+        auto *button = get(d, id);
+        button->setFocus(Qt::TabFocusReason);
+        settle();
+        grab(d, "focus-" + id);
+        const auto pos = button->mapTo(area->viewport(), button->rect().center());
+        if (!area->viewport()->rect().contains(pos))
+            std::fprintf(stderr, "gallery %d x %d, scroll %d/%d, %s at %d,%d\n", area->viewport()->width(),
+                         area->viewport()->height(), area->verticalScrollBar()->value(),
+                         area->verticalScrollBar()->maximum(), qPrintable(id), pos.x(), pos.y());
+        check(button->hasFocus(), qPrintable("keyboard focuses " + id));
+        check(area->viewport()->rect().contains(button->mapTo(area->viewport(), button->rect().center())),
+              qPrintable("keyboard reaches the scrolled control " + id));
+        return button;
+    };
+    QTest::keyClick(focus("theme-singularity"), Qt::Key_Space);
+    check(currentStyle().id == Theme::Singularity, "keyboard selects the fourth row");
+    grab(d, "gallery-large");
+    QTest::keyClick(focus("theme-the-developer"), Qt::Key_Space);
+    focus("chooseHighlight");
+    grab(d, "highlights-large");
+    press(d, "cancelSettings");
+    std::puts("PASS gallery keyboard and large type, dial endpoints, peaks, reduced motion and Mastering meter");
+}
+
+void testVersionPicker(VocumWindow &window) {
+    auto *dialog = get<QDialog>(&window, "vocumUpdates");
+    auto *choose = get(dialog, "chooseVersion");
+    auto *versions = get<QComboBox>(dialog, "updateVersions");
+    auto *legacy = get(dialog, "useLegacyV3");
+    auto *prepare = get(dialog, "prepareVersion");
+    auto *install = get<QPushButton>(dialog, "primary");
+    auto *title = get<QLabel>(dialog, "updateTitle");
+    check(QTest::qWaitFor([&] { return choose->isVisibleTo(dialog); }), "updater attached");
+    const QString suffix = "-" + themeSlug(currentStyle().id);
+    press(&window, "vocumVersion");
+    grab(dialog, "updates-home" + suffix);
+    press(dialog, "chooseVersion");
+    check(QTest::qWaitFor([&] { return versions->isVisible(); }), "manual list received");
+    check(legacy->isVisible() && !legacy->isChecked() && !prepare->isEnabled(), "v3 must be opt-in");
+    check(!versions->itemIcon(versions->currentIndex()).isNull() &&
+          versions->currentText().contains("Latest stable"), "stable caption");
+    grab(dialog, "versions-stable" + suffix);
+    versions->showPopup();
+    settle();
+    grab(versions->view()->window(), "versions-menu" + suffix);
+    versions->hidePopup();
+    QTest::keyClick(versions, Qt::Key_Down);
+    check(versions->currentText().contains("1.2.3"), "older stable");
+    QTest::keyClick(versions, Qt::Key_Down);
+    check(versions->currentText().contains("1.3.0beta6") && !legacy->isVisible() && prepare->isEnabled(),
+          "skip heading, exact edition");
+    versions->setCurrentIndex(versions->count() - 1);
+    check(versions->currentText().contains("1.3.0beta1") && !prepare->isEnabled(), "v3 preview consent");
+    press(dialog, "useLegacyV3");
+    check(prepare->isEnabled(), "explicit edition change");
+    press(dialog, "refreshVersions");
+    check(QTest::qWaitFor([&] { return versions->isVisible(); }), "fresh list");
+    check(versions->currentText().contains("1.3.0beta1") && !legacy->isChecked() && !prepare->isEnabled(),
+          "refresh restores selection without restoring consent");
+    press(dialog, "useLegacyV3");
+    grab(dialog, "versions-preview" + suffix);
+    press(dialog, "prepareVersion");
+    check(QTest::qWaitFor([&] { return install->isVisible(); }), "second approval");
+    check(!install->isDefault() && !get(dialog, "resumeFilter")->isVisible() && title->text().contains("Downgrade"),
+          "explicit restart, capture stays off");
+    grab(dialog, "versions-ready" + suffix);
+    press(dialog, "chooseVersion");
+    check(QTest::qWaitFor([&] { return get(dialog, "refreshVersions")->isVisible(); }), "error and retry");
+    check(!versions->isVisible() && !prepare->isVisible(), "failed refresh cannot use stale choices");
+    press(dialog, "dismissUpdates");
+    check(install->isVisible() && install->isEnabled(), "Back retains the prepared version");
+    press(dialog, "dismissUpdates");
+    check(!dialog->isVisible() && QSettings().value("updates/includePrereleases").toBool(), "Later keeps channel");
+    press(&window, "vocumVersion");
+    press(dialog, "includePrereleases");
+    check(!install->isVisible(), "opt out discards the manually selected preview");
+    press(dialog, "dismissUpdates");
 }
 
 void testTray(VocumWindow &window) {
@@ -957,6 +1254,26 @@ int main(int argc, char **argv) {
         }
         if (scenario == "--aero") {
             testAero(window, app.arguments().contains("--blur"));
+            app.quit();
+            return;
+        }
+        if (scenario == "--theme-save" || scenario == "--theme-restart") {
+            testThemeSave(window, app.arguments().value(2), scenario == "--theme-restart");
+            app.quit();
+            return;
+        }
+        if (scenario == "--theme-control" || scenario == "--theme-live") {
+            testLiveThemes(window, scenario == "--theme-live");
+            app.quit();
+            return;
+        }
+        if (scenario == "--instruments") {
+            testInstruments(window);
+            app.quit();
+            return;
+        }
+        if (scenario == "--picker") {
+            testVersionPicker(window);
             app.quit();
             return;
         }

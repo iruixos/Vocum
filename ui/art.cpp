@@ -1,4 +1,5 @@
 #include "art.hpp"
+#include "instruments.hpp"
 
 #include <QHash>
 #include <QPainterPath>
@@ -51,6 +52,10 @@ constexpr Path paths[] = {
     {"M5 10h14v11H5zm3 0V7a4 4 0 0 1 8 0v3m-4 4v3", "M4 10h16v11H4zm4 0V5l2-2h4l2 2v5m-4 3v5"}, // lock
     {"M5 5h14v14H5zm4 4h6v6H9ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3",
      "M5 5h14v14H5zm4 4h6v6H9ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"}, // chip
+    {"M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5Zm-4 9 3 3 5-5",
+     "M12 2 4 5v10l8 7 8-7V5ZM8 11l3 3 5-5"}, // stable
+    {"M12 2 2 7l10 5 10-5ZM2 12l10 5 10-5M2 17l10 5 10-5",
+     "M12 2 2 7l10 5 10-5ZM2 12l10 5 10-5M2 17l10 5 10-5"}, // pre-release
 };
 
 void city(QPainter &p, const QRectF &where, const QColor &ground) {
@@ -174,7 +179,16 @@ void paintMark(QPainter &p, const QRectF &area, const ThemeSpec &s) {
         const QString suffix = s.id == Theme::Dark ? "" : "-" + themeSlug(s.id);
         const QString file = ":/vocum/vocum-ribbon" + suffix + ".png";
         static QHash<QString, QIcon> icons;
-        if (!icons.contains(file)) icons.insert(file, QIcon(file));
+        if (!icons.contains(file)) {
+            // The gallery loads every variant together. A 512 px copy covers
+            // the largest Dock and tray renders without retaining four 6 MiB originals.
+            if (s.instrument()) {
+                const QImage ribbon(file);
+                icons.insert(file, QIcon(QPixmap::fromImage(ribbon.scaledToWidth(512, Qt::SmoothTransformation))));
+            } else {
+                icons.insert(file, QIcon(file));
+            }
+        }
         // The original PNGs include transparent margins around the ribbon.
         const auto pad = area.width() * .145;
         icons[file].paint(&p, area.adjusted(-pad, -pad, pad, pad).toRect());
@@ -187,7 +201,9 @@ void paintSound(QPainter &p, const QRectF &area, const ThemeSpec &s, bool orbit,
     p.save();
     p.setClipRect(area, Qt::IntersectClip);
     p.setRenderHint(QPainter::Antialiasing);
-    if (s.id == Theme::Skyline) {
+    if (s.instrument()) {
+        paintInstrumentField(p, area, s, orbit, level);
+    } else if (s.id == Theme::Skyline) {
         const qreal h = qMin(area.height(), area.width() / 2.9);
         city(p, QRectF(area.left(), area.center().y() - h * .5, area.width(), h), s.page);
     } else if (s.developer()) {
@@ -252,7 +268,14 @@ void paintMeter(QPainter &p, const QRectF &r, bool filtered, double fraction, bo
     if (r.isEmpty()) return;
     const auto &s = currentStyle();
     const auto &c = s.colors;
-    const auto fill = ramp(r, filtered ? c.filteredMeter : c.inputMeter);
+    auto fill = ramp(r, filtered ? c.filteredMeter : c.inputMeter);
+    if (filtered && s.id == Theme::Mastering) {
+        // Fixed to the full scale, independent of the current level and segment count.
+        QLinearGradient scale(r.topLeft(), r.topRight());
+        const QColor green("#55db98"), yellow("#ffda70"), red("#ff6060");
+        scale.setStops({{0, green}, {.64, green}, {.76, yellow}, {.88, yellow}, {.91, red}, {1, red}});
+        fill = scale;
+    }
     const bool aero = s.id == Theme::Aero;
     const auto empty = aero && r.height() > 15 ? QColor("#7097ae") : c.meterEmpty;
     QLinearGradient glass(r.topLeft(), r.bottomLeft());

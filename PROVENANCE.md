@@ -1,6 +1,10 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 7.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 8.
+
+## Beta 8 themes, gain and updates
+
+Celestial, Singularity, Reference and Mastering use native Qt painting. OpenAI ImageGen created the four transparent ribbon variants from the original Vocum mark and the matching Dock designs. The [version picker](UPDATES.md#version-selection-checks) uses Vocum’s signed AppImage updater. The [gain controller](engine/VOICE.md) now remembers a recent speech level across short pauses. The denoising, speech and echo model weights are unchanged. The PipeWire integration lets a separate local recorder read the current processing settings. Vocum includes no sample recordings.
 
 ## Beta 7 listening and GPU selection
 

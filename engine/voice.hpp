@@ -17,6 +17,7 @@ public:
                         float echoDominance = 0.f, int strength = VoiceSettings::fullGateStrength);
 
 private:
+    static constexpr int pauseHops = 24, memoryHops = 150;
     void highPass(float* output, bool enabled);
     float gainTarget(float power, float level, bool speaking, int target);
     bool shouldOpen(const VoiceSettings& options, float level, float probability, float threshold, float echo,

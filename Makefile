@@ -14,7 +14,7 @@ compile = $(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -fPIC -Wall -Wextra -I.
 gui_libs = Qt6Widgets Qt6DBus Qt6Svg KF6WindowSystem
 gui_sources = ui/main.cpp ui/autostart.cpp ui/loginportal.cpp ui/brandcredit.cpp ui/art.cpp ui/aero.cpp ui/panel.cpp ui/preferences.cpp ui/instance.cpp ui/theme.cpp ui/updates.cpp ui/update_view.cpp
 gui_resources = $(BUILD)/qrc_vocum.cpp
-gui_sources += ui/wayland_icons.cpp
+gui_sources += ui/wayland_icons.cpp ui/instruments.cpp
 gui_moc = $(BUILD)/moc_loginportal.cpp
 engine_libs = Qt6Core libpipewire-0.3 gstreamer-fft-1.0
 filter_sources = engine/denoiser.cpp engine/spectrum.cpp engine/temporal.cpp
@@ -86,8 +86,8 @@ $(gui_moc): ui/loginportal.hpp | $(BUILD)
 $(BUILD)/vocum: Makefile PKGBUILD $(gui_sources) $(glass_sources) $(gui_resources) $(gui_moc) $(wildcard ui/*.hpp) $(voice_headers) | $(BUILD)
 	$(compile) $(glass_flags) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' -DVOCUM_ENGINE_RELATIVE_PATH='"$(engine_relative_path)"' $(shell $(PKG_CONFIG) --cflags $(gui_libs)) -I"$(KF6_INCLUDEDIR)/KDBusAddons" $(gui_sources) $(glass_sources) "$(gui_resources)" "$(gui_moc)" $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs)) -lKF6DBusAddons -o "$@"
 
-$(BUILD)/vocum-engine: Makefile $(engine_sources) engine/temporal.f32 audio/routing.hpp $(wildcard engine/*.hpp) $(voice_headers) | $(BUILD)
-	$(compile) $(shell $(PKG_CONFIG) --cflags $(engine_libs)) $(engine_sources) $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(engine_libs)) -ldl -pthread -o "$@"
+$(BUILD)/vocum-engine: Makefile PKGBUILD $(engine_sources) engine/temporal.f32 audio/routing.hpp $(wildcard engine/*.hpp) $(voice_headers) | $(BUILD)
+	$(compile) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' $(shell $(PKG_CONFIG) --cflags $(engine_libs)) $(engine_sources) $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(engine_libs)) -ldl -pthread -o "$@"
 
 install: all install-docs
 	install -Dm755 $(BUILD)/vocum "$(DESTDIR)$(PREFIX)/bin/vocum"

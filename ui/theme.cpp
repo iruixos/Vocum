@@ -1,5 +1,6 @@
 #include "theme.hpp"
 #include "aero.hpp"
+#include "art.hpp"
 
 #include <QApplication>
 #include <QComboBox>
@@ -70,7 +71,26 @@ ThemeSpec themes[] = {
       {"#8f94ee", "#b9b3ff", "#ffe2fc"}, {"#53deac", "#73ffdc", "#62c4ff"},
       {"#54f399", "#67ebde", "#bea6ff"}, {"#08162c", "#083842", "#20305a"}},
      "#071b27", "#0c2935", "#143c47", "#518387", "#305a63", "#70ffcb", "#22544f", "#ffcc91"},
-
+    {Theme::Celestial, "celestial", "Celestial",
+     {"#f5f3ff", "#c3c4dc", "#cfbeff", "#ebe9fd", "#d8d4fa", "#343951", "#84649a",
+      {"#a0a5bd", "#cbcde1", "#f5f3ff"}, {"#e8c580", "#d0b6c0", "#b5a6ff"},
+      {"#e8c580", "#d0b6c0", "#b5a6ff"}, {"#090d20", "#121731", "#201a3b"}},
+     "#090d20", "#151b33", "#1b223e", "#717898", "#3d4363", "#e8c580", "#372e55", "#ffb083"},
+    {Theme::Singularity, "singularity", "Singularity",
+     {"#f0f2ff", "#bdc2d9", "#75eaff", "#e5e9fb", "#d4dafa", "#303446", "#3d629b",
+      {"#959db8", "#c7cee0", "#eef1ff"}, {"#ab83ff", "#76b3ff", "#48e5ff"},
+      {"#ab83ff", "#76b3ff", "#48e5ff"}, {"#070810", "#121125", "#0c1e2a"}},
+     "#070810", "#121522", "#191d31", "#6c7599", "#343a54", "#bc9aff", "#29325a", "#ffb98b"},
+    {Theme::Reference, "reference", "Reference",
+     {"#faf6ed", "#d6cfc3", "#ffdda0", "#eeeae3", "#efdfc8", "#504f4c", "#8a6334",
+      {"#aba8a3", "#d5d1cc", "#faf6ed"}, {"#f8ce87", "#fce0a8", "#fff1c9"},
+      {"#f8ce87", "#fce0a8", "#fff1c9"}, {"#222221", "#343432", "#262624"}},
+     "#222221", "#343432", "#393937", "#8c8982", "#575550", "#f8ce87", "#52432f", "#ffb794"},
+    {Theme::Mastering, "mastering", "Mastering",
+     {"#f0f6ff", "#c2cfdf", "#9ad5ff", "#dce8f8", "#d2e2f4", "#394959", "#327b78",
+      {"#9ba7b5", "#c3cdd8", "#eff3f9"}, {"#79e4bc", "#87d7df", "#97caff"},
+      {"#79e4bc", "#87d7df", "#97caff"}, {"#151d26", "#1b2938", "#1a2431"}},
+     "#151d26", "#263340", "#293949", "#7c90a7", "#3e5163", "#79e4bc", "#30495c", "#ffb68b"},
 };
 // clang-format on
 Appearance active;
@@ -181,6 +201,17 @@ QString styleSheet(const ThemeSpec &s) {
         QScrollBar:vertical { width: 10px; background: @page; }
         QScrollBar::handle:vertical { min-height: 30px; background: @line; border-radius: @track; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+    )");
+    if (s.instrument())
+        css += QStringLiteral(R"(
+        QPushButton:pressed { border-color: @hot; background: @page; }
+        QPushButton#primary:pressed, QPushButton#saveSettings:pressed { background: @focus; color: @buttonInk; }
+        QPushButton#primary:focus, QPushButton#saveSettings:focus { border: 2px solid @ink; }
+        QPushButton#saveSettings:disabled { background: @surface; color: @muted; border-color: @soft; }
+        QSlider::groove:horizontal { background: @line; }
+        QSlider::handle:horizontal { background: @accent; }
+        QSlider::handle:horizontal:focus { background: @page; border-color: @focus; }
+        QPushButton[nav="true"]:checked { border-color: @hot; }
     )");
     if (dev)
         css += QStringLiteral(R"(
@@ -307,7 +338,11 @@ class ChoiceDelegate final : public QStyledItemDelegate {
         }
         p->setFont(option.font);
         p->setPen(option.state & QStyle::State_Enabled ? s.colors.ink : s.colors.muted);
-        const auto text = bounds.adjusted(8, 0, -8, 0);
+        auto text = bounds.adjusted(8, 0, -8, 0);
+        if (!option.icon.isNull()) {
+            option.icon.paint(p, QRect(text.left(), text.center().y() - 8, 16, 16));
+            text.adjust(22, 0, 0, 0);
+        }
         p->drawText(text, Qt::AlignLeading | Qt::AlignVCenter | Qt::TextSingleLine,
                     option.fontMetrics.elidedText(option.text, Qt::ElideRight, text.width()));
         p->restore();
@@ -383,7 +418,7 @@ QColor ThemeSpec::good() const {
 
 int ThemeSpec::radius(int normal) const {
     if (developer() || id == Theme::RetroTerminal || id == Theme::Synthesizer) return 0;
-    if (id == Theme::Aero) return qMin(4, normal);
+    if (id == Theme::Aero || id == Theme::Mastering || id == Theme::Singularity) return qMin(4, normal);
     return id == Theme::Skyline ? 2 : normal;
 }
 
@@ -452,7 +487,9 @@ void applyTheme(const Appearance &look) {
 QIcon trayIcon(Theme theme, const QIcon &defaultIcon) {
     if (theme == Theme::Dark) return defaultIcon;
 
-    // The launcher's simple vector silhouette stays legible even on a 16 px tray.
+    // The original themes use a tinted launcher silhouette. Instrument
+    // themes share the same ribbon as the panel and the update dialogs.
+    const auto &spec = themeSpec(theme);
     QSvgRenderer logo(QStringLiteral(":/vocum/vocum.svg"));
     const QString mark = QStringLiteral("mark");
     if (!logo.elementExists(mark)) return defaultIcon;
@@ -474,9 +511,26 @@ QIcon trayIcon(Theme theme, const QIcon &defaultIcon) {
         QPainter p(&tile);
         p.setRenderHint(QPainter::Antialiasing);
         p.scale(size / 128., size / 128.);
-        logo.render(&p, mark, logo.boundsOnElement(mark));
-        p.setCompositionMode(QPainter::CompositionMode_SourceIn);
-        p.fillRect(logo.viewBox(), theme == Theme::Developer ? QBrush(colors.cubeInside) : QBrush(ink));
+        if (spec.instrument()) {
+            p.save();
+            p.resetTransform();
+            const qreal inset = size < 32 ? 0. : .055 * size;
+            paintMark(p, QRectF(inset, .18 * size, size - 2 * inset, .64 * size), spec);
+            p.restore();
+            // At tray sizes the deep indigo folds merge into the dark tile.
+            // Lift just the ribbon with the theme's violet-to-cyan gradient.
+            if (theme == Theme::Singularity) {
+                p.save();
+                p.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+                p.setOpacity(size < 48 ? .44 : .25);
+                p.fillRect(logo.viewBox(), ink);
+                p.restore();
+            }
+        } else {
+            logo.render(&p, mark, logo.boundsOnElement(mark));
+            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            p.fillRect(logo.viewBox(), theme == Theme::Developer ? QBrush(colors.cubeInside) : QBrush(ink));
+        }
         p.setCompositionMode(QPainter::CompositionMode_DestinationOver);
         p.setBrush(theme == Theme::Developer ? QBrush(colors.brand[0]) : QBrush(fill));
         p.setPen(QPen(colors.brand.front().darker(180), 2));
@@ -512,6 +566,14 @@ void paintThemeBackdrop(QPainter &p, const QRect &bounds, Theme theme) {
         p.drawTiledPixmap(bounds, scanlines);
     } else if (theme == Theme::Aero) {
         paintAeroSky(p, bounds);
+    } else if (themeSpec(theme).instrument()) {
+        const auto &s = themeSpec(theme);
+        QLinearGradient finish(bounds.topLeft(), bounds.bottomLeft());
+        auto tint = s.colors.header.back();
+        tint.setAlpha(88);
+        finish.setColorAt(0, tint);
+        finish.setColorAt(.56, Qt::transparent);
+        p.fillRect(bounds, finish);
     } else if (theme == Theme::Vapourwave) {
         const int horizon = bounds.top() + bounds.height() * .63;
         const int bottom = bounds.bottom();

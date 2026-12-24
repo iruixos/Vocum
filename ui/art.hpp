@@ -26,7 +26,9 @@ enum class Glyph {
     Swatch,
     Update,
     Lock,
-    Chip
+    Chip,
+    Shield,
+    Layers
 };
 
 QIcon glyph(Glyph id, const QColor &ink, int size = 20);

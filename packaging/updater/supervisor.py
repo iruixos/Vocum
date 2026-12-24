@@ -22,7 +22,7 @@ EXIT_RESUME_FILTER = 43
 # Run under Python -I so imports cannot come from the working directory.
 sys.path.insert(0, str(HERE))
 from installation import Installation, clean_env, command, digest, regular
-from releases import UpdateError, require
+from releases import PICKER_CACHE_SECONDS, UpdateError, publication_dates, require
 
 
 def acknowledge(info):
@@ -106,12 +106,41 @@ class Session:
         self.info = info
         self.confirmed = None
         self.resume = False
+        self.dates = {}
+        self.dates_until = 0
 
     def send(self, kind, **data):
-        os.write(self.channel[1], (json.dumps(dict(type=kind, **data)) + '\n').encode())
+        payload = (json.dumps(dict(type=kind, **data), separators=(',', ':')) + '\n').encode()
+        while payload:
+            payload = payload[os.write(self.channel[1], payload):]
 
-    def progress(self, received, total):
-        self.send('progress', received=received, total=total)
+    def progress(self, item, received):
+        self.send('progress', version=item.version, revision=item.revision, id=item.digest,
+                  received=received, total=item.size)
+
+    def version_rows(self, choices, refresh):
+        # A date is display text only. Keep the optional API out of normal checks
+        # and never let it suppress a signed build or trigger a rate-limit retry.
+        expired = time.monotonic() >= self.dates_until
+        if choices and choices.warning != 'limited' and (refresh or expired):
+            try:
+                dates = publication_dates()
+            except (UpdateError, OSError):
+                dates = None
+            # Cache unavailable dates too, but don't extend existing dates on failure.
+            if expired or dates is not None:
+                self.dates = dates or {}
+                self.dates_until = time.monotonic() + PICKER_CACHE_SECONDS
+        visible_dates = self.dates if time.monotonic() < self.dates_until else {}
+        return [dict(self.describe(c.release, c.prerelease),
+                     published_at=visible_dates.get(c.release.source_tag or c.release.label, ''))
+                for c in choices]
+
+    def describe(self, item, early):
+        return dict(version=item.version, revision=item.revision, id=item.digest,
+                    prerelease=early, latest=item.source_tag is None,
+                    downgrade=item.number < self.install.current,
+                    legacy_v3=item.edition != self.info['edition'])
 
     def serve(self):
         try:
@@ -134,7 +163,22 @@ class Session:
                         continue
                     try:
                         require(self.install, 'manual')
-                        if kind == 'check':
+                        if kind == 'versions':
+                            previews = msg.get('include_prereleases', False)
+                            refresh = msg.get('refresh', False)
+                            require(type(previews) is bool and type(refresh) is bool)
+                            choices = self.install.list_versions(include_prereleases=previews, refresh=refresh)
+                            self.send('versions', warning=choices.warning,
+                                      items=self.version_rows(choices, refresh))
+                        elif kind == 'select':
+                            previews = msg.get('include_prereleases')
+                            legacy = msg.get('legacy_v3', False)
+                            require(type(previews) is bool and type(legacy) is bool and
+                                    isinstance(msg.get('id'), str), 'selection')
+                            item = self.install.select(msg['id'], self.progress, include_prereleases=previews,
+                                                       legacy=legacy)
+                            self.send('ready', selected=True, **self.describe(item, self.install.selected.prerelease))
+                        elif kind == 'check':
                             previews = msg.get('include_prereleases', False)
                             require(type(previews) is bool)
                             self.send('checking')
@@ -144,10 +188,21 @@ class Session:
                                           prerelease=release.source_tag is not None, id=release.digest)
                             else:
                                 self.send('current')
-                        elif kind == 'install':
+                        elif kind in ('install', 'switch'):
                             item = self.install.release
                             require(item and msg.get('id') == item.digest and type(msg.get('resume')) is bool,
                                     'changed')
+                            choice = self.install.selected
+                            require((kind == 'switch') == (choice is not None), 'selection')
+                            if choice is not None:
+                                require(item == choice.release and msg.get('legacy_v3') is
+                                        (item.edition != self.info['edition']), 'selection')
+                                require(msg.get('include_prereleases') is True or not choice.prerelease, 'channel')
+                                # An older build can interpret the microphone or its settings
+                                # differently. Always open it with capture off.
+                                require(not msg['resume'] or item.number > self.install.current, 'selection')
+                            else:
+                                require(item.number > self.install.current, 'downgrade')
                             self.install.prepare()
                             self.resume = msg['resume']
                             self.confirmed = time.monotonic()
@@ -156,10 +211,10 @@ class Session:
                         else:
                             self.send('error', code='invalid')
                     except UpdateError as exc:
-                        self.send('error', code=str(exc))
+                        self.send('versions' if kind == 'versions' else 'error', code=str(exc))
                     except (ValueError, OSError, TypeError, RecursionError) as exc:
                         print(f'Vocum update error ({type(exc).__name__}).', file=sys.stderr)
-                        self.send('error', code='storage')
+                        self.send('versions' if kind == 'versions' else 'error', code='storage')
         except (ValueError, OSError, RecursionError):
             pass
         finally:

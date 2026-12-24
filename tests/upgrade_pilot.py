@@ -59,6 +59,10 @@ class FixtureConnection:
                         if (folder / name).is_file():
                             location = 'https://release-assets.githubusercontent.com/' + folder.name + '/' + name
                         break
+        elif self.host == 'api.github.com':
+            content = json.dumps([dict(tag_name=(folder / 'github-tag').read_text(),
+                                       published_at='2026-12-18T13:30:00Z')
+                                  for folder in (stable, preview) if folder.exists()]).encode()
         else:
             assert self.host == 'release-assets.githubusercontent.com'
             content = (Path.home() / self.path.lstrip('/')).read_bytes()
@@ -304,12 +308,23 @@ def exercise(work, screenshots):
     require(checksum(live) == checksum(assets[FINAL]), 'rollback failed')
     network, _ = scenario('quarantine', FINAL + ' error This build failed')
     require('.AppImage' not in network and checksum(live) == checksum(assets[FINAL]), 'retried failed release')
+    profile(early=True, theme='dark')
+    publish(STABLE)
+    for kind, target in [('preview', PREVIEW), ('stable', STABLE)]:
+        network, audio = scenario('picker-' + kind, 'deferred ' + kind, target + ' installed matching notes')
+        require(checksum(live) == checksum(assets[target]), 'selected build')
+        require(network.count('api.github.com ') == 2 and network.count(latest) == (4 if kind == 'stable' else 3),
+                'browse, back, refresh and reconfirm selection')
+        require(('includePrereleases=' + ('true' if kind == 'preview' else 'false')) in settings.read_text()
+                and 'automatic=true' in settings.read_text() and 'intervalHours=6' in settings.read_text(),
+                'check schedule after switch')
+        require(audio.splitlines() == ['start', 'monitor on', 'stop'], 'downgrade must not resume')
     if screenshots:
         screenshots.mkdir(parents=True, exist_ok=True)
         for shot in work.glob('*.png'):
             shutil.copy2(shot, screenshots / shot.name)
     print('Passed signed GUI restart, scheduled and manual checks, audio consent, pre-releases, '
-          'deferred install, notes, rollback and quarantine.')
+          'deferred install, notes, rollback, quarantine and both downgrade channels.')
 
 
 def main():

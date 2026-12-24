@@ -55,12 +55,15 @@ bool VoiceProcessor::shouldOpen(const VoiceSettings& options, float level, float
 float VoiceProcessor::gainTarget(float power, float level, bool speaking, int target) {
     // Estimate the RMS of speech, excluding keyboard hits, pauses and
     // playback-dominated blocks. Never chase the level of a quiet room.
+    const bool paused = quietFor > pauseHops;
     if (speaking) {
         speakingFor = std::min(10, speakingFor + 1);
         if (speakingFor >= 3) {
             quietFor = 0;
             if (speechPower == 0)
                 speechPower = power;
+            else if (paused)
+                speechPower = std::max(speechPower, power);
             else
                 speechPower += (power - speechPower) * (power > speechPower ? .065f : .024f);
         }
@@ -70,7 +73,18 @@ float VoiceProcessor::gainTarget(float power, float level, bool speaking, int ta
     if (quietFor >= 300) speechPower = 0;
     const float ceiling = std::clamp(-44.f - background, 0.f, 15.f);
     float wanted = speechPower > 0 ? std::clamp(target - decibels(speechPower), -18.f, ceiling) : 0.f;
-    if (quietFor > 24) wanted = std::min(wanted, 0.f);
+    // Keep the correction we have earned between phrases. Do not build
+    // more boost in a gap or reuse it for a suddenly louder return.
+    if (quietFor > memoryHops) {
+        // Positive gain is already suppressed. Forget it at the deadline,
+        // even when speech resumes on the very next block.
+        gainDb = std::min(gainDb, 0.f);
+        wanted = std::min(wanted, 0.f);
+    } else if (quietFor > pauseHops)
+        wanted = std::min(wanted, std::max(gainDb, 0.f));
+    else if (paused)
+        // Leave 6 dB of the full boost for the normal, slower attack.
+        gainDb = std::min(gainDb, std::clamp(wanted, 0.f, 9.f));
     // Back off quickly on a loud syllable, but raise a quiet voice gradually.
     if (speaking && level > target + 9.f) wanted = std::min(wanted, std::max(-18.f, target + 7.f - level));
     return gainDb + std::clamp((wanted - gainDb) * .14f, -1.2f, .22f);
@@ -139,12 +153,15 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
 
     float nextGain = 0;
     if (options.autoGain) {
-        const bool speaking = result.open && result.probability >= .90f && echo < .38f &&
+        const bool speaking = result.open && !rejected && result.probability >= .90f && echo < .38f &&
                               result.level > std::max(-62.f, background + 5.f);
         gainDb = gainTarget(power, result.level, speaking, options.target);
         // Freeze the speech estimate across brief gaps, but do not apply
         // the stored boost to a key strike or residual speaker playback.
-        nextGain = rejected ? std::min(0.f, gainDb) : std::min(appliedDb + 4.f, gainDb);
+        // After a pause require three consecutive speech blocks before
+        // restoring positive gain through the usual per-block ramp.
+        nextGain = rejected || quietFor > pauseHops ? std::min(0.f, gainDb)
+                                                   : std::min(appliedDb + 4.f, gainDb);
     } else {
         speakingFor = quietFor = 0;
         speechPower = gainDb = 0;

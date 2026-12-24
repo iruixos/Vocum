@@ -116,6 +116,25 @@ QString modelName(vocum::Model model) {
     return model == vocum::Model::Temporal ? "temporal" : "classic";
 }
 
+// Describe what the worker actually used, including unsaved live previews.
+// No device identifiers, microphone paths, account data or signal samples.
+struct SamplerState {
+    vocum::Model model;
+    int strength;
+    vocum::VoiceSettings voice;
+    bool echo, reference, listening, raw;
+    bool operator==(const SamplerState&) const = default;
+
+    std::string encode(const QJsonObject& gpu) const {
+        QJsonObject state{{"version", VOCUM_VERSION}, {"model", modelName(model)},
+                          {"strength", strength}, {"voice", vocum::voiceOptions(voice)},
+                          {"echo", echo}, {"echoActive", reference},
+                          {"listen", !listening ? "off" : raw ? "raw" : "filtered"},
+                          {"gpu", gpu}};
+        return QJsonDocument(state).toJson(QJsonDocument::Compact).toStdString();
+    }
+};
+
 void stream(const QString& source, int initialStrength, vocum::Model model, bool cancelEcho,
             vocum::VoiceSettings initialVoice, bool listenOnly, const QString& gpuId, bool inputOnly = false) {
     if (inputOnly && !listenOnly) throw std::logic_error("Raw listening requires a private stream.");
@@ -131,7 +150,9 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
     std::atomic_bool echoEnabled{cancelEcho};
     VoiceControl voice{initialVoice};
     vocum::MonitorControl monitor;
-    monitor.changed = [](bool enabled, const std::string& error) {
+    bool listening = false;
+    monitor.changed = [&](bool enabled, const std::string& error) {
+        listening = enabled;
         QJsonObject event{{"event", "monitor"}, {"enabled", enabled}};
         if (!error.empty()) event.insert("message", QString::fromStdString(error));
         report(event);
@@ -145,6 +166,13 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
     if (!inputOnly) denoiser.emplace(model, true, gpuId.toStdString());
     if (stopping.load()) return;
     const QString gpu = denoiser ? QString::fromStdString(denoiser->gpuName()) : QString();
+    QJsonObject gpuInfo;
+    std::optional<SamplerState> published;
+    if (!listenOnly && denoiser) {
+        QJsonArray names;
+        for (const auto& name : denoiser->gpuModels()) names.append(QString::fromStdString(name));
+        gpuInfo = {{"models", names}, {"selected", denoiser->gpuIndex()}, {"automatic", gpuId.isEmpty()}};
+    }
     float peakIn = 0, peakOut = 0;
     int blocks = 0;
     std::optional<vocum::EchoCanceller> echo;
@@ -154,12 +182,13 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
     std::array<float, hop> cancelled{};
     auto filter = [&](const float* in, const float* playback, float* out) {
         const int percent = inputOnly ? 0 : strength.load(std::memory_order_relaxed);
+        const bool requestedEcho = echoEnabled.load(std::memory_order_relaxed);
         const auto settings = inputOnly ? vocum::VoiceSettings{} : voice.load(std::memory_order_relaxed);
         vocum::VoiceLevels status;
         if (denoiser) {
             model = selected.load(std::memory_order_relaxed);
             denoiser->setModel(model);
-            if (playback && echoEnabled.load(std::memory_order_relaxed)) {
+            if (playback && requestedEcho) {
                 if (!echo) echo.emplace();
                 echo->process(in, playback, cancelled.data());
             } else {
@@ -202,6 +231,15 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
             limiting = false;
             blocks = 0;
         }
+        if (!listenOnly) {
+            SamplerState state{model, percent, settings, requestedEcho, echo.has_value(), listening,
+                               listening && monitor.raw.load(std::memory_order_relaxed)};
+            if (published != state) {
+                published = state;
+                return state.encode(gpuInfo);
+            }
+        }
+        return std::string{};
     };
     auto ready = [&] { report({{"event", "ready"}, {"gpu", gpu}, {"model", modelName(model)}}); };
     const int underruns = vocum::run_audio(source.toStdString(), filter, ready, stopping, monitor,

@@ -160,6 +160,14 @@ class ReleaseTests(unittest.TestCase):
             result = releases.latest(self.key, self.edition, include_prereleases=True)
             self.assertEqual(result[0], item)
 
+    def test_new_stable_has_priority_when_finishing_beta(self):
+        with patch('releases.atom_tags') as feed, patch('releases.metadata', side_effect=self.pair('1.3.0')):
+            release, _, _ = releases.latest(self.key, self.edition, include_prereleases=True,
+                                            current=releases.order('1.3.0beta8', 1))
+            self.assertEqual(release.version, '1.3.0')
+            self.assertIsNone(release.source_tag)
+            feed.assert_not_called()
+
     def test_numeric_prerelease_and_missing_stable(self):
         candidate = self.pair('2.0.11')
         with patch('releases.atom_tags', return_value=['candidate']), \
@@ -183,6 +191,151 @@ class ReleaseTests(unittest.TestCase):
                 item, _, _ = releases.latest(self.key, target['edition'], include_prereleases=True)
                 self.assertEqual(item.name, target['name'])
                 self.assertEqual(item.source_tag, tag)
+
+    def picker_manifest(self, version, *editions, digest=None, expires=None):
+        editions = editions or (self.edition,)
+        targets = [dict(self.target, edition=e, name=f'Vocum-{version}-{e}.AppImage',
+                        sha256=digest or hashlib.sha256((version + e).encode()).hexdigest()) for e in editions]
+        raw = json.dumps(dict(self.doc, version=version, targets=targets, channel=releases.channel_for(version),
+                              expires=expires or self.doc['expires'], tag='release-' + version)).encode()
+        return raw, self.sign(raw)
+
+    def test_picker_is_ordered_opt_in_and_cached_only_within_limits(self):
+        latest = self.picker_manifest('1.3.0')
+        docs = {name: self.picker_manifest(v) for name, v in (
+            ('earlier', '1.2.3'), ('second', '1.2.4'), ('early', '1.3.0beta7'), ('current', '1.3.0beta8'),
+            ('numeric', '1.3.1'), ('promoted', '1.3.0'))}
+        cache = {}
+
+        def read(name, size, tag=None):
+            return (docs[tag] if tag else latest)[name.endswith('.sig')]
+
+        def menu(previews=True, refresh=False):
+            return releases.version_choices(self.key, self.edition, releases.order('1.3.0beta8', 1),
+                                            include_prereleases=previews, cache=cache, refresh=refresh)
+
+        with patch('releases.atom_tags', return_value=list(docs)) as tags, \
+             patch('releases.metadata', side_effect=read) as fetch:
+            result = menu()
+            self.assertEqual([(c.release.version, c.prerelease) for c in result],
+                             [('1.3.0', False), ('1.2.4', False), ('1.2.3', False),
+                              ('1.3.1', True), ('1.3.0beta7', True)])
+            self.assertIsNone(result[0].release.source_tag)
+            self.assertFalse(result.warning)
+            fetch.reset_mock()
+            previous = dict(cache)
+            self.assertEqual(menu(), result)
+            self.assertEqual(fetch.call_count, 2)  # Latest is always live.
+            self.assertEqual(previous, cache)
+            self.assertEqual(menu(False), result[:3])
+            tags.side_effect = UpdateError('limited')
+            partial = menu()
+            self.assertEqual(partial.warning, 'limited')
+            self.assertEqual(partial[:3], result[:3])
+            for tag, pair in cache.items():
+                cache[tag] = replace(pair, fetched=pair.fetched - releases.PICKER_CACHE_SECONDS)
+            self.assertEqual(menu(), result[:1])
+            self.assertEqual(cache, {})
+            tags.side_effect = None
+            self.assertEqual(menu(), result)
+            docs['early'] = self.picker_manifest('1.3.0beta7', expires=1)
+            docs['earlier'] = docs['earlier'][0], b'X' * 64
+            tags.return_value.remove('numeric')
+            refreshed = menu(refresh=True)
+            self.assertEqual(refreshed, result[:2])
+            self.assertEqual(refreshed.warning, 'verification')
+            self.assertTrue({'earlier', 'early', 'numeric'}.isdisjoint(cache))
+            docs['promoted'] = self.picker_manifest('1.3.0', digest='a'*64)
+            with self.assertRaisesRegex(UpdateError, 'conflict'):
+                menu(refresh=True)
+            self.assertFalse(cache)
+
+    def test_dates_never_confer_eligibility(self):
+        stamp = '2026-12-18T18:30:00Z'
+        rows = [dict(tag_name=tag, published_at=date) for tag, date in (
+            ('release-1.2.4', stamp), ('../tag', stamp), ('time', stamp[:-1]),
+            ('invalid', '2026-02-30T00:00:00Z'), (None, stamp))]
+        rows.append(dict(tag_name='private', published_at=stamp, draft=True))
+        with patch('releases.read_small', return_value=json.dumps(rows).encode()):
+            self.assertEqual(releases.publication_dates(), {'release-1.2.4': stamp})
+        with patch('releases.read_small', return_value=b'{"tag_name":true}'), self.assertRaises(UpdateError):
+            releases.publication_dates()
+
+    def test_legacy_is_manual_bundled_only_and_bound_to_old_versions(self):
+        for version in ('1.2.4', '1.3.0beta1', '1.3.0beta3'):
+            pair = self.picker_manifest(version, 'x86_64-v3', self.edition)
+            with self.assertRaisesRegex(UpdateError, 'edition'):
+                releases.picker_item(*pair, self.key, 'x86_64', previews=True)
+            for e in ('x86_64', self.edition, 'x86_64-v3'):
+                item = releases.picker_item(*pair, self.key, e, previews=True, legacy=True)
+                self.assertEqual(item.edition, 'x86_64-v3' if e == 'x86_64' else e)
+            both = self.picker_manifest(version, 'x86_64-v3', 'x86_64')
+            self.assertEqual(releases.picker_item(*both, self.key, 'x86_64', previews=True,
+                                                  legacy=True).edition, 'x86_64')
+        for pair in (self.picker_manifest('1.3.0beta4', 'x86_64-v3'), self.picker_manifest('1.2.4')):
+            with self.assertRaisesRegex(UpdateError, 'edition'):
+                releases.picker_item(*pair, self.key, 'x86_64', previews=True, legacy=True)
+        pair = self.picker_manifest('1.2.4', 'x86_64-v3')
+        with patch('releases.metadata', side_effect=pair), self.assertRaisesRegex(UpdateError, 'edition'):
+            releases.latest(self.key, 'x86_64')
+
+    def test_legacy_host_gate_requires_both_isa_and_glibc(self):
+        supported = b'  x86-64-v3 (supported, searched)\n'
+        for libc, line, ok in [('glibc 2.42', supported, False), ('other 3.0', supported, False),
+                               (None, supported, False), ('glibc 2.43', b'x86-64-v3', False),
+                               ('glibc 2.43', supported, True), ('glibc 2.44', supported, True)]:
+            with patch('installation.os.confstr', return_value=libc), patch(
+                    'installation.subprocess.run', return_value=subprocess.CompletedProcess([], 0, line)):
+                self.assertEqual(installation.supports_legacy_v3(), ok)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_legacy_single_use_consent_and_target_recheck(self):
+        info = dict(self.info, edition='x86_64', version='1.3.0beta8', channel='preview')
+        image = self.copy()
+        image.write_bytes(b'old' + installation.identity(info))
+        install = self.installation(image=image, info=info)
+        pair = self.picker_manifest('1.2.4', 'x86_64-v3')
+        with patch('releases.metadata', side_effect=lambda name, *args: pair[name.endswith('.sig')]), \
+             patch('releases.atom_tags', return_value=['older']), \
+             patch('installation.supports_legacy_v3', return_value=False) as supported, \
+             patch.object(install, 'stage') as stage:
+            with self.assertRaisesRegex(UpdateError, 'edition'):
+                install.list_versions(include_prereleases=False)
+            supported.return_value = True
+            choice, = install.list_versions(include_prereleases=False)
+            digest = choice.release.digest
+            for legacy in (False, True):
+                with self.assertRaisesRegex(UpdateError, 'selection'):
+                    install.select(digest, None, include_prereleases=False, legacy=legacy)
+            install.list_versions(include_prereleases=False)
+            supported.return_value = False
+            with self.assertRaisesRegex(UpdateError, 'incompatible'):
+                install.select(digest, None, include_prereleases=False, legacy=True)
+            stage.assert_not_called()
+            self.assertIsNone(install.selected)
+            self.assertNotIn('highest', install.state)
+
+    @unittest.skipIf(os.getuid() == 0, 'Desktop users only')
+    def test_reconfirm_selection_without_lowering_automatic_update_floor(self):
+        install = self.installation()
+        with self.fixture_feed():
+            pending = install.check(lambda *args: None)
+        state = install.state.copy()
+        pair = self.picker_manifest('1.2.2')
+        with patch('releases.metadata', side_effect=[*pair, *pair, *self.picker_manifest('1.2.2', digest='b'*64)]), \
+             patch('releases.atom_tags', return_value=['same']):
+            choice, = install.list_versions(include_prereleases=False)
+            self.assertEqual(install.release, pending)
+            with self.assertRaisesRegex(UpdateError, 'selection'):
+                install.select(choice.release.digest, None, include_prereleases=False)
+        self.assertEqual(install.pending.read_bytes(), self.data)
+        self.assertIsNone(install.release)
+        install.remember(choice.release, choice=choice)
+        self.assertEqual(install.state, state)
+        with self.assertRaisesRegex(UpdateError, 'downgrade'):
+            install.remember(choice.release)
+        with self.assertRaisesRegex(UpdateError, 'downgrade'):
+            install.remember(replace(pending, digest='c'*64), choice=choice)
 
     def test_publisher_checks_atom_using_discovered_tag(self):
         item, raw, proof = self.release()

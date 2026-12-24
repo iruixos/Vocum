@@ -72,6 +72,7 @@ class Beta(unittest.TestCase):
         self.assertEqual("beta-1.3.0-5", release_tag("1.3.0beta5"))
         self.assertEqual("beta-1.3.0-6", release_tag("1.3.0beta6"))
         self.assertEqual("beta-1.3.0-7", release_tag("1.3.0beta7"))
+        self.assertEqual("beta-1.3.0-8", release_tag("1.3.0beta8"))
         self.assertEqual("beta-1.3.0-10", release_tag("1.3.0beta10"))
         self.assertEqual("beta-1.3.0-1-r2", release_tag("1.3.0beta1", 2))
         self.assertEqual("release-1.2.4", release_tag("1.2.4"))
@@ -130,6 +131,8 @@ class Beta(unittest.TestCase):
             "resources/KAD-COPYING",
             "resources/AXI-COPYING",
             "resources/skyline.png",
+            "ui/instruments.cpp",
+            "ui/instruments.hpp",
             "ui/panel.cpp",
             "ui/preferences.cpp",
             "tests/graph.py",
@@ -157,6 +160,16 @@ class Beta(unittest.TestCase):
         manifest = ET.parse(SOURCE / "resources/vocum.qrc")
         for item in manifest.findall("./qresource/file"):
             self.assertIn("resources/" + item.text, files)
+        variants = {item.text for item in manifest.findall("./qresource/file")}
+        ribbons = {hashlib.sha256((SOURCE / "resources/vocum-ribbon.png").read_bytes()).digest()}
+        for theme in ("celestial", "singularity", "reference", "mastering"):
+            filename = f"vocum-ribbon-{theme}.png"
+            self.assertIn(filename, variants)
+            png = (SOURCE / "resources" / filename).read_bytes()
+            self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(png[25], 6, "Logo requires RGBA transparency")
+            ribbons.add(hashlib.sha256(png).digest())
+        self.assertEqual(len(ribbons), 5)
         self.assertFalse(
             any(p.endswith((".wav", ".npy", ".npz", ".pt", ".flac", ".AppImage")) for p in files)
         )

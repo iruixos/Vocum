@@ -36,12 +36,20 @@ The worker prepares both CUDA models at startup so it can switch without rebuild
 
 ### Sensitivity and gain
 
-In Beta 7 the same suppression value drives the spectral blend and the depth of automatic attenuation between words. Let `s` be the percentage. When Automatic detects a gap, the minimum post-filter amplitude multiplier is `max(0, 1 − s/85)`. A slider change ramps over one existing 10 ms hop. The detector still tracks speech independently for gain control. With Automatic, 0% passes the room through and 85–100% retains full closure. The meter distinguishes **Reduced** from **Closed**. Manual keeps its own threshold at every strength. Low cut, volume, echo and automatic gain remain independent. Use the raw headphone source for a direct comparison.
+Since Beta 7 the same suppression value drives the spectral blend and the depth of automatic attenuation between words. Let `s` be the percentage. When Automatic detects a gap, the minimum post-filter amplitude multiplier is `max(0, 1 − s/85)`. A slider change ramps over one existing 10 ms hop. The detector still tracks speech independently for gain control. With Automatic, 0% passes the room through and 85–100% retains full closure. The meter distinguishes **Reduced** from **Closed**. Manual keeps its own threshold at every strength. Low cut, volume, echo and automatic gain remain independent. Use the raw headphone source for a direct comparison.
 
 - **Always open** is the default. **Manual** uses a threshold from −72 to −20 dBFS, initially −48. It can pass any loud sound.
 - **Automatic** estimates the background during likely non-speech blocks. The opening level follows it by 8 dB, limited to −68 through −38 dBFS. Activity, impulse and echo evidence also affect the decision. A confident start opens immediately. Ambiguous starts require confirmation.
 - An opening ramps up over 1.5 ms. A tentative start holds for up to 40 ms. Confirmed speech uses 5 dB of hysteresis and a 180 ms hold followed by a 60 ms fade. Quiet consonants can still be late. Compare **Always open** first if word starts sound clipped.
 - Gain follows sustained speech, with a target between −28 and −16 dBFS. Correction stays within −18 to +15 dB. Noise limits the boost. When automatic gain or a positive volume adjustment is active, the in-block limiter caps sample peaks at 0.88 full scale. Its 2 ms backward pass stays within the block being processed. The ceiling applies to samples. Inter-sample peaks and perceived loudness can differ.
+
+In Beta 8 a pause of 240 ms suspends positive gain. The processor keeps the last correction available for up to 1.5 seconds. Three consecutive qualifying speech blocks are needed to bring it back. The return starts with at most 9 dB of remembered correction, ramps by at most 4 dB per 10 ms block and continues with the normal slower attack. A louder return reduces the requested correction. Disabling automatic gain clears the memory. This uses the existing activity estimate, block size and limiter. Neither denoiser needs new weights.
+
+### Local recording setup
+
+The filtering worker updates the `vocum.sampler.v1` property of its PipeWire output node when the applied setup changes. Local clients with read access to this node can inspect the compact JSON. It carries the worker version, model, suppression percentage, sensitivity mode and threshold, automatic gain and target, low cut, output volume, requested and active echo cancellation, listening mode and GPU model names with an automatic/manual selection flag and index. It excludes hardware IDs and audio samples. A private standby Listen session creates no Vocum Microphone node.
+
+Sampler follows the linked microphone and adds its label and the local operating system when the user records. It keeps approximate frame offsets for observed changes, including unsaved previews and reversions. The property is optional. Older helpers and a server that does not expose it still allow audio capture with partial setup information.
 
 ### Echo cancellation
 

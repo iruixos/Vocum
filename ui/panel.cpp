@@ -1,6 +1,7 @@
 #include "panel.hpp"
 #include "aero.hpp"
 #include "art.hpp"
+#include "instruments.hpp"
 #include "brandcredit.hpp"
 
 #include <QApplication>
@@ -88,6 +89,8 @@ class Suppression final : public QSlider {
         const bool aero = s.id == Theme::Aero;
         if (aero) {
             paintAeroLens(p, hasFocus());
+        } else if (s.instrument()) {
+            paintInstrumentFace(p, s, hasFocus(), envelope_);
         } else if (s.developer() || s.id == Theme::Skyline) {
             p.setPen(Qt::NoPen);
             p.setBrush(s.page);
@@ -106,13 +109,13 @@ class Suppression final : public QSlider {
             p.setBrush(s.line);
             p.drawEllipse(QPointF(4, 4), 92, 92);
             p.setBrush(s.surface);
-        } else if (!aero) {
+        } else if (!aero && !s.instrument()) {
             QRadialGradient disc(-7, -91, 193);
             disc.setColorAt(0, s.raised);
             disc.setColorAt(1, s.page);
             p.setBrush(disc);
         }
-        if (!aero) {
+        if (!aero && !s.instrument()) {
             p.setPen(QPen(hasFocus() ? c.focus : s.line, hasFocus() ? 2. : s.developer() ? 4. : .8));
             p.drawEllipse(QPointF(), 90, 90);
         }
@@ -126,11 +129,15 @@ class Suppression final : public QSlider {
         }
         const QRectF track(-100, -100, 200, 200);
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(aero ? QColor("#49758e") : c.meterEmpty, 7, Qt::SolidLine, cap));
-        p.drawArc(track, 226 * 16, -272 * 16);
-        if (value()) {
-            p.setPen(QPen(ramp(track, aero ? c.brand : c.filteredMeter), 7, Qt::SolidLine, cap));
-            p.drawArc(track, 226 * 16, qRound(-2.72 * value() * 16));
+        if (s.id == Theme::Singularity || s.id == Theme::Mastering) {
+            paintSegmentedArc(p, s, value());
+        } else {
+            p.setPen(QPen(aero ? QColor("#49758e") : c.meterEmpty, 7, Qt::SolidLine, cap));
+            p.drawArc(track, 226 * 16, -272 * 16);
+            if (value()) {
+                p.setPen(QPen(ramp(track, aero ? c.brand : c.filteredMeter), 7, Qt::SolidLine, cap));
+                p.drawArc(track, 226 * 16, qRound(-2.72 * value() * 16));
+            }
         }
         const auto handle = radial(angle, 100);
         p.setBrush(aero ? QColor(Qt::white) : c.ink);
@@ -261,15 +268,15 @@ class DeviceChoice final : public QComboBox {
         const int pad = s.developer() ? 6 : 2;
         const QRect face = rect().adjusted(2, 2, -pad, -pad);
         const auto y = face.center().y();
-        if (!compact || (isEnabled() && (underMouse() || hasFocus())))
+        if (!compact || s.instrument() || (isEnabled() && (underMouse() || hasFocus())))
             controlBox(p, face, isEnabled() && underMouse(), hasFocus());
         auto text = currentIndex() < 0 ? placeholderText() : currentText();
         auto f = font();
         if (dock_ && mic_) f = sized(f, qMax(16, fontMetrics().height() - 3), QFont::Medium);
         p.setFont(f);
         const QFontMetrics fm(f);
-        int x = compact ? 3 : 11;
-        const int edge = compact ? 3 : 11;
+        int x = compact && !s.instrument() ? 3 : 11;
+        const int edge = x;
         if (!compact && (mic_ || fm.horizontalAdvance(text) + 26 <= face.right() - edge - 20 - x)) {
             glyph(mic_ ? Glyph::Mic : Glyph::Waveform, s.hotInk).paint(&p, QRect(x, y - 9, 18, 18));
             x += 26;
@@ -488,6 +495,7 @@ class Identity final : public QWidget {
 class SignalArt final : public QWidget {
   public:
     SignalArt() { setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding); }
+    void setNarrow(bool narrow) { narrow_ = narrow; }
     QSize sizeHint() const override { return {246, 98}; }
     QSize minimumSizeHint() const override { return {110, 78}; }
     void setEnvelope(double level) {
@@ -500,12 +508,23 @@ class SignalArt final : public QWidget {
         QPainter p(this);
         const auto &s = currentStyle();
         const qreal h = qMin<qreal>(height(), width() * .52);
-        paintSound(p, QRectF(0, (height() - h) * .5, width(), h), s, false, envelope_);
+        if (!s.instrument() || narrow_) {
+            paintSound(p, QRectF(0, (height() - h) * .5, width(), h), s, false, envelope_);
+        } else if (envelope_ > 0) {
+            // The wide Dock's stationary art spans the panel behind this widget.
+            QRadialGradient glow(rect().center(), h * .5);
+            auto bright = s.colors.brand.front();
+            bright.setAlpha(qRound(92 * envelope_));
+            glow.setColorAt(0, bright);
+            glow.setColorAt(1, Qt::transparent);
+            p.fillRect(rect(), glow);
+        }
         const qreal w = std::min({width() * .49, height() * 1.3, 136.});
         paintMark(p, QRectF((width() - w) * .5, (height() - w * .66) * .5, w, w * .66), s);
     }
 
   private:
+    bool narrow_ = false;
     double envelope_ = 0;
 };
 
@@ -675,6 +694,7 @@ void Panel::arrange() {
     page->setSpacing(0);
     page->setContentsMargins(0, 0, 0, 0);
     identity_->setDock(look_.dock, narrow_);
+    signal_->setNarrow(narrow_);
     header(page);
     if (look_.dock)
         dock(page);
@@ -934,6 +954,27 @@ void Panel::paintEvent(QPaintEvent *) {
     if (look_.dock) {
         const QRectF head(0, 0, width(), look_.compact ? height() : divider_->y());
         p.fillRect(head, s.id == Theme::Skyline ? QBrush(s.surface) : ramp(head, s.colors.header));
+        if (s.instrument()) {
+            QColor edge = s.id == Theme::Singularity ? s.colors.brand.back() : s.colors.brand.front();
+            edge.setAlpha(s.id == Theme::Reference ? 80 : 154);
+            p.fillRect(QRect(0, 0, width(), 1), edge);
+            if (!look_.compact && !narrow_) {
+                const int top = divider_->geometry().bottom() + 1;
+                const int end = status_->isVisible() ? status_->y() : line_->y();
+                const int h = qMin(198, end - top);
+                const int y = top + (end - top - h) / 2;
+                paintInstrumentField(p, QRectF(0, y, width(), h), s, false, 0);
+                p.setRenderHint(QPainter::Antialiasing);
+                p.setBrush(s.page);
+                p.setPen(QPen(s.softLine, .85));
+                for (auto group : {source_->geometry().united(raw_->geometry()),
+                                   destination_->geometry().united(filtered_->geometry())})
+                    p.drawRoundedRect(group.adjusted(-9, -9, 9, 9), s.radius(9), s.radius(9));
+            }
+        }
+    } else if (s.instrument()) {
+        // The dial already draws its own artwork inside the suppression area.
+        p.fillRect(QRect(0, 0, width(), 1), s.softLine);
     } else if (!s.developer() && s.id != Theme::Skyline) {
         QLinearGradient wash(0, 0, 0, strength->geometry().bottom());
         QColor hot = s.colors.filteredMeter.front();

@@ -3,6 +3,7 @@
 #include "theme.hpp"
 #include "aero.hpp"
 #include <QAbstractButton>
+#include <QJsonObject>
 #include <QVariantAnimation>
 
 class QCheckBox;
@@ -19,7 +20,7 @@ public:
     explicit VersionButton(QWidget *parent);
     QSize sizeHint() const override;
     void setTheme(Theme theme);
-    void setRelease(const QString &installed, const QString &available);
+    void setRelease(const QString &installed, const QString &available, int percent = -1);
     void syncMotion();
 
 protected:
@@ -30,6 +31,7 @@ protected:
 
 private:
     Theme theme_ = Theme::Dark;
+    QString installedLabel_;
     bool ready_ = false;
     QVariantAnimation pulse_{this};
 };
@@ -39,8 +41,18 @@ public:
     explicit UpdateDialog(QWidget *parent);
     void fit();
     void reject() override;
+    struct VersionChoice {
+        QString name;
+        QJsonObject offer;
+        QString published;
+    };
+    void setVersions(const QList<VersionChoice> &choices);
 
     QLabel *title, *detail, *preferenceError;
+    QLabel *pickerNote, *pickerWarning;
+    QComboBox *versions;
+    QPushButton *choose, *refresh, *prepare;
+    QCheckBox *legacy;
     QCheckBox *automatic, *previews, *resume;
     QComboBox *interval;
     QProgressBar *progress;

@@ -25,6 +25,9 @@ public:
     Denoiser& operator=(const Denoiser&) = delete;
 
     std::string gpuName() const;
+    // Names in this session's CUDA order, without PCI addresses or UUIDs.
+    const std::vector<std::string>& gpuModels() const;
+    int gpuIndex() const;
     void setModel(Model model);
     void process(const float* input, float* output, float strength, const Gains* echo = nullptr);
     VoiceFrame frame() const;

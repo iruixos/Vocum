@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import select
 import shlex
 import shutil
 import subprocess
@@ -63,6 +64,9 @@ for request in sys.stdin:
 """
 
 
+INSTRUMENTS = ("celestial", "singularity", "reference", "mastering")
+
+
 def check_dock(root, env, wayland):
     """Fit the 525 × 840 user window and its decorations even at 200% scaling."""
     env = env.copy()
@@ -84,14 +88,73 @@ def check_dock(root, env, wayland):
                                                     "height": height, "logicalDpi": 96}]}))
         env["QT_QPA_PLATFORM"] = f"offscreen:configfile={display}"
     beta = root / "config/Vocum/VocumBeta.conf"
-    for theme in ("dark", "the-developer"):
-        live = theme == "the-developer"
+    for theme in ("dark", "the-developer", *INSTRUMENTS):
+        live = theme != "dark"
         beta.write_text(f"[General]\nlayout=orbit\ntheme={theme}\ndeveloperHighlight=#f527a5\n"
-                        f"strength={100 if live else 85}\ncancelEcho={'true' if live else 'false'}\n")
+                        f"strength={100 if theme == 'the-developer' else 85}\ncancelEcho={'true' if live else 'false'}\n")
         subprocess.run(cmd, env=env, cwd=root, timeout=45, check=True)
         # The compositor can exit successfully even when its client fails.
         assert (root / ("passed-" + theme)).exists(), theme
     print("PASS Dock geometry, focus, collapse and reflow on", "KWin Wayland" if wayland else "Qt offscreen")
+
+
+def check_instruments(root, env):
+    beta = root / "config/Vocum/VocumBeta.conf"
+    image = root / "panel"
+    for slug in INSTRUMENTS:
+        beta.write_text("[General]\ntheme=aero\n")
+        subprocess.run([image, "--theme-save", slug], env=env, check=True, timeout=25)
+        subprocess.run([image, "--theme-restart", slug], env=env, check=True, timeout=25)
+    subprocess.run([image, "--instruments"], env=env, check=True, timeout=45)
+    logs = [root / name for name in ("invocations", "commands")]
+    def session(option):
+        beta.write_text("[General]\ntheme=dark\ncancelEcho=true\n")
+        offsets = [path.stat().st_size for path in logs]
+        subprocess.run([image, option], env=env, check=True, timeout=45)
+        return [path.read_bytes()[offset:].splitlines() for path, offset in zip(logs, offsets)]
+    baseline = session("--theme-control")
+    assert len(baseline[0]) == 1 and [json.loads(line) for line in baseline[1]] == [
+        {"monitor": True}, {"monitor": False}, {"stop": True}], baseline
+    assert session("--theme-live") == baseline
+    print("PASS theme persistence, rollback and unchanged filtering, echo and Listen commands")
+
+
+def check_picker(root, env):
+    """Drive the real panel with a private protocol peer. No file replacement."""
+    directory = root / "fixture/usr/bin"
+    directory.mkdir(parents=True)
+    image = directory / "panel"
+    shutil.copy2(root / "panel", image)
+    (directory / "vocum-engine").symlink_to(root / "vocum-engine")
+    beta = root / "config/Vocum/VocumBeta.conf"
+    items = [dict(version="1.2.4" if i == 8 else "1.2.3" if i == 7 else "1.3.0beta" + str(i),
+                  prerelease=i < 7, revision=1, id=str(i)*64, latest=i == 8, downgrade=True,
+                  legacy_v3=i >= 7 or i <= 3, published_at="2026-12-18T14:00:00Z" if i != 7 else "")
+             for i in range(8, 0, -1)]
+    for theme in ("celestial", "aero", "the-developer"):
+        beta.write_text(f"[General]\ntheme={theme}\n\n[updates]\nincludePrereleases=true\n")
+        receive, writer = os.pipe()
+        reader, send = os.pipe()
+        runenv = dict(env, APPIMAGE=str(image), APPDIR=str(root / "fixture"), VOCUM_UPDATE_FD=f"{receive},{send}")
+        with subprocess.Popen([image, "--picker"], env=runenv, pass_fds=[receive, send]) as proc, \
+                os.fdopen(reader, "rb", buffering=0) as messages, os.fdopen(writer, "wb", buffering=0) as replies:
+            os.close(receive)
+            os.close(send)
+            def exchange(kind, response, **fields):
+                assert select.select([messages], [], [], 10)[0], kind
+                received = json.loads(messages.readline())
+                assert received["type"] == kind and received.items() >= fields.items(), received
+                replies.write((json.dumps(response, separators=(',', ':')) + '\n').encode())
+            exchange("started", dict(type="hello", supported=True, revision=1, result=""))
+            for refresh in (False, True):
+                exchange("versions", dict(type="versions", items=items, warning=""),
+                         include_prereleases=True, refresh=refresh)
+            ready = dict(items[-1], type="ready", selected=True)
+            ready.pop("published_at")
+            exchange("select", ready, id=items[-1]["id"], legacy_v3=True, include_prereleases=True)
+            exchange("versions", dict(type="versions", code="offline"), refresh=False)
+            assert proc.wait(timeout=15) == 0 and not messages.read(), "no install on dismissal"
+    print("PASS legacy v3 consent, keyboard, refresh, Back, Later and channel opt-out")
 
 
 def check_blur(root, env):
@@ -180,8 +243,13 @@ def main():
         if args.blur:
             (root / "passed-aero").unlink()
             check_blur(root, env)
-        assert (root / "invocations").read_text().splitlines()[4:] == ["--input sample --strength 100 --model temporal --echo"]
-        assert [json.loads(s) for s in (root / "commands").read_text().splitlines()][len(commands):] == [{"stop": True}]
+        assert (root / "invocations").read_text().splitlines()[4:] == [
+            "--input sample --strength 100 --model temporal --echo",
+            *(["--input sample --strength 85 --model temporal --echo"] * len(INSTRUMENTS))]
+        assert [json.loads(s) for s in (root / "commands").read_text().splitlines()][len(commands):] == [
+            {"stop": True}] * (1 + len(INSTRUMENTS))
+        check_instruments(root, env)
+        check_picker(root, env)
         for scenario, profile, mode in (
             ("--missing-login", "input=missing", ""),
             ("--missing-device", "input=missing", "duplicates"),
@@ -235,7 +303,7 @@ def main():
             for file in root.glob("*.png"):
                 shutil.copy2(file, args.screenshots / file.name)
     print(
-        "PASS Orbit and Dock, 8 themes, 16 highlights, links, settings, tray close/recovery, "
+        "PASS Orbit and Dock, 12 themes, 16 highlights, links, settings, tray close/recovery, "
         "audio controls, preference migration, safe device selection, worker timeouts and restart"
     )
 

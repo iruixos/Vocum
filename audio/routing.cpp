@@ -333,6 +333,13 @@ public:
                input_received;
     }
     int underruns() const { return output.state.underruns; }
+    void describe(const std::string& setup) {
+        if (setup.empty() || !output.stream) return;
+        const spa_dict_item item = SPA_DICT_ITEM_INIT("vocum.sampler.v1", setup.c_str());
+        const spa_dict properties = SPA_DICT_INIT(&item, 1);
+        // A server ignoring this optional property must never interrupt a call.
+        pw_stream_update_properties(output.stream, &properties);
+    }
     Queue captured;
     // The two capture callbacks can arrive in either order. Give a late
     // playback block a fraction of the existing 2 ms scheduling margin.
@@ -659,7 +666,7 @@ std::vector<InputDevice> list_inputs() {
     return session.devices();
 }
 
-int run_audio(const std::string& input_id, const std::function<void(const float*, const float*, float*)>& process,
+int run_audio(const std::string& input_id, const ProcessBlock& process,
                const std::function<void()>& ready, const std::atomic_bool& stop, MonitorControl& monitor,
                const std::atomic_bool& cancel_echo, bool listen_only) {
     Connection session;
@@ -697,9 +704,10 @@ int run_audio(const std::string& input_id, const std::function<void(const float*
         }
         bool echo = session.take_frame(input.data(), playback.data());
         guard.unlock();
-        process(input.data(), echo ? playback.data() : nullptr, output.data());
+        const auto setup = process(input.data(), echo ? playback.data() : nullptr, output.data());
         guard.lock();
         session.submit(output.data(), input.data(), monitor.raw.load(std::memory_order_relaxed));
+        session.describe(setup);
     }
     return session.underruns();
 }
