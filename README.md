@@ -19,9 +19,9 @@
 
 Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording, and streaming on Linux. All three filters run locally. Cadence works on the CPU. Temporal and Classic require an NVIDIA GPU.
 
-**Vocum 1.3.0 Beta 10** adds [Cadence](engine/CADENCE.md) for fans, hum and typing. You can also request shorter PipeWire buffers to reduce delay.
+**Vocum 1.3.0 Beta 11** adds [Attributions](resources/preview-attributions.png) to **Settings → About**. The updated Vocum Sampler can save [Cadence](engine/CADENCE.md) settings with new recordings.
 
-[**Download the portable AppImage**](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-10/Vocum-1.3.0beta10-x86_64.AppImage) · [Checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-10/Vocum-1.3.0beta10-x86_64.AppImage.sha256) · [What changed](RELEASE_NOTES_1.3.0beta10.md)
+[**Download the portable AppImage**](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-11/Vocum-1.3.0beta11-x86_64.AppImage) · [Checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-11/Vocum-1.3.0beta11-x86_64.AppImage.sha256) · [What changed](RELEASE_NOTES_1.3.0beta11.md)
 
 Put on headphones and press **Listen** in standby to hear your raw microphone. Start filtering to hear the change, or switch sources in **Settings → Voice & Filter**. [Set up Discord](#voice-calls-and-discord) · [Preview Aero glass](#aero-glass) · [Check your Linux desktop](#install)
 
@@ -31,11 +31,11 @@ Put on headphones and press **Listen** in standby to hear your raw microphone. S
 
 Try **Cadence** at 85% for a noisy room. **Temporal** remains the default. Choose **Classic** for the 1.2.4 noise model. Each filter works with the [local speech and echo detectors](engine/VOICE.md). Nearby voices can still come through.
 
-[Beta 10 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-10) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta10.md) · [Cadence tests](engine/CADENCE.md#listening-and-measurements) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
+[Beta 11 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-11) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta11.md) · [Cadence tests](engine/CADENCE.md#listening-and-measurements) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
 
 ## Quick start
 
-1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-10/Vocum-1.3.0beta10-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-10/Vocum-1.3.0beta10-x86_64.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
+1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-11/Vocum-1.3.0beta11-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-11/Vocum-1.3.0beta11-x86_64.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
 2. Stop filtering in other copies. Select your physical **Input microphone**, put on headphones and press **Listen** on the main panel. You’ll hear your raw input. Press the same button again to stop.
 3. Open **Settings → Voice & Filter**. Select **Cadence** at 85% and try **Use call settings**. Choose **Filtered** and press **Listen**. Switch between **Raw input** and **Filtered** as you type and speak. **Save settings** keeps your edits. Closing this private Settings preview stops it.
 4. Select **Start filtering** and choose **Vocum Microphone** in your calling app. Listen for clipped syllables or keyboard clicks. [Share feedback](https://github.com/iruixos/Vocum/issues) with the model, suppression, mic, CPU or GPU and PipeWire buffer size if known. Keep recordings private unless everyone in them agreed to share.
@@ -58,10 +58,10 @@ The isolated environments exercised X11 and Wayland windows, the updater’s fil
 
 ### Bundled AppImage (recommended)
 
-Save the [AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-10/Vocum-1.3.0beta10-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-10/Vocum-1.3.0beta10-x86_64.AppImage.sha256) to a folder you own. In that folder, run the following commands.
+Save the [AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-11/Vocum-1.3.0beta11-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-11/Vocum-1.3.0beta11-x86_64.AppImage.sha256) to a folder you own. In that folder, run the following commands.
 
 ```sh
-app=Vocum-1.3.0beta10-x86_64.AppImage
+app=Vocum-1.3.0beta11-x86_64.AppImage
 sha256sum -c "$app.sha256" &&
   chmod +x "$app" &&
   "./$app" --check-runtime &&
@@ -75,9 +75,9 @@ If [FUSE is unavailable](https://docs.appimage.org/user-guide/troubleshooting/fu
 
 ### AppImage with system libraries
 
-The [smaller system-libs file](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-10/Vocum-1.3.0beta10-x86_64-system-libs.AppImage) and [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-10/Vocum-1.3.0beta10-x86_64-system-libs.AppImage.sha256) are for desktops that already provide compatible Qt 6.8+ with SVG and the appropriate Wayland or XCB plugins, KDE Frameworks 6 (KDBusAddons and KWindowSystem), GStreamer FFT, PipeWire and a recent C++ runtime. Test it with `--check-runtime`. If any library is missing, use the bundled build. On a read-only system such as Bazzite, keep the bundled file in your home directory.
+The [smaller system-libs file](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-11/Vocum-1.3.0beta11-x86_64-system-libs.AppImage) and [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-11/Vocum-1.3.0beta11-x86_64-system-libs.AppImage.sha256) are for desktops that already provide compatible Qt 6.8+ with SVG and the appropriate Wayland or XCB plugins, KDE Frameworks 6 (KDBusAddons and KWindowSystem), GStreamer FFT, PipeWire and a recent C++ runtime. Test it with `--check-runtime`. If any library is missing, use the bundled build. On a read-only system such as Bazzite, keep the bundled file in your home directory.
 
-Existing `x86_64-v3` installations can still update. The [v3 download](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-10/Vocum-1.3.0beta10-x86_64-v3.AppImage) contains the same baseline code and libraries as the recommended bundle and keeps its own updater identity. New installations only need one AppImage.
+Existing `x86_64-v3` installations can still update. The [v3 download](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-11/Vocum-1.3.0beta11-x86_64-v3.AppImage) contains the same baseline code and libraries as the recommended bundle and keeps its own updater identity. New installations only need one AppImage.
 
 ### AppImage updates
 
@@ -123,6 +123,8 @@ Stop filtering or listening to change your microphone or GPU. Under **Settings �
 
 **Using Vocum Sampler** · While filtering, this build makes the active filter, Voice & Filter settings, listening status and GPU model list available to local clients that can read the Vocum Microphone node in PipeWire. Sampler can attach that information, the microphone label and OS details to each recording pair, including changes you preview before saving. Recording starts only in Sampler. Review **Setup** and your note before sharing a ZIP. You can leave setup details out of the export.
 
+For Cadence, use the updated Sampler with Beta 10 or later and record a new pair. Older copies of Sampler discarded settings they didn’t recognise. Changing Vocum versions cannot restore missing details in a saved pair.
+
 - **[Cadence](engine/CADENCE.md)** combines GigaEdge Enhance with Temporal to reduce steady room noise and typing. It uses the CPU and accelerates the Temporal part with CUDA when available. On a CPU-only session, stop filtering before changing models.
 - **Temporal** looks at recent spectral and timing patterns to reduce clicks, fans and other non-speech sounds. Start at 85%. Increase it for a loud keyboard or lower it to protect very quiet speech.
 - **Classic** runs the earlier model through the beta audio routing. Keep the stable AppImage for a comparison with the original routing as well.
@@ -162,7 +164,7 @@ Open the gear for **Settings**. Save your changes or cancel to restore your prev
 | Startup | Choose a login action and decide whether closing the window hides Vocum in the tray. |
 | Updates | Set the check interval, opt into pre-releases or open the update window. |
 | [Compatibility](resources/preview-compatibility.png) | Check Linux support, open the [Vocum wiki](https://vocum.app/wiki/) or [file an issue](https://github.com/iruixos/Vocum/issues/new). |
-| [About](resources/preview-about.png) | See the running version, audio backend, credits and the [Latin origin of Vocum](https://en.wiktionary.org/wiki/vox#Latin). |
+| [About](resources/preview-about.png) | See the version, audio backend and [Latin origin of Vocum](https://en.wiktionary.org/wiki/vox#Latin). Open [Attributions](resources/preview-attributions.png) beside GitHub for project credits and licences. |
 
 [![Appearance settings with Orbit and Dock](resources/preview-appearance.png)](resources/preview-appearance.png)
 
@@ -172,7 +174,7 @@ Open the gear for **Settings**. Save your changes or cancel to restore your prev
 
 **Each new theme has its own ribbon V.** Celestial pairs gold rings with a star field. Singularity uses violet and cyan circuitry. Reference has a warm, machined dial. Mastering uses a green, amber and red scale on the filtered peak meter. The scale follows your audio level independently of the suppression percentage.
 
-[![All twelve themes in Beta 10](resources/preview-themes.png)](resources/preview-themes.png)
+[![All twelve themes in Beta 11](resources/preview-themes.png)](resources/preview-themes.png)
 
 View the full-size ribbon artwork for [Celestial](resources/vocum-ribbon-celestial.png), [Singularity](resources/vocum-ribbon-singularity.png), [Reference](resources/vocum-ribbon-reference.png) and [Mastering](resources/vocum-ribbon-mastering.png).
 
@@ -225,7 +227,7 @@ make -j2
 
 Run `make test` with Qt Test, Python 3, NumPy and OpenSSL installed. The panel tests use an isolated profile, sample audio events and local browser-link checks. They do not need a microphone.
 
-Beta 10 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
+Beta 11 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
 
 ### Rebuild the portable packages
 

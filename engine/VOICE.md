@@ -51,7 +51,7 @@ In Beta 8 a pause of 240 ms suspends positive gain. The processor keeps the last
 
 The filtering worker updates the `vocum.sampler.v1` property of its PipeWire output node when the applied setup changes. Local clients with read access to this node can inspect the compact JSON. It carries the worker version, model, suppression percentage, sensitivity mode and threshold, automatic gain and target, low cut, output volume, requested and active echo cancellation, listening mode and GPU model names with an automatic/manual selection flag and index. It excludes hardware IDs and audio samples. A private standby Listen session creates no Vocum Microphone node.
 
-Sampler follows the linked microphone and adds its label and the local operating system when the user records. It keeps approximate frame offsets for observed changes, including unsaved previews and reversions. The property is optional. Older helpers and a server that does not expose it still allow audio capture with partial setup information.
+The `model` field is `temporal`, `classic` or `cadence`. CPU-only Cadence reports a selected GPU index of −1. Sampler follows the linked microphone and adds its label and the local operating system when the user records. It keeps approximate frame offsets for observed changes, including unsaved previews and reversions. The property is optional. Older helpers and a server that does not expose it still allow audio capture with partial setup information.
 
 ### Echo cancellation
 

@@ -108,6 +108,78 @@ QSize available(QWidget *parent, QSize preferred) {
     return preferred.boundedTo(screen);
 }
 
+void showAttributions(QWidget *parent) {
+    auto *dialog = new AeroDialog(parent);
+    dialog->setObjectName("vocumAttributions");
+    dialog->setWindowTitle("Attributions · Vocum Beta");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    auto *layout = new QVBoxLayout(dialog);
+    layout->setContentsMargins(20, 18, 20, 18);
+    layout->setSpacing(12);
+    layout->addWidget(heading("Attributions"));
+
+    auto *scroll = new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    auto *content = new QWidget;
+    auto *column = new QVBoxLayout(content);
+    column->setContentsMargins(0, 0, 8, 8);
+    column->setSpacing(12);
+    column->setAlignment(Qt::AlignTop);
+    const auto &style = currentStyle();
+    auto credit = [&](Glyph icon, const QString &title, const QString &text) {
+        auto *group = card(column);
+        auto *header = row(group);
+        auto *mark = new QLabel;
+        mark->setPixmap(glyph(icon, style.hotInk).pixmap(QSize(20, 20), parent->devicePixelRatioF()));
+        header->addWidget(mark);
+        header->addWidget(label(title, "section"), 1);
+        auto *description = label({}, "projectCredits");
+        description->setTextFormat(Qt::RichText);
+        description->setTextInteractionFlags(Qt::TextBrowserInteraction);
+        description->setOpenExternalLinks(true);
+        description->setText("<style>a { color: " + style.hotInk.name() + "; }</style>" + text);
+        group->addWidget(description);
+    };
+    credit(Glyph::Waveform, "Noise suppression and echo",
+           "Cadence uses Giga’s <a href='https://github.com/salute-developers/giga-edge-enhance'>GigaEdge Enhance</a> "
+           "quality48 model. Vocum adapts code by <a href='https://github.com/Zazen9/'>Zazen9</a> from "
+           "<a href='https://github.com/Zazen9/accordance'>Accordance</a> for Cadence and "
+           "<a href='https://github.com/Zazen9/Vocom/commit/bb1937d5b'>Vocom</a> for speaker echo cancellation.");
+    credit(Glyph::Palette, "Design and artwork",
+           "The Developer theme adapts <a href='https://github.com/darkharasho/axi-design'>Axi design</a> by "
+           "<a href='https://github.com/darkharasho/'>darkharasho</a>. The CachyOS project created the logo "
+           "on the Compatibility page.");
+    credit(Glyph::Mic, "Training and evaluation",
+           "Temporal uses speech from the <a href='https://doi.org/10.7488/ds/2645'>VCTK corpus</a> and keyboard "
+           "recordings from <a href='https://github.com/spatam/kad'>KAD</a> and "
+           "<a href='https://doi.org/10.5281/zenodo.15148876'>Pedro Pinto and colleagues</a>. Testing also used "
+           "Yoshiyuki Kobayashi’s <a href='https://zenodo.org/records/16564409'>Keyboard Sound Dataset</a>.");
+    credit(Glyph::Layers, "Libraries and packaging",
+           "Qt 6, KDE Frameworks and Wayland support the interface. PipeWire routes audio, GStreamer provides "
+           "Kiss FFT and NVIDIA CUDA accelerates filtering. The portable builds use AppImage and Debian libraries.");
+    scroll->setWidget(content);
+    content->setAutoFillBackground(false);
+    layout->addWidget(scroll, 1);
+
+    auto *footer = row(layout);
+    auto *notices = action("Full credits and licences ↗", "openNotices");
+    const QUrl url("https://github.com/iruixos/Vocum/blob/beta/1.3/THIRD-PARTY.md");
+    notices->setToolTip(url.toString());
+    QObject::connect(notices, &QPushButton::clicked, dialog, [dialog, url] {
+        if (!QDesktopServices::openUrl(url)) QMessageBox::information(dialog, "Third-party notices", url.toString());
+    });
+    footer->addWidget(notices);
+    footer->addStretch();
+    auto *close = action("Close", "closeAttributions");
+    footer->addWidget(close);
+    QObject::connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
+    applyBlocks(dialog);
+    dialog->resize(available(parent, QSize(620, 650)));
+    close->setFocus();
+    dialog->open();
+}
+
 // Use the same artwork as the live window. Each choice remains a native,
 // keyboard-focusable button with an accessible checked state.
 class Tile final : public QAbstractButton {
@@ -1012,8 +1084,8 @@ void SettingsDialog::buildCompatibility() {
 
 void SettingsDialog::buildAbout() {
     auto *column = page(About, {});
-    column->setContentsMargins(24, 12, 24, 10);
-    column->setSpacing(7);
+    column->setContentsMargins(24, 18, 24, 16);
+    column->setSpacing(12);
     column->addWidget(new Sample(Sample::AboutArt));
     auto *origin = card(column);
     auto *title = row(origin);
@@ -1054,11 +1126,9 @@ void SettingsDialog::buildAbout() {
         if (!QDesktopServices::openUrl(QUrl("https://github.com/iruixos/Vocum")))
             QMessageBox::information(this, "Vocum on GitHub", "https://github.com/iruixos/Vocum");
     });
-    credits_ = label({}, "projectCredits");
-    credits_->setTextFormat(Qt::RichText);
-    credits_->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    credits_->setOpenExternalLinks(true);
-    project->addWidget(credits_);
+    auto *attributions = action("Attributions…", "openAttributions");
+    links->addWidget(attributions);
+    connect(attributions, &QPushButton::clicked, this, [this] { showAttributions(this); });
 }
 
 void SettingsDialog::select(Page index) {
@@ -1139,13 +1209,6 @@ void SettingsDialog::preview() {
     preview_(look_);
     const auto &s = currentStyle();
     name_->setText(s.name);
-    credits_->setText(QString("Cadence uses <a style='color:%1' href='https://github.com/salute-developers/giga-edge-enhance'>GigaEdge Enhance</a> "
-                              "and code from <a style='color:%1' href='https://github.com/Zazen9/accordance'>Accordance</a> by "
-                              "<a style='color:%1' href='https://github.com/Zazen9/'>Zazen9</a>, "
-                              "also credited for echo cancellation.<br>"
-                              "The Developer uses Axi design by "
-                              "<a style='color:%1' href='https://github.com/darkharasho/'>darkharasho</a>.")
-                          .arg(s.hotInk.name()));
     themes_->button(int(s.id))->setChecked(true);
     highlightRow_->setVisible(s.developer());
     QString caption = "Custom";

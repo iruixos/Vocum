@@ -76,6 +76,7 @@ class Beta(unittest.TestCase):
         self.assertEqual("beta-1.3.0-8", release_tag("1.3.0beta8"))
         self.assertEqual("beta-1.3.0-9", release_tag("1.3.0beta9"))
         self.assertEqual("beta-1.3.0-10", release_tag("1.3.0beta10"))
+        self.assertEqual("beta-1.3.0-11", release_tag("1.3.0beta11"))
         self.assertEqual("beta-1.3.0-1-r2", release_tag("1.3.0beta1", 2))
         self.assertEqual("release-1.2.4", release_tag("1.2.4"))
         self.assertEqual("release-1.2.4-r2", release_tag("1.2.4", 2))
@@ -161,6 +162,7 @@ class Beta(unittest.TestCase):
             "resources/preview-appearance.png",
             "resources/preview-themes.png",
             "resources/preview-about.png",
+            "resources/preview-attributions.png",
             "resources/preview-highlights.png",
             "resources/readme-header-beta.png",
             f"RELEASE_NOTES_{VERSION}.md",

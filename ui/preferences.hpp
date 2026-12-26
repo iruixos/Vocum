@@ -91,7 +91,7 @@ class SettingsDialog final : public AeroDialog {
     QStackedWidget *stack_;
     QLabel *name_, *device_, *audioLock_, *trayHint_, *gpu_, *percentage_, *logo_;
     QComboBox *meters_, *input_, *gpuChoice_, *model_, *interval_, *listenSource_;
-    QLabel *modelHint_, *gpuHint_, *credits_, *boostWarning_;
+    QLabel *modelHint_, *gpuHint_, *boostWarning_;
     bool gpuScanStarted_ = false;
     QCheckBox *reduced_, *echo_, *close_, *automatic_, *previews_;
     QSlider *strength_;

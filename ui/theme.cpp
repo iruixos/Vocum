@@ -230,7 +230,7 @@ QString styleSheet(const ThemeSpec &s) {
     )");
     if (s.id == Theme::Aero)
         css += QStringLiteral(R"(
-        QDialog#vocumSettings, QDialog#vocumUpdates, QDialog#updateConfirmation,
+        QDialog#vocumSettings, QDialog#vocumAttributions, QDialog#vocumUpdates, QDialog#updateConfirmation,
         QFrame#navigation, QFrame#footer { background: transparent; }
         QWidget#settingsPage { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
             stop:0 #e3f4ff, stop:.18 #ffffff, stop:1 #f7fcff); }

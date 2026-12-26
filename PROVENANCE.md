@@ -1,6 +1,10 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 10.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 11.
+
+## Beta 11 and attributions
+
+The [Attributions window](resources/preview-attributions.png) summarises the existing [third-party credits](THIRD-PARTY.md). The models, weights and audio processing are unchanged from Beta 10. The separate Vocum Sampler now recognises the `cadence` model in the live settings that Vocum publishes.
 
 ## Beta 10 and Cadence
 

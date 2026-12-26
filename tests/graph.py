@@ -232,6 +232,18 @@ def measure(
             for _ in range(3):
                 if event("levels")["thresholdDb"] != -32:
                     raise RuntimeError("Bad voice settings changed the microphone")
+            if model == "cadence" and not classic:
+                # Cadence was introduced after the original two-model Sampler.
+                # Check the applied live preview on the output node itself.
+                nodes = [obj["info"]["props"] for obj in json.loads(command("pw-dump"))
+                         if obj["type"].endswith(":Node")]
+                mic, = (node for node in nodes if node.get("node.name") == "vocum.microphone")
+                setup = mic["vocum.sampler.v1"]
+                if isinstance(setup, str):
+                    setup = json.loads(setup)
+                if (setup["model"] != model or setup["strength"] != 85 or setup["echo"] != echo
+                        or setup["voice"] != dict(manual, volumeDb=0)):
+                    raise RuntimeError("Cadence did not publish its active Voice & Filter settings")
             send(preset)
             for _ in range(10):
                 if -68 <= event("levels")["thresholdDb"] <= -38:

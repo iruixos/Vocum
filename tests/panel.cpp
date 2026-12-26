@@ -82,17 +82,39 @@ void testLinks(QWidget *panel) {
         check(links.last == QUrl("https://en.wiktionary.org/wiki/vox#Latin"), "Latin Wiktionary entry");
         press(panel, "openRepository");
         check(links.last == QUrl("https://github.com/iruixos/Vocum"), "project repository");
-        auto *credits = get<QLabel>(panel, "projectCredits");
-        check(credits->openExternalLinks() && credits->textInteractionFlags().testFlag(Qt::LinksAccessibleByKeyboard),
-              "accessible GitHub links");
-        check(credits->text().contains("https://github.com/Zazen9/accordance") &&
-                  credits->text().contains("https://github.com/salute-developers/giga-edge-enhance"),
-              "Cadence model and port credits");
-        credits->setFocus();
+        const auto *repo = get(panel, "openRepository");
+        const auto *button = get(panel, "openAttributions");
+        check(repo->parentWidget() == button->parentWidget() && repo->geometry().right() < button->x() &&
+                  repo->geometry().center().y() == button->geometry().center().y(), "Attributions beside GitHub");
+        check(!panel->findChild<QLabel *>("projectCredits"), "credits moved out of About");
+        links.last.clear();
+        press(panel, "openAttributions");
+        auto *dialog = get<QDialog>(panel, "vocumAttributions");
+        check(qApp->activeModalWidget() == dialog && links.last.isEmpty(), "open credits locally");
+        QString credits;
+        for (auto *entry : dialog->findChildren<QLabel *>("projectCredits")) {
+            check(entry->openExternalLinks() && entry->textInteractionFlags().testFlag(Qt::LinksAccessibleByKeyboard),
+                  "accessible attribution links");
+            credits += entry->text();
+        }
+        for (const auto &project : {"Zazen9/accordance", "salute-developers/giga-edge-enhance",
+                                    "Zazen9/Vocom", "darkharasho/axi-design"})
+            check(credits.contains(QString("https://github.com/") + project), "linked project credit");
         for (const auto &profile : {"Zazen9", "darkharasho"}) {
             const QString url = QString("https://github.com/%1/").arg(profile);
-            check(credits->text().contains("href='" + url + "'>" + profile + "</a>"), "correct GitHub credits");
+            check(credits.contains("href='" + url + "'>" + profile + "</a>"), "correct GitHub credits");
         }
+        grab(dialog, "attributions");
+        press(dialog, "openNotices");
+        check(links.last == QUrl("https://github.com/iruixos/Vocum/blob/beta/1.3/THIRD-PARTY.md"), "full notices");
+        press(dialog, "closeAttributions");
+        check(qApp->activeModalWidget() == panel && !panel->findChild<QDialog *>("vocumAttributions") &&
+                  get(panel, "navAbout")->isChecked(), "close returns to About");
+        press(panel, "openAttributions");
+        QTest::keyClick(get<QDialog>(panel, "vocumAttributions"), Qt::Key_Escape);
+        settle();
+        check(qApp->activeModalWidget() == panel && get(panel, "navAbout")->isChecked(), "Escape returns to About");
+        std::puts("PASS About, local Attributions, contributor and project links, notices, Close and Escape");
         press(panel, "navCompatibility");
         check(!get<QLabel>(panel, "cachyosLogo")->pixmap().isNull(), "CachyOS logo loaded");
         press(panel, "openWiki");
@@ -326,6 +348,19 @@ void testMarks(VocumWindow &window) {
             }
             if (style.id == Theme::Aero || style.developer() || (style.instrument() && QString(page) == "Voice"))
                 grab(d, themeSlug(style.id) + "-" + QString(page).toLower());
+            if (QString(page) == "About") {
+                press(d, "openAttributions");
+                auto *credits = get<QDialog>(d, "vocumAttributions");
+                auto *scroll = credits->findChild<QScrollArea *>();
+                check(scroll && scroll->horizontalScrollBar()->maximum() == 0, "credits fit horizontally");
+                if (style.id == Theme::Aero || style.developer()) grab(credits, themeSlug(style.id) + "-attributions");
+                credits->resize(420, 340);
+                settle();
+                check(scroll->horizontalScrollBar()->maximum() == 0 && scroll->verticalScrollBar()->maximum() > 0 &&
+                          credits->rect().contains(get(credits, "closeAttributions")->geometry()),
+                      "compact credits scroll with a reachable Close button");
+                press(credits, "closeAttributions");
+            }
         }
         press(d, "saveSettings");
         updates->show();
