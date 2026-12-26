@@ -524,7 +524,7 @@ QVBoxLayout *SettingsDialog::page(Page index, const QString &summary) {
     column->setContentsMargins(24, 20, 24, 20);
     column->setSpacing(14);
     column->setAlignment(Qt::AlignTop);
-    if (index != Voice) column->addWidget(heading(sections[index].name));
+    if (index != Voice && index != Themes) column->addWidget(heading(sections[index].name));
     if (!summary.isEmpty()) column->addWidget(label(summary, "description"));
     area->setWidget(content);
     stack_->insertWidget(index, area);
@@ -582,7 +582,23 @@ void SettingsDialog::buildAppearance() {
 }
 
 void SettingsDialog::buildThemes() {
-    auto *column = page(Themes, "Preview a theme across Vocum. Cancel restores your previous colours.");
+    auto *column = page(Themes, {});
+    column->setContentsMargins(24, 16, 24, 12);
+    column->setSpacing(10);
+    auto *header = row(column);
+    header->addWidget(heading(sections[Themes].name), 1);
+    // Keep the optional highlight control beside the title so showing it
+    // never adds another row below the fourth row of themes.
+    highlightRow_ = new QWidget;
+    auto *picker = new QHBoxLayout(highlightRow_);
+    picker->setContentsMargins(0, 0, 0, 0);
+    picker->setSpacing(10);
+    picker->addWidget(label("Highlight colour"));
+    highlight_ = action({}, "chooseHighlight");
+    highlight_->setIconSize({20, 20});
+    picker->addWidget(highlight_);
+    header->addWidget(highlightRow_);
+    column->addWidget(label("Preview a theme across Vocum. Cancel restores your previous colours.", "description"));
     themes_ = new QButtonGroup(this);
     auto *tiles = new QGridLayout;
     tiles->setSpacing(9);
@@ -597,19 +613,12 @@ void SettingsDialog::buildThemes() {
     for (int col = 0; col < 6; ++col)
         tiles->setColumnStretch(col, 1);
     column->addLayout(tiles);
-    auto *options = card(column);
-    highlightRow_ = options->parentWidget();
-    auto *picker = row(options);
-    picker->addWidget(label("Highlight colour", "section"), 1);
-    highlight_ = action({}, "chooseHighlight");
-    highlight_->setIconSize({20, 20});
-    picker->addWidget(highlight_);
     // Arrow navigation inside an exclusive button group can bypass the
     // scroll area's Tab handling. Keep the newly focused tile in view.
     auto *gallery = static_cast<QScrollArea *>(stack_->widget(Themes));
     connect(qApp, &QApplication::focusChanged, gallery, [gallery](QWidget *, QWidget *now) {
         if (!now || !gallery->isAncestorOf(now)) return;
-        // The Developer reveals an extra row and changes the style. Wait for
+        // The Developer changes the header and style. Wait for
         // that layout pass and always re-read focus in case the page closed.
         QMetaObject::invokeMethod(gallery, [gallery] {
             auto *focused = QApplication::focusWidget();
@@ -983,44 +992,17 @@ void SettingsDialog::buildStartup() {
 }
 
 void SettingsDialog::buildUpdates() {
-    auto *column = page(UpdatePage, "Manage signed AppImage updates and preview releases.");
-    auto *details = card(column);
-    auto *version = row(details);
-    version->addWidget(label("Vocum " + qApp->applicationVersion(), "section"), 1);
-    auto *open = action("Save settings and open updates…", "settingsUpdates");
-    version->addWidget(open);
-    connect(open, &QPushButton::clicked, this, [this] {
-        openUpdates_ = true;
-        accept();
-    });
-    if (updates_.preferencesAvailable()) {
-        details->addWidget(label("Open Updates to check for a newer build or install a verified download."));
-    } else {
-        details->addWidget(label("Automatic checks need an AppImage with the update service available. Open "
-                                 "Updates for installation details."));
-    }
-    auto *options = card(column);
-    automatic_ = check("Check and download at startup", "settingsAutomatic");
-    automatic_->setChecked(saved_.updates.automatic);
-    automatic_->setEnabled(updates_.preferencesAvailable());
-    options->addWidget(automatic_);
-    auto *repeat = row(options);
-    repeat->addWidget(label("Repeat"), 1);
-    interval_ = combo("Repeat", "settingsInterval");
-    interval_->addItem("Never", 0);
-    for (int hours : {1, 6, 12, 24})
-        interval_->addItem(hours == 1 ? "Every hour" : QString("Every %1 hours").arg(hours), hours);
-    interval_->setCurrentIndex(interval_->findData(saved_.updates.interval));
-    interval_->setEnabled(automatic_->isEnabled() && automatic_->isChecked());
-    repeat->addWidget(interval_);
-    connect(automatic_, &QCheckBox::toggled, interval_, &QWidget::setEnabled);
-    options->addWidget(label("Choose Never for a single check at startup."));
-    previews_ = check("Include pre-releases", "settingsPreviews");
-    previews_->setEnabled(updates_.channelAvailable());
-    previews_->setChecked(saved_.updates.previews);
-    options->addWidget(previews_);
-    options->addWidget(label("Include signed previews such as the next Vocum beta."));
-    column->addWidget(label("Vocum verifies each download and waits for you to restart and install."));
+    auto *column = page(UpdatePage, {});
+    column->addWidget(updates_.edit(this, [this] { return choices() != saved_; }));
+}
+
+void SettingsDialog::showUpdates() {
+    select(UpdatePage);
+    navigation_->button(UpdatePage)->setFocus();
+}
+
+void SettingsDialog::done(int result) {
+    if (!updates_.installing()) AeroDialog::done(result);
 }
 
 void SettingsDialog::buildCompatibility() {
@@ -1109,8 +1091,8 @@ void SettingsDialog::buildAbout() {
     auto *app = card(column);
     auto *version = row(app);
     version->addWidget(label("Vocum Beta · " + qApp->applicationVersion(), "section"), 1);
-    auto *updates = action("Updates…", "goUpdates");
-    connect(updates, &QPushButton::clicked, this, [this] { select(UpdatePage); });
+    auto *updates = action("Updates", "goUpdates");
+    connect(updates, &QPushButton::clicked, this, &SettingsDialog::showUpdates);
     version->addWidget(updates);
     app->addWidget(gpu_ = label({}));
     app->addWidget(label("Audio stays local. Vocum saves no recordings or voice profiles."));
@@ -1153,7 +1135,12 @@ void SettingsDialog::syncSession(const Panel &panel, bool scanning, bool loginBu
         const QSignalBlocker guard(input_);
         // Keep the draft by ID across removal and reconnection. A refresh
         // must never silently substitute the panel's microphone for it.
-        if (draftInput_.isEmpty()) draftInput_ = source.currentData().toString();
+        if (draftInput_.isEmpty()) {
+            draftInput_ = source.currentData().toString();
+            // The first device scan may finish after Settings opens. This
+            // initial selection is not an edit to discard before a restart.
+            if (saved_.input.isEmpty()) saved_.input = draftInput_;
+        }
         input_->clear();
         for (int i = 0; i < source.count(); ++i)
             input_->addItem(source.itemText(i), source.itemData(i));
@@ -1215,6 +1202,7 @@ void SettingsDialog::preview() {
     for (const auto &h : highlights)
         if (look_.highlight == QColor(h.hex)) caption = h.name;
     highlight_->setText(caption + " · " + look_.highlight.name().toUpper() + "…");
+    highlight_->setAccessibleName("Highlight colour, " + caption + ", " + look_.highlight.name().toUpper());
     highlight_->setIcon(colourChip(look_.highlight, false));
     refreshButton_->setIcon(glyph(Glyph::Refresh, s.hotInk));
     listenButton_->setIcon(glyph(Glyph::Listen, s.hotInk));
@@ -1254,11 +1242,7 @@ void SettingsDialog::reset() {
     setAudio(defaults);
     audioChanged();
     if (modes_->button(0)->isEnabled()) modes_->button(0)->setChecked(true);
-    if (automatic_->isEnabled()) {
-        automatic_->setChecked(false);
-        interval_->setCurrentIndex(interval_->findData(6));
-    }
-    if (previews_->isEnabled()) previews_->setChecked(false);
+    updates_.resetPreferences();
     describe();
     preview();
 }
@@ -1273,7 +1257,6 @@ Preferences SettingsDialog::choices() const {
     value.lowLatency = lowLatency();
     value.audio = audio();
     if (modes_->checkedButton()->isEnabled()) value.login = LoginMode(modes_->checkedId());
-    value.updates = {automatic_->isChecked(), previews_->isChecked(), interval_->currentData().toInt()};
     return value;
 }
 } // namespace vocum

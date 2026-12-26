@@ -261,6 +261,56 @@ void testGainReturn() {
     expect(resume(reset, .004f) < 3, "turning automatic gain off clears the remembered boost");
 }
 
+void testGainDips() {
+    auto warm = [](Fixture& f) {
+        f.voiced(.004f);
+        VoiceLevels status;
+        for (int i = 0; i < 150; ++i) {
+            f.output = f.input;
+            status = f.tick(automatic);
+        }
+        return status.gain;
+    };
+    auto weak = [](Fixture& f, float level = .0004f) {
+        f.mask.fill(0);
+        f.output.fill(level);
+        return f.tick(automatic);
+    };
+
+    Fixture speech;
+    const float start = warm(speech);
+    const auto first = weak(speech);
+    expect(start > 12.f && first.open && std::abs(first.gain - (start - 2.5f)) < .001f,
+           "one weak speech mask releases only 2.5 dB of earned boost");
+    expect(speech.output[0] > speech.output[96] && speech.output[96] > speech.output.back(),
+           "a weak-frame gain release spans the whole hop");
+    float old = first.gain;
+    bool decreasing = true;
+    for (int i = 0; i < 8; ++i) {
+        const auto next = weak(speech);
+        decreasing &= next.gain <= old && next.gain >= old - 2.501f;
+        old = next.gain;
+        if (i >= 4) decreasing &= old <= 0;
+    }
+    expect(decreasing, "weak frames cannot restore boost or extend it beyond 60 ms");
+
+    Fixture impact, echo, loud, muted;
+    warm(impact);
+    impact.input.fill(0);
+    impact.input[17] = .2f;
+    expect(weak(impact).gain <= 0, "a rejected impact still drops boost immediately");
+    warm(echo);
+    echo.output = echo.input;
+    echo.tick(automatic, 1.f); // The next output corresponds to this echo decision.
+    expect(weak(echo).gain <= 0, "playback rejection overrides a smooth release");
+    warm(loud);
+    expect(weak(loud, .3f).gain <= 0, "unexpected loud input never inherits a weak-frame boost");
+    warm(muted);
+    muted.input.fill(0);
+    weak(muted);
+    expect(weak(muted).gain <= 0 && muted.peak() == 0, "digital mute clears the applied boost");
+}
+
 void testGain() {
     Fixture f;
     f.voiced(.01f);
@@ -309,6 +359,7 @@ int main() {
     testVolume();
     testGain();
     testGainReturn();
+    testGainDips();
     expect(tone(20) < -20 && std::abs(tone(200)) < .15, "70 Hz low cut rejects rumble and preserves 200 Hz");
     return failures ? 1 : 0;
 }

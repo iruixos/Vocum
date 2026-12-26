@@ -126,7 +126,7 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
     VoiceLevels result;
     result.level = decibels(power);
     const bool detect = options.autoGain || options.sensitivity == Sensitivity::Automatic;
-    bool onset = false, rejected = false;
+    bool onset = false, rejected = false, impact = false;
     if (detect) {
         const auto input = activity.analyze(frame, classic);
         result.probability = silent ? 0.f : Activity::probability(input);
@@ -135,6 +135,8 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
         const float retained = input[24];
         onset =
             echo < .5f && result.probability > .81f && retained > (classic ? .75f : .92f) && input[32] < .25f;
+        // Largest one-millisecond share of energy or edge energy in this 20 ms window.
+        impact = input[32] >= .25f || input[33] >= .40f;
         rejected = echo > .45f || result.probability < .35f || retained < .12f;
         if (result.probability < .50f && !silent && echo < .5f) {
             // Asymmetric noise floor follower. Short loud transients should
@@ -152,22 +154,28 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
     result.open = shouldOpen(options, result.level, result.probability, result.threshold, echo, onset);
 
     float nextGain = 0;
+    bool fadeBoost = false;
     if (options.autoGain) {
         const bool speaking = result.open && !rejected && result.probability >= .90f && echo < .38f &&
                               result.level > std::max(-62.f, background + 5.f);
         gainDb = gainTarget(power, result.level, speaking, options.target);
-        // Freeze the speech estimate across brief gaps, but do not apply
-        // the stored boost to a key strike or residual speaker playback.
-        // After a pause require three consecutive speech blocks before
-        // restoring positive gain through the usual per-block ramp.
-        nextGain = rejected || quietFor > pauseHops ? std::min(0.f, gainDb)
-                                                   : std::min(appliedDb + 4.f, gainDb);
+        // A brief loss of mask confidence can be part of a syllable. Let
+        // existing boost decay across the hop, never raising it on a rejected
+        // block. Even +15 dB is gone after six consecutive weak hops.
+        fadeBoost = rejected && result.open && !silent && !impact && echo <= .45f &&
+                    quietFor <= pauseHops && appliedDb > 0.f && result.level + appliedDb <= options.target + 9.f;
+        if (fadeBoost)
+            nextGain = std::min(gainDb, std::max(0.f, appliedDb - 2.5f));
+        else if (rejected || quietFor > pauseHops)
+            nextGain = std::min(0.f, gainDb);
+        else
+            nextGain = std::min(appliedDb + 4.f, gainDb);
     } else {
         speakingFor = quietFor = 0;
         speechPower = gainDb = 0;
     }
     if (previous.sensitivity == Sensitivity::Open && options.sensitivity == Sensitivity::Open) envelope = 1;
-    const int ramp = rejected ? 96 : hop;
+    const int ramp = rejected && !fadeBoost ? 96 : hop;
     float gain = amplitude(appliedDb);
     const float step = (amplitude(nextGain) - gain) / ramp;
     // Post-gain trim leaves the gate and speech target independent of the

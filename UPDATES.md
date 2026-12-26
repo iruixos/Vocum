@@ -1,8 +1,8 @@
-# Publishing Vocum 1.3.0 Beta 11
+# Publishing Vocum 1.3.0 Beta 12
 
-[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta11.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
+[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta12.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
 
-The preview is **`beta-1.3.0-11`**. Its application version is **`1.3.0beta11`**, packaging revision **1**. Mark it as a **pre-release** and keep stable as Latest. A new beta profile starts with automatic checks and **Include pre-releases** off.
+The preview is **`beta-1.3.0-12`**. Its application version is **`1.3.0beta12`**, packaging revision **1**. Mark it as a **pre-release** and keep stable as Latest. A new beta profile starts with automatic checks and **Include pre-releases** off.
 
 ## Beta assets
 
@@ -10,11 +10,11 @@ Upload these ten files with their exact names. The updater needs both manifest f
 
 | Files | Count | Purpose |
 | --- | ---: | --- |
-| `Vocum-1.3.0beta11-x86_64.AppImage` and its `.sha256` | 2 | Recommended bundled build |
-| `Vocum-1.3.0beta11-x86_64-v3.AppImage` and its `.sha256` | 2 | Same baseline payload, dedicated identity for earlier v3 installations |
-| `Vocum-1.3.0beta11-x86_64-system-libs.AppImage` and its `.sha256` | 2 | Host Qt, KDE and audio libraries |
-| `vocum-1.3.0beta11.tar.gz` | 1 | Vocum source, models, notices, tests and packaging recipes |
-| `Vocum-1.3.0beta11-third-party-sources.tar` | 1 | Source packages for bundled libraries and the Type 2 runtime |
+| `Vocum-1.3.0beta12-x86_64.AppImage` and its `.sha256` | 2 | Recommended bundled build |
+| `Vocum-1.3.0beta12-x86_64-v3.AppImage` and its `.sha256` | 2 | Same baseline payload, dedicated identity for earlier v3 installations |
+| `Vocum-1.3.0beta12-x86_64-system-libs.AppImage` and its `.sha256` | 2 | Host Qt, KDE and audio libraries |
+| `vocum-1.3.0beta12.tar.gz` | 1 | Vocum source, models, notices, tests and packaging recipes |
+| `Vocum-1.3.0beta12-third-party-sources.tar` | 1 | Source packages for bundled libraries and the Type 2 runtime |
 | `updates-v1.json` and `updates-v1.json.sig` | 2 | One signed preview manifest covering all three AppImages |
 
 Renaming a file cannot change its embedded identity. The v3 build carries a distinct, authenticated marker. Check [the source inventory](packaging/appimage/source-files.tsv) before changing any bundled dependencies.
@@ -46,8 +46,8 @@ Use the upstream [AppImage Type 2 runtime](https://github.com/AppImage/type2-run
 
 ```bash
 set -euo pipefail
-version=1.3.0beta11
-tag=beta-1.3.0-11
+version=1.3.0beta12
+tag=beta-1.3.0-12
 runtime=/path/to/runtime-x86_64
 build="$PWD/dist/local/$tag"
 python3 -IB packaging/appimage/portable_release.py --runtime "$runtime" --check
@@ -84,7 +84,7 @@ for image in "$build"/*.AppImage; do
 done
 ```
 
-Test the system and bundled editions with a separate KDE Wayland session. Confirm that the title bars for the main window, Settings and Updates show the V where the compositor supports `xdg-toplevel-icon-v1`. Qt 6.8 builds generate the client code for this protocol using `wayland-scanner`. The default panel test checks the opaque fallback. The additional `--blur` check requires KWin with OpenGL and background blur. Check the Wayland blur requests in the final bundled images too. Only the two portable bundles build `BUNDLED_WAYLAND_BLUR=1` using the matching Qt private headers and `wayland-scanner`. Use separate build directories for the two configurations.
+Test the system and bundled editions with a separate KDE Wayland session. Confirm that the title bars for the main window, Settings and the post-update confirmation show the V where the compositor supports `xdg-toplevel-icon-v1`. Qt 6.8 builds generate the client code for this protocol using `wayland-scanner`. The default panel test checks the opaque fallback. The additional `--blur` check requires KWin with OpenGL and background blur. Check the Wayland blur requests in the final bundled images too. Only the two portable bundles build `BUNDLED_WAYLAND_BLUR=1` using the matching Qt private headers and `wayland-scanner`. Use separate build directories for the two configurations.
 
 Exercise the call preset with the [voice checks](engine/VOICE.md#reproducing-the-checks). Use a public test recording and a private graph. Verify opening and closing, quiet word starts, live updates with no restart, and the separate speaker echo option. Check 0%, 50% and 85% on the virtual microphone. Confirm raw listening in standby creates only headphone playback and that switching sources while filtering leaves the outgoing microphone intact.
 
@@ -127,7 +127,7 @@ python3 -B sign_updates.py verify --github --out "$out" "$out"/*.AppImage
 
 ## Next beta
 
-1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README and these instructions. The UI uses the package version. For Beta 11, `1.3.0beta11` produces `beta-1.3.0-11`. A stable version continues to produce `release-<version>`.
+1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README and these instructions. The UI uses the package version. For Beta 12, `1.3.0beta12` produces `beta-1.3.0-12`. A stable version continues to produce `release-<version>`.
 2. Write `RELEASE_NOTES_<version>.md` before building. The source package and installed documentation include only the note matching the build version. Keep older notes in the release history. The post-update confirmation embeds up to 64 KiB of the **What’s new** section, stopping at the next level-two heading. Reuse [the Beta header](resources/readme-header-beta.png) for the next beta and update the tag in the GitHub release description.
 3. Each version starts at packaging revision 1. A packaging-only rebuild of an existing version uses `--revision 2` and appends `-r2`. A new beta increments the beta number. Retain byte-identical original files for any unchanged editions. Never reuse an existing version and revision for different bytes.
 
@@ -146,4 +146,5 @@ The **Choose version…** command lists up to ten other signed releases from Lat
 - A preview requires **Include pre-releases**. A numeric build newer than Latest also counts as a preview. For an installed beta, a newer stable release takes priority in automatic checks.
 - Only a deliberate selection can go backwards. The manual switch is bound to the verified digest, preview permission and edition confirmation. It preserves the highest versions recorded for automatic checks. A rejected or changed file cannot replace the installed image.
 - The original 1.2.3, 1.2.4 and 1.3.0 Betas 1–3 bundles require x86-64-v3 and glibc 2.43. If a standard build has no same-edition target, the chooser can offer that specific older bundle when the loader reports v3 support. It checks compatibility again before installation, requires an explicit switch and tests the downloaded executable. A switch changes the edition for future checks. Ordinary checks never take that path.
-- Verify **Back**, **Later** and **Refresh**, including a change of selection after ticking the v3 box. Confirm downgrades start idle. A successful switch to stable disables pre-release checks in the beta profile on restart. Failed startup and recovery restore that preference. The stable profile remains independent. Test only on disposable copies.
+- Open **Settings → Updates** from the footer, tray and About. Check that the page can list versions and track downloads while another page has unsaved edits. Cancel an in-flight preview opt-in and confirm a late response cannot offer that build on the stable channel. Exercise the restart warning with an unsaved change and verify that cancelling preserves the draft.
+- Verify **Back**, **Later**, **Review download** and **Refresh**, including a change of selection after ticking the v3 box. Confirm downgrades start idle. A successful switch to stable disables pre-release checks in the beta profile on restart. Failed startup and recovery restore that preference. The stable profile remains independent. Test only on disposable copies.

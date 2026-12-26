@@ -129,6 +129,11 @@ void testPicker(QDialog *dialog, bool save) {
     QTimer::singleShot(0, dialog, [save] {
         auto *picker = qApp->activeModalWidget();
         check(picker && picker->objectName() == "highlightPicker", "colour modal");
+        settle();
+        auto *swatches = picker->findChild<QScrollArea *>();
+        if (picker->width() >= 822 && picker->height() >= 474)
+            check(swatches && !swatches->horizontalScrollBar()->maximum() && !swatches->verticalScrollBar()->maximum(),
+                  "colour picker fits at default size");
         auto *edit = get<QLineEdit>(picker, "customHex");
         for (const auto &invalid : {"#fff", "#11112222", "red", "bad", "123456", "#ﬀ44444", " #123456"}) {
             edit->setText(invalid);
@@ -302,7 +307,8 @@ void testAero(VocumWindow &window, bool blur) {
 }
 
 void testMarks(VocumWindow &window) {
-    auto *updates = get<QDialog>(&window, "vocumUpdates");
+    auto *updates = get<QWidget>(&window, "updateView");
+    check(!updates->isWindow() && !updates->isVisible(), "updater starts without a separate window");
     auto image = [](QWidget *owner) {
         auto *mark = get<QWidget>(owner, "updateMark");
         const qreal scale = mark->devicePixelRatioF();
@@ -337,36 +343,65 @@ void testMarks(VocumWindow &window) {
         auto *d = settings(window);
         press(d, "navThemes");
         press(d, "theme-" + themeSlug(style.id));
-        for (const auto &page : {"Compatibility", "About", "Voice"}) {
+        for (const auto &page : {"Appearance", "Themes", "Microphone", "Voice", "Startup", "Updates",
+                                 "Compatibility", "About"}) {
             press(d, QString("nav") + page);
             auto *area = qobject_cast<QScrollArea *>(d->findChild<QStackedWidget *>()->currentWidget());
             check(area && area->horizontalScrollBar()->maximum() == 0, "settings fit horizontally");
-            if (d->width() >= 776 && d->height() >= 650 && QString(page) != "Voice") {
+            if (d->width() >= 776 && d->height() >= 650) {
                 if (area->verticalScrollBar()->maximum())
                     std::fprintf(stderr, "scroll %s %s: %d px\n", style.name, page, area->verticalScrollBar()->maximum());
-                check(area->verticalScrollBar()->maximum() == 0, "About and Compatibility fit at default size");
+                check(area->verticalScrollBar()->maximum() == 0, "all standard pages fit at default size");
+                auto *side = get<QWidget>(d, "navigation");
+                check(side->parentWidget()->rect().contains(side->geometry()), "sidebar fits at default size");
+                if (style.developer() && QString(page) == "Themes") {
+                    auto *chip = get(d, "chooseHighlight");
+                    check(chip->isVisible() && area->viewport()->rect().contains(
+                              QRect(chip->mapTo(area->viewport(), QPoint()), chip->size())),
+                          "highlight fully visible without scrolling");
+                }
             }
             if (style.id == Theme::Aero || style.developer() || (style.instrument() && QString(page) == "Voice"))
                 grab(d, themeSlug(style.id) + "-" + QString(page).toLower());
+            if (QString(page) == "Voice") {
+                auto *mode = get<QComboBox>(d, "voiceSensitivity");
+                const int initial = mode->currentIndex();
+                mode->setCurrentIndex(2);
+                press(d, "voiceGain");
+                if (d->width() >= 776 && d->height() >= 650)
+                    check(!area->verticalScrollBar()->maximum(), "manual sensitivity and automatic gain fit");
+                if (style.developer()) grab(d, "the-developer-manual");
+                mode->setCurrentIndex(initial);
+                press(d, "voiceGain");
+            }
             if (QString(page) == "About") {
                 press(d, "openAttributions");
                 auto *credits = get<QDialog>(d, "vocumAttributions");
                 auto *scroll = credits->findChild<QScrollArea *>();
                 check(scroll && scroll->horizontalScrollBar()->maximum() == 0, "credits fit horizontally");
+                if (credits->height() >= 650) check(!scroll->verticalScrollBar()->maximum(), "credits fit by default");
                 if (style.id == Theme::Aero || style.developer()) grab(credits, themeSlug(style.id) + "-attributions");
                 credits->resize(420, 340);
-                settle();
-                check(scroll->horizontalScrollBar()->maximum() == 0 && scroll->verticalScrollBar()->maximum() > 0 &&
-                          credits->rect().contains(get(credits, "closeAttributions")->geometry()),
-                      "compact credits scroll with a reachable Close button");
+                const bool compact = QTest::qWaitFor([&] {
+                    const auto *button = get(credits, "closeAttributions");
+                    return !scroll->horizontalScrollBar()->maximum() && scroll->verticalScrollBar()->maximum() > 0 &&
+                           credits->rect().contains(QRect(button->mapTo(credits, QPoint()), button->size()));
+                }, 2500);
+                if (!compact)
+                    std::fprintf(stderr, "credits %s %d×%d viewport %d×%d scrolling %d/%d\n", style.name,
+                                 credits->width(), credits->height(), scroll->viewport()->width(), scroll->viewport()->height(),
+                                 scroll->horizontalScrollBar()->maximum(), scroll->verticalScrollBar()->maximum());
+                check(compact, "compact credits scroll with a reachable Close button");
                 press(credits, "closeAttributions");
             }
         }
-        press(d, "saveSettings");
-        updates->show();
-        settle();
+        press(d, "goUpdates");
+        check(get(d, "navUpdates")->isChecked() && updates->isVisible() && updates->window() == d &&
+              qApp->activeModalWidget() == d, "About opens the embedded updater");
+        check(!d->findChild<QPushButton *>("settingsUpdates") && get(d, "openReleases")->isVisible(),
+              "manual installation guidance directly in Settings");
         const auto mark = image(updates);
-        check(!seen.contains(mark), "update mark follows theme changes on a reused dialog");
+        check(!seen.contains(mark), "update mark follows theme changes on the embedded page");
         if (style.instrument()) {
             check(QFile::exists(":/vocum/vocum-ribbon-" + themeSlug(style.id) + ".png"),
                   "themed ribbon is part of the executable");
@@ -389,21 +424,25 @@ void testMarks(VocumWindow &window) {
             }
         }
         seen.append(mark);
-        grab(updates, "updates-" + themeSlug(style.id));
-        updates->close();
+        grab(d, "updates-" + themeSlug(style.id));
         for (const auto &result : {"updated", "restored"}) {
-            auto *confirmation = updateResult(&window, VOCUM_VERSION, result);
-            check(image(confirmation) == mark, "result mark matches update window");
+            auto *confirmation = updateResult(d, VOCUM_VERSION, result);
+            check(image(confirmation) == mark, "result mark matches update page");
             delete confirmation;
         }
+        press(d, "saveSettings");
+        check(!updates->isVisible() && !updates->isWindow(), "page survives closing Settings");
     }
     auto *d = settings(window);
     press(d, "navThemes");
     press(d, "theme-the-developer");
     testPicker(d, true);
-    press(d, "saveSettings");
+    press(d, "navUpdates");
     check(!seen.contains(image(updates)), "Developer custom highlight updates logo");
-    std::puts("PASS reused update dialog and confirmation marks in all 12 themes, highlight and page fit");
+    press(d, "saveSettings");
+    QFile marker(QDir::homePath() + "/passed-settings");
+    check(marker.open(QFile::WriteOnly), "Settings test marker");
+    std::puts("PASS all eight Settings pages, embedded Updates and confirmation marks across 12 themes");
 }
 
 void testCompare(VocumWindow &window) {
@@ -1113,23 +1152,45 @@ void testInstruments(VocumWindow &window) {
 }
 
 void testVersionPicker(VocumWindow &window) {
-    auto *dialog = get<QDialog>(&window, "vocumUpdates");
+    auto *dialog = get<QWidget>(&window, "updateView");
     auto *choose = get(dialog, "chooseVersion");
     auto *versions = get<QComboBox>(dialog, "updateVersions");
     auto *legacy = get(dialog, "useLegacyV3");
     auto *prepare = get(dialog, "prepareVersion");
-    auto *install = get<QPushButton>(dialog, "primary");
+    auto *install = get<QPushButton>(dialog, "installUpdate");
     auto *title = get<QLabel>(dialog, "updateTitle");
     check(QTest::qWaitFor([&] { return choose->isVisibleTo(dialog); }), "updater attached");
     const QString suffix = "-" + themeSlug(currentStyle().id);
-    press(&window, "vocumVersion");
-    grab(dialog, "updates-home" + suffix);
+    QTest::keyClick(get(&window, "vocumVersion"), Qt::Key_Return);
+    settle();
+    auto *editor = get<QDialog>(&window, "vocumSettings");
+    check(qApp->activeModalWidget() == editor && get(editor, "navUpdates")->isChecked() &&
+              editor == dialog->window() && dialog->isVisible(), "version opens Settings on Updates");
+    auto fit = [&] {
+        auto *area = qobject_cast<QScrollArea *>(editor->findChild<QStackedWidget *>()->currentWidget());
+        check(area && !area->horizontalScrollBar()->maximum(), "embedded updater fits horizontally");
+        if (editor->height() >= 650) check(!area->verticalScrollBar()->maximum(), "updater fits vertically");
+    };
+    fit();
+    grab(editor, "updates-home" + suffix);
+    auto *confirmation = updateResult(editor, VOCUM_VERSION, "updated");
+    confirmation->show();
+    settle();
+    auto *notes = get<QTextBrowser>(confirmation, "updateNotes");
+    check(confirmation->parentWidget() == editor && qApp->activeModalWidget() == confirmation &&
+              !notes->toPlainText().contains("unavailable for this build"), "read the packaged notes in Settings");
+    check(!notes->verticalScrollBar()->maximum() || confirmation->height() >= editor->height(),
+          "notes scroll only if the parent has no more room");
+    grab(confirmation, "installed" + suffix);
+    press(confirmation, "closeConfirmation");
+    check(qApp->activeModalWidget() == editor && dialog->isVisible(), "return from release notes");
     press(dialog, "chooseVersion");
     check(QTest::qWaitFor([&] { return versions->isVisible(); }), "manual list received");
     check(legacy->isVisible() && !legacy->isChecked() && !prepare->isEnabled(), "v3 must be opt-in");
     check(!versions->itemIcon(versions->currentIndex()).isNull() &&
           versions->currentText().contains("Latest stable"), "stable caption");
-    grab(dialog, "versions-stable" + suffix);
+    fit();
+    grab(editor, "versions-stable" + suffix);
     versions->showPopup();
     settle();
     grab(versions->view()->window(), "versions-menu" + suffix);
@@ -1143,28 +1204,101 @@ void testVersionPicker(VocumWindow &window) {
     check(versions->currentText().contains("1.3.0beta1") && !prepare->isEnabled(), "v3 preview consent");
     press(dialog, "useLegacyV3");
     check(prepare->isEnabled(), "explicit edition change");
+    const auto selectedItem = versions->currentData();
+    const auto icon = versions->itemIcon(versions->currentIndex()).cacheKey();
+    press(editor, "navThemes");
+    press(editor, "theme-skyline");
+    press(editor, "navUpdates");
+    check(versions->currentData() == selectedItem && versions->itemIcon(versions->currentIndex()).cacheKey() != icon &&
+              legacy->isChecked(), "theme change redraws the picker without changing the selection");
+    press(editor, "navThemes");
+    press(editor, "theme" + suffix);
+    press(editor, "navUpdates");
     press(dialog, "refreshVersions");
     check(QTest::qWaitFor([&] { return versions->isVisible(); }), "fresh list");
     check(versions->currentText().contains("1.3.0beta1") && !legacy->isChecked() && !prepare->isEnabled(),
           "refresh restores selection without restoring consent");
     press(dialog, "useLegacyV3");
-    grab(dialog, "versions-preview" + suffix);
+    fit();
+    grab(editor, "versions-preview" + suffix);
     press(dialog, "prepareVersion");
     check(QTest::qWaitFor([&] { return install->isVisible(); }), "second approval");
     check(!install->isDefault() && !get(dialog, "resumeFilter")->isVisible() && title->text().contains("Downgrade"),
           "explicit restart, capture stays off");
-    grab(dialog, "versions-ready" + suffix);
+    fit();
+    grab(editor, "versions-ready" + suffix);
     press(dialog, "chooseVersion");
     check(QTest::qWaitFor([&] { return get(dialog, "refreshVersions")->isVisible(); }), "error and retry");
     check(!versions->isVisible() && !prepare->isVisible(), "failed refresh cannot use stale choices");
-    press(dialog, "dismissUpdates");
+    press(dialog, "backToUpdates");
     check(install->isVisible() && install->isEnabled(), "Back retains the prepared version");
-    press(dialog, "dismissUpdates");
+    press(editor, "navAppearance");
+    press(editor, "reduceMotion");
+    press(editor, "navUpdates");
+    QTimer::singleShot(0, editor, [editor] {
+        auto *warning = qobject_cast<QMessageBox *>(qApp->activeModalWidget());
+        check(warning && warning->parentWidget() == editor, "restart warns before losing a draft");
+        warning->reject();
+    });
+    press(dialog, "installUpdate");
+    check(qApp->activeModalWidget() == editor && install->isVisible() && get(editor, "reduceMotion")->isChecked(),
+          "cancelling a restart preserves the offer and settings draft");
+    press(editor, "cancelSettings");
     check(!dialog->isVisible() && QSettings().value("updates/includePrereleases").toBool(), "Later keeps channel");
     press(&window, "vocumVersion");
     press(dialog, "includePrereleases");
-    check(!install->isVisible(), "opt out discards the manually selected preview");
-    press(dialog, "dismissUpdates");
+    check(!install->isVisible(), "an unsaved opt-out blocks preview installation");
+    press(dialog->window(), "cancelSettings");
+    press(&window, "vocumVersion");
+    check(install->isVisible() && !get(dialog->window(), "reduceMotion")->isChecked(), "Cancel restores offer and draft");
+    press(dialog, "includePrereleases");
+    press(dialog->window(), "saveSettings");
+    press(&window, "vocumVersion");
+    check(!install->isVisible() && !QSettings().value("updates/includePrereleases").toBool(),
+          "saving an opt-out discards the manually selected preview");
+    // Finish a manual preview check *after* Cancel and a fresh open. A
+    // stale response must not promote a preview into the stable channel.
+    editor = qobject_cast<QDialog *>(dialog->window());
+    press(dialog, "includePrereleases");
+    press(dialog, "automaticUpdates");
+    check(!QSettings().value("updates/automatic").toBool() && !QSettings().value("updates/includePrereleases").toBool(),
+          "draft options remain private to Settings");
+    auto *manual = get(dialog, "checkUpdates");
+    auto *version = get(&window, "vocumVersion");
+    manual->click();
+    get(editor, "cancelSettings")->click();
+    version->click();
+    editor = qobject_cast<QDialog *>(qApp->activeModalWidget());
+    check(editor && editor == dialog->window(), "reopen during download");
+    check(QTest::qWaitFor([&] { return manual->isVisible(); }), "discard stale preview after Cancel");
+    check(!install->isVisible() && !version->toolTip().contains("ready") &&
+          !get(dialog, "includePrereleases")->isChecked() && !get(dialog, "automaticUpdates")->isChecked(),
+          "cancelled opt-in cannot expose an install action");
+
+    manual->click();
+    get(editor, "navAppearance")->click();
+    check(QTest::qWaitFor([&] { return version->text().contains("50%"); }), "background progress in the footer");
+    press(editor, "reduceMotion");
+    press(editor, "navUpdates");
+    check(get<QLabel>(dialog, "status")->text().contains("50%") && !manual->isVisible(), "progress in Settings");
+    fit();
+    grab(editor, "download" + suffix);
+    press(editor, "navThemes");
+    QFile marker(QDir::homePath() + "/finish-download" + suffix);
+    check(marker.open(QFile::WriteOnly), "allow fixture to finish downloading");
+    marker.close();
+    check(QTest::qWaitFor([&] { return version->toolTip().contains("ready"); }), "ready while on another page");
+    check(qApp->activeModalWidget() == editor && get(editor, "navThemes")->isChecked() &&
+              get(editor, "reduceMotion")->isChecked(), "delivery preserves current page and draft");
+    press(editor, "navUpdates");
+    check(install->isVisible() && !install->isDefault(), "review pending download");
+    press(editor, "deferUpdate");
+    check(!install->isVisible() && dialog->isVisible() && version->toolTip().contains("ready"),
+          "Later stays inside Settings");
+    press(editor, "deferUpdate");
+    check(install->isVisible(), "Review download restores the restart choice");
+    press(editor, "cancelSettings");
+    check(!qApp->activeModalWidget(), "download never reopens a dismissed editor");
 }
 
 void testTray(VocumWindow &window) {
@@ -1174,6 +1308,17 @@ void testTray(VocumWindow &window) {
     for (auto *a : tray->contextMenu()->actions())
         if (a->text() == "Open Vocum Beta") a->trigger();
     check(window.isVisible() && get(&window, "monitorOutput")->isEnabled(), "reopen after X");
+    auto *editor = settings(window);
+    const bool reduced = get(editor, "reduceMotion")->isChecked();
+    press(editor, "reduceMotion");
+    for (auto *action : tray->contextMenu()->actions())
+        if (action->text() == "Updates…") action->trigger();
+    settle();
+    check(qApp->activeModalWidget() == editor && get(editor, "navUpdates")->isChecked() &&
+              get<QWidget>(editor, "updateView")->isVisible(), "tray reuses Settings");
+    press(editor, "navAppearance");
+    check(get(editor, "reduceMotion")->isChecked() != reduced, "tray navigation preserves edits");
+    press(editor, "cancelSettings");
     press(&window, "hideToTray");
     check(!window.isVisible(), "manual hide");
     trayPresent = false;

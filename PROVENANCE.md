@@ -1,6 +1,10 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 11.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 12.
+
+## Beta 12 and speech levels
+
+The [gain release](engine/VOICE.md#sensitivity-and-gain) uses existing speech and impact measurements. The regression cases generate their own inputs. The [Updates page](resources/preview-updates.png) reuses the existing AppImage supervisor, signed release format and public key. The gallery, controls and update confirmation use native Qt widgets. This version adds no new models or third-party dependencies.
 
 ## Beta 11 and attributions
 

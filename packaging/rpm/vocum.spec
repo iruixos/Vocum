@@ -1,5 +1,5 @@
 Name:           vocum
-Version:        1.3.0beta11
+Version:        1.3.0beta12
 Release:        1%{?dist}
 Summary:        Local CPU and CUDA microphone noise suppression for PipeWire
 License:        MIT

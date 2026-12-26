@@ -3,11 +3,13 @@
 import argparse
 import json
 import os
+import runpy
 import select
 import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 ENGINE = """#!/usr/bin/python3 -u
@@ -98,6 +100,12 @@ def check_dock(root, env, wayland):
         subprocess.run(cmd, env=env, cwd=root, timeout=45, check=True)
         # The compositor can exit successfully even when its client fails.
         assert (root / ("passed-" + theme)).exists(), theme
+    if wayland:
+        beta.write_text("[General]\ntheme=the-developer\ndeveloperHighlight=#f527a5\n")
+        cmd[-1] = shlex.join([str(image), "--marks"])
+        subprocess.run(cmd, env=env, cwd=root, timeout=60, check=True)
+        assert (root / "passed-settings").is_file(), "Settings on KWin Wayland"
+        print("PASS Settings pages, focused controls and child dialogs on KWin Wayland")
     print("PASS Dock geometry, focus, collapse and reflow on", "KWin Wayland" if wayland else "Qt offscreen")
 
 
@@ -129,13 +137,17 @@ def check_picker(root, env):
     image = directory / "panel"
     shutil.copy2(root / "panel", image)
     (directory / "vocum-engine").symlink_to(root / "vocum-engine")
+    notes = directory.parent / "updates" / "changes.md"
+    notes.parent.mkdir()
+    build = runpy.run_path(str(Path(__file__).resolve().parents[1] / "packaging/vocum_build.py"))
+    notes.write_bytes(build["changes"]())
     beta = root / "config/Vocum/VocumBeta.conf"
     items = [dict(version="1.2.4" if i == 8 else "1.2.3" if i == 7 else "1.3.0beta" + str(i),
                   prerelease=i < 7, revision=1, id=str(i)*64, latest=i == 8, downgrade=True,
                   legacy_v3=i >= 7 or i <= 3, published_at="2026-12-18T14:00:00Z" if i != 7 else "")
              for i in range(8, 0, -1)]
     for theme in ("celestial", "aero", "the-developer"):
-        beta.write_text(f"[General]\ntheme={theme}\n\n[updates]\nincludePrereleases=true\n")
+        beta.write_text(f"[General]\ntheme={theme}\ndeveloperHighlight=#f527a5\n\n[updates]\nincludePrereleases=true\n")
         receive, writer = os.pipe()
         reader, send = os.pipe()
         runenv = dict(env, APPIMAGE=str(image), APPDIR=str(root / "fixture"), VOCUM_UPDATE_FD=f"{receive},{send}")
@@ -156,8 +168,17 @@ def check_picker(root, env):
             ready.pop("published_at")
             exchange("select", ready, id=items[-1]["id"], legacy_v3=True, include_prereleases=True)
             exchange("versions", dict(type="versions", code="offline"), refresh=False)
+            exchange("check", dict(type="ready", id="b"*64, version="1.4.0beta1", revision=1, prerelease=True),
+                     include_prereleases=True)
+            stable = dict(id="a"*64, version="1.4.0", revision=1)
+            exchange("check", dict(type="progress", received=32*1048576, total=64*1048576, **stable), include_prereleases=False)
+            deadline = time.monotonic() + 10
+            while not (root / ("finish-download-" + theme)).is_file():
+                assert proc.poll() is None and time.monotonic() < deadline, "download progress"
+                time.sleep(.02)
+            replies.write((json.dumps(dict(type="ready", prerelease=False, **stable)) + '\n').encode())
             assert proc.wait(timeout=15) == 0 and not messages.read(), "no install on dismissal"
-    print("PASS legacy v3 consent, keyboard, refresh, Back, Later and channel opt-out")
+    print("PASS Settings updater, v3 consent, refresh, Back, Later, opt-out, stale replies and background progress")
 
 
 def check_blur(root, env):

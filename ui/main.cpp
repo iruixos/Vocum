@@ -105,7 +105,8 @@ class VocumWindow : public QWidget {
         const int strength = settings_.value("strength").toString().toInt(&validStrength);
         panel_->strength->setValue(validStrength && strength >= 0 && strength <= 100 ? strength : 85);
         panel_->echo->setChecked(settings_.value("cancelEcho").toString() == "true");
-        updates_ = new vocum::Updates(this, settings_, look_.theme, [this](bool resume) { quitForUpdate(resume); });
+        updates_ = new vocum::Updates(this, settings_, look_.theme, [this] { return openSettings(true); },
+                                      [this](bool resume) { quitForUpdate(resume); });
         updates_->button()->setParent(panel_);
         panel_->setAppearance(look_, updates_->button());
 
@@ -425,14 +426,20 @@ class VocumWindow : public QWidget {
         dialog_->syncListen(listening, available, canSwitch, monitorRaw_, message);
     }
 
-    void openSettings() {
-        if (updateExit_ || quitAfterStop_) return;
-        if (auto *modal = QApplication::activeModalWidget()) {
+    QDialog *openSettings(bool showUpdates = false) {
+        if (updateExit_ || quitAfterStop_) return nullptr;
+        if (auto *modal = QApplication::activeModalWidget(); modal && modal != dialog_) {
             modal->raise();
             modal->activateWindow();
-            return;
+            return nullptr;
         }
-        if (dialog_) return;
+        if (dialog_) {
+            if (showUpdates) dialog_->showUpdates();
+            if (dialog_->isMinimized()) dialog_->showNormal();
+            dialog_->raise();
+            dialog_->activateWindow();
+            return dialog_;
+        }
         if (loginPending_) {
             // Editing settings takes over from unattended login. A device
             // reconnect must not start capture while previewing a draft.
@@ -450,7 +457,6 @@ class VocumWindow : public QWidget {
         rawBeforeSettings_ = monitorRaw_;
         listeningEdited_ = false;
         saved.login = vocum::loginMode();
-        saved.updates = updates_->preferences();
         dialog_ = new vocum::SettingsDialog(
             this, saved, *updates_,
             [this](vocum::Appearance look) {
@@ -486,9 +492,10 @@ class VocumWindow : public QWidget {
                 return applyLook(look_);
             }
             saveSettings(saved, closed->choices(), closed->themeChosen());
-            if (closed->openUpdates()) QTimer::singleShot(0, updates_, &vocum::Updates::open);
         });
+        if (showUpdates) dialog_->showUpdates();
         dialog_->open();
+        return dialog_;
     }
 
     QString processorName() const {
@@ -537,10 +544,6 @@ class VocumWindow : public QWidget {
             settings_.setValue("voiceProcessing", QJsonDocument(options).toJson(QJsonDocument::Compact));
         }
         if (old.login != value.login && !loginChangePending_ && !scanning_) changeLogin(value.login);
-        if (old.updates != value.updates && !updates_->setPreferences(value.updates))
-            QMessageBox::information(
-                this, "Updates",
-                "Update preferences could not be changed during this check. Open Updates to try again.");
         settings_.sync();
         if (settings_.status() != QSettings::NoError)
             QMessageBox::warning(this, "Settings",
@@ -586,7 +589,7 @@ class VocumWindow : public QWidget {
             });
             menu->addAction("Updates…", this, [this] {
                 showPanel();
-                if (!QApplication::activeModalWidget()) updates_->open();
+                updates_->open();
             });
             trayStop_ = menu->addAction("Stop filtering", this, [this] { stopFilter(); });
             menu->addSeparator();
@@ -944,7 +947,7 @@ class VocumWindow : public QWidget {
 
     void renderState() {
         const bool idle = mode_ == Mode::Idle;
-        updates_->setFiltering(!listenOnly_ && mode_ == Mode::Running);
+        updates_->setSession(!listenOnly_ && mode_ == Mode::Running, loginPending_);
         panel_->input->setEnabled(idle && !scanning_ && panel_->input->count() > 0);
         panel_->refresh->setEnabled(idle && !scanning_);
         panel_->model->setEnabled(idle || (mode_ == Mode::Running && !cpuOnly_));

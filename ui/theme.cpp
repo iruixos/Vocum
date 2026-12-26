@@ -165,14 +165,14 @@ QString styleSheet(const ThemeSpec &s) {
         QPushButton:hover, QComboBox:hover { background: @hover; border-color: @hot; }
         QPushButton:focus, QComboBox:focus, QLineEdit:focus { border-color: @focus; }
         QPushButton:disabled, QComboBox:disabled { color: @muted; background: @surface; border-color: @soft; }
-        QPushButton#primary, QPushButton#saveSettings, QPushButton#applyColour {
+        QPushButton#primary, QPushButton#installUpdate, QPushButton#saveSettings, QPushButton#applyColour {
             color: @buttonInk; font-weight: 700; border: @control solid @buttonEdge; background: @fill;
         }
-        QPushButton#primary:hover, QPushButton#saveSettings:hover, QPushButton#applyColour:hover,
-        QPushButton#primary:focus, QPushButton#saveSettings:focus, QPushButton#applyColour:focus {
+        QPushButton#primary:hover, QPushButton#installUpdate:hover, QPushButton#saveSettings:hover, QPushButton#applyColour:hover,
+        QPushButton#primary:focus, QPushButton#installUpdate:focus, QPushButton#saveSettings:focus, QPushButton#applyColour:focus {
             border-color: @ink;
         }
-        QPushButton#primary:disabled, QPushButton#applyColour:disabled {
+        QPushButton#primary:disabled, QPushButton#installUpdate:disabled, QPushButton#applyColour:disabled {
             color: @muted; background: @raised; border-color: @soft;
         }
         QPushButton[flatTool="true"] {
@@ -205,8 +205,8 @@ QString styleSheet(const ThemeSpec &s) {
     if (s.instrument())
         css += QStringLiteral(R"(
         QPushButton:pressed { border-color: @hot; background: @page; }
-        QPushButton#primary:pressed, QPushButton#saveSettings:pressed { background: @focus; color: @buttonInk; }
-        QPushButton#primary:focus, QPushButton#saveSettings:focus { border: 2px solid @ink; }
+        QPushButton#primary:pressed, QPushButton#installUpdate:pressed, QPushButton#saveSettings:pressed { background: @focus; color: @buttonInk; }
+        QPushButton#primary:focus, QPushButton#installUpdate:focus, QPushButton#saveSettings:focus { border: 2px solid @ink; }
         QPushButton#saveSettings:disabled { background: @surface; color: @muted; border-color: @soft; }
         QSlider::groove:horizontal { background: @line; }
         QSlider::handle:horizontal { background: @accent; }
@@ -230,7 +230,7 @@ QString styleSheet(const ThemeSpec &s) {
     )");
     if (s.id == Theme::Aero)
         css += QStringLiteral(R"(
-        QDialog#vocumSettings, QDialog#vocumAttributions, QDialog#vocumUpdates, QDialog#updateConfirmation,
+        QDialog#vocumSettings, QDialog#vocumAttributions, QDialog#updateConfirmation,
         QFrame#navigation, QFrame#footer { background: transparent; }
         QWidget#settingsPage { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
             stop:0 #e3f4ff, stop:.18 #ffffff, stop:1 #f7fcff); }
@@ -257,17 +257,17 @@ QString styleSheet(const ThemeSpec &s) {
                 stop:.5 #a1d8f0,stop:1 #c1eeff);
         }
         QPushButton:pressed { background: #abd9f1; }
-        QPushButton#primary, QPushButton#saveSettings {
+        QPushButton#primary, QPushButton#installUpdate, QPushButton#saveSettings {
             border-color: #003e65;
             background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #96d9f2,stop:.05 #3288b4,
                 stop:.48 #17678f,stop:.5 #004973,stop:.92 #00638b,stop:1 #28a6bc);
         }
-        QPushButton#primary:hover, QPushButton#saveSettings:hover {
+        QPushButton#primary:hover, QPushButton#installUpdate:hover, QPushButton#saveSettings:hover {
             background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #bfedfe,stop:.1 #198bb4,
                 stop:.48 #096e97,stop:.5 #03537a,stop:.9 #0077a1,stop:1 #56daeb);
         }
-        QPushButton#primary:pressed, QPushButton#saveSettings:pressed { background: #024668; }
-        QPushButton#primary:focus, QPushButton#saveSettings:focus { border: 2px solid #edab29; }
+        QPushButton#primary:pressed, QPushButton#installUpdate:pressed, QPushButton#saveSettings:pressed { background: #024668; }
+        QPushButton#primary:focus, QPushButton#installUpdate:focus, QPushButton#saveSettings:focus { border: 2px solid #edab29; }
         QSlider::groove:horizontal { background: #c8deee; border: 1px solid #5984a2; }
         QSlider::sub-page:horizontal { background: #086d9d; }
         QSlider::handle:horizontal {

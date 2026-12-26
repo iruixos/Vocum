@@ -36,7 +36,7 @@ struct Preferences {
     AudioSettings audio;
     bool closeToTray = false;
     LoginMode login = LoginMode::Off;
-    UpdatePreferences updates;
+    bool operator==(const Preferences &) const = default;
 };
 
 class Panel;
@@ -57,7 +57,8 @@ class SettingsDialog final : public AeroDialog {
     void setVoiceLevels(const QJsonObject &levels);
     Preferences choices() const;
     bool themeChosen() const { return themeChosen_; }
-    bool openUpdates() const { return openUpdates_; }
+    void showUpdates();
+    void done(int result) override;
 
   private:
     enum Page { AppearancePage, Themes, Microphone, Voice, Startup, UpdatePage, Compatibility, About };
@@ -90,10 +91,10 @@ class SettingsDialog final : public AeroDialog {
     QButtonGroup *navigation_, *layouts_, *themes_, *modes_;
     QStackedWidget *stack_;
     QLabel *name_, *device_, *audioLock_, *trayHint_, *gpu_, *percentage_, *logo_;
-    QComboBox *meters_, *input_, *gpuChoice_, *model_, *interval_, *listenSource_;
+    QComboBox *meters_, *input_, *gpuChoice_, *model_, *listenSource_;
     QLabel *modelHint_, *gpuHint_, *boostWarning_;
     bool gpuScanStarted_ = false;
-    QCheckBox *reduced_, *echo_, *close_, *automatic_, *previews_;
+    QCheckBox *reduced_, *echo_, *close_;
     QSlider *strength_;
     QComboBox *sensitivity_;
     QCheckBox *autoGain_, *lowCut_, *lowLatency_;
@@ -107,7 +108,7 @@ class SettingsDialog final : public AeroDialog {
     QPushButton *refreshButton_, *highlight_;
     QWidget *highlightRow_;
     QString draftInput_;
-    bool themeChosen_ = false, openUpdates_ = false;
+    bool themeChosen_ = false;
 };
 
 } // namespace vocum

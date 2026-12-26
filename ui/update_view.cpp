@@ -1,4 +1,5 @@
 #include "update_view.hpp"
+#include "aero.hpp"
 #include "art.hpp"
 #include "theme.hpp"
 
@@ -15,11 +16,9 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
-#include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStandardItemModel>
-#include <QStyle>
 #include <QStyleHints>
 #include <QTextBrowser>
 #include <QVBoxLayout>
@@ -53,7 +52,7 @@ void VersionButton::setRelease(const QString &installed, const QString &availabl
     ready_ = !available.isEmpty();
     const auto downloading = QString("Downloading Vocum  ·  %1%").arg(percent);
     setAccessibleName(percent >= 0 ? downloading : "Vocum " + installed + " updates");
-    setToolTip(percent >= 0 ? downloading : ready_ ? "Vocum " + available + " is ready to install" : "Open Vocum updates");
+    setToolTip(percent >= 0 ? downloading : ready_ ? "Vocum " + available + " is ready to install" : "Open Settings → Updates");
     setAccessibleDescription(toolTip());
     syncMotion();
     updateGeometry();
@@ -146,13 +145,13 @@ QPushButton *action(const QString &text, const char *name) {
     auto *button = new QPushButton(text);
     button->setObjectName(name);
     // Opening a notice while someone is typing must never confirm a restart.
+    button->setCursor(Qt::PointingHandCursor);
     button->setAutoDefault(false);
     button->setDefault(false);
     return button;
 }
 
-// The update dialog lives as long as the panel. Draw the current theme
-// and Developer highlight even if they changed after this dialog was built.
+// The update page follows live theme and highlight previews.
 class UpdateMark final : public QWidget {
 public:
     explicit UpdateMark(QWidget *owner) : QWidget(owner) {
@@ -181,13 +180,6 @@ QLabel *heading(QVBoxLayout *layout, QWidget *owner, const QString &text) {
     return title;
 }
 
-QSize dialogLimit(QWidget *owner) {
-    // Dock may be just one row high. Its modal dialogs need their own space.
-    auto size = owner->size().expandedTo(QSize(425,350));
-    if (owner->height() < 320) size.setHeight(600);
-    return size.boundedTo(owner->screen()->availableGeometry().size()) - QSize(24, 48);
-}
-
 class OfflineNotes final : public QTextBrowser {
 public:
     // Even an image or link in signed Markdown must not cause a file read or network request.
@@ -196,24 +188,19 @@ public:
 
 }
 
-UpdateDialog::UpdateDialog(QWidget *parent) : AeroDialog(parent) {
-    setObjectName("vocumUpdates");
-    setWindowTitle("Vocum updates");
-    setModal(true);
+UpdateView::UpdateView(QWidget *parent) : QWidget(parent) {
+    setObjectName("updateView");
+    hide();
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(20, 18, 20, 18);
-    layout->setSpacing(12);
-    layout->setSizeConstraint(QLayout::SetNoConstraint);
-    title = heading(layout, this, {});
-    scroll_ = new QScrollArea;
-    scroll_->setFrameShape(QFrame::NoFrame);
-    scroll_->setWidgetResizable(true);
-    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    auto *content = new QWidget;
-    auto *body = new QVBoxLayout(content);
-    body->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(14);
+    auto *status = new QFrame;
+    status->setObjectName("card");
+    layout->addWidget(status);
+    auto *body = new QVBoxLayout(status);
+    body->setContentsMargins(16, 14, 16, 14);
     body->setSpacing(12);
-    body->setAlignment(Qt::AlignTop);
+    title = heading(body, status, {});
     detail = line({});
     detail->setObjectName("status");
     body->addWidget(detail);
@@ -234,7 +221,6 @@ UpdateDialog::UpdateDialog(QWidget *parent) : AeroDialog(parent) {
     legacy->setObjectName("useLegacyV3");
     body->addWidget(legacy);
     refresh = action("Refresh", "refreshVersions");
-    body->addWidget(refresh);
     progress = new QProgressBar;
     progress->setAccessibleName("Update download");
     progress->setRange(0, 100);
@@ -245,18 +231,35 @@ UpdateDialog::UpdateDialog(QWidget *parent) : AeroDialog(parent) {
     resume->setObjectName("resumeFilter");
     body->addWidget(resume);
 
+    auto *buttons = new QHBoxLayout;
+    buttons->setSpacing(10);
+    back = action("Back", "backToUpdates");
+    choose = action("Choose version…", "chooseVersion");
+    check = action("Check for updates", "checkUpdates");
+    releases = action("Open releases", "openReleases");
+    later = action("Later", "deferUpdate");
+    install = action("Restart && install", "installUpdate");
+    prepare = action("Prepare update", "prepareVersion");
+    buttons->addWidget(back);
+    buttons->addWidget(choose);
+    buttons->addStretch();
+    for (auto *button : {refresh, check, later, install, prepare}) buttons->addWidget(button);
+    body->addLayout(buttons);
+    body->addWidget(releases, 0, Qt::AlignLeft);
+
     auto *card = new QFrame;
     preferences = card;
     card->setObjectName("card");
     auto *options = new QVBoxLayout(card);
-    options->setContentsMargins(14, 10, 14, 10);
+    options->setContentsMargins(16, 14, 16, 14);
     options->setSpacing(8);
+    options->addWidget(line("Update preferences", "section"));
     automatic = new QCheckBox("Check and download at startup");
     automatic->setToolTip("Download verified updates automatically. You choose when Vocum restarts.");
     automatic->setObjectName("automaticUpdates");
     options->addWidget(automatic);
     auto *row = new QHBoxLayout;
-    auto *caption = new QLabel("Repeat");
+    auto *caption = new QLabel("Repeat after startup");
     interval = new QComboBox;
     styleChoices(interval);
     interval->setObjectName("updateInterval");
@@ -276,31 +279,13 @@ UpdateDialog::UpdateDialog(QWidget *parent) : AeroDialog(parent) {
     previews->setObjectName("includePrereleases");
     previews->setToolTip("Also check recent releases on GitHub for signed preview builds.");
     options->addWidget(previews);
-    body->addWidget(card);
-    preferenceError = line("Vocum could not save these preferences. They apply to this session only.");
-    preferenceError->hide();
-    body->addWidget(preferenceError);
-    choose = action("Choose version…", "chooseVersion");
-    body->addWidget(choose);
-    scroll_->setWidget(content);
-    content->setAutoFillBackground(false);
-    scroll_->viewport()->setAutoFillBackground(false);
-    layout->addWidget(scroll_, 1);
-
-    auto *buttons = new QHBoxLayout;
-    dismiss = action("Close", "dismissUpdates");
-    check = action("Check for updates", "checkUpdates");
-    releases = action("Open releases", "openReleases");
-    install = action("Restart && install", "primary");
-    install->setAccessibleName("Restart and install");
-    prepare = action("Prepare update", "prepareVersion");
-    buttons->addStretch();
-    for (auto *b : {dismiss, releases, check, install, prepare}) buttons->addWidget(b);
-    layout->addLayout(buttons);
-    connect(this, &QDialog::finished, this, [this] { resume->setChecked(false); });
+    options->addWidget(line("Manual checks use this selection right away. Save settings to keep it. "
+                            "Vocum verifies each download and waits for you to restart."));
+    layout->addWidget(card);
+    for (auto *box : {automatic, previews, legacy, resume}) box->setCursor(Qt::PointingHandCursor);
 }
 
-void UpdateDialog::setVersions(const QList<VersionChoice> &choices) {
+void UpdateView::setVersions(const QList<VersionChoice> &choices) {
     const auto previous = versions->currentData().toJsonObject();
     const QSignalBlocker guard(versions);
     const QSignalBlocker reset(legacy);
@@ -331,8 +316,7 @@ void UpdateDialog::setVersions(const QList<VersionChoice> &choices) {
             else if (!preview) caption += "  ·  Stable";
             else if (stable.isEmpty()) caption += "  ·  Pre-release";
             const int row = versions->count();
-            const auto icon = glyph(preview ? Glyph::Layers : Glyph::Shield, currentStyle().hotInk, 16);
-            versions->addItem(icon, caption + "  ·  " + date, offer);
+            versions->addItem(caption + "  ·  " + date, offer);
             const QString info = (preview && !stable.isEmpty() ? "Pre-release " : "") + caption + "  ·  " + date +
                 (local.isValid() ? " at " + local.toString("HH:mm") + " (local time)" : QString());
             versions->setItemData(row, info, Qt::AccessibleTextRole);
@@ -342,42 +326,16 @@ void UpdateDialog::setVersions(const QList<VersionChoice> &choices) {
     }
     versions->setCurrentIndex(selected);
     legacy->setChecked(false);
+    refreshIcons();
 }
 
-void UpdateDialog::reject() {
-    if (!installing) QDialog::reject();
-}
-
-void UpdateDialog::fit() {
-    ensurePolished();
-    const QSize limit = dialogLimit(parentWidget());
-    const int width = qMin(limit.width(), 485);
-    const int room = width - 40 - style()->pixelMetric(QStyle::PM_ScrollBarExtent);
-    const auto wrap = [](QCheckBox *box, const QString &text, int available) {
-        QString caption = text;
-        if (box->fontMetrics().horizontalAdvance(text) + 36 > available) {
-            const int gap = caption.indexOf(' ', caption.size() / 2 - 3);
-            if (gap > 0) caption[gap] = '\n';
-        }
-        if (box->text() != caption) box->setText(caption);
-    };
-    wrap(automatic, "Check and download at startup", room - 34);
-    wrap(previews, "Include pre-releases", room - 34);
-    wrap(resume, "Resume filtering after restart", room);
-    wrap(legacy, "Switch this AppImage to x86-64-v3", room);
-    // Account for a scrollbar already present in the preceding state. Its
-    // width can change line breaks while Qt is resizing the dialog.
-    const int contentHeight = scroll_->widget()->layout()->totalHeightForWidth(room - 2);
-    const int height = qMax(scroll_->widget()->minimumSizeHint().height(), contentHeight)
-                       + qMax(40, title->heightForWidth(width - 94)) +
-                       qMax(dismiss->sizeHint().height(), install->isHidden() ? 0 : install->sizeHint().height()) + 68;
-    setFixedSize(width, qMin(limit.height(), qMax(196, height)));
-}
-
-void fitResult(QDialog *dialog) {
-    const QSize limit = dialogLimit(dialog->parentWidget());
-    dialog->setMaximumSize(limit);
-    dialog->resize(QSize(510, 446).boundedTo(limit));
+void UpdateView::refreshIcons() {
+    const auto stable = glyph(Glyph::Shield, currentStyle().hotInk, 16);
+    const auto preview = glyph(Glyph::Layers, currentStyle().hotInk, 16);
+    for (int row = 0; row < versions->count(); ++row) {
+        const auto item = versions->itemData(row).toJsonObject();
+        if (!item.isEmpty()) versions->setItemIcon(row, item["prerelease"].toBool() ? preview : stable);
+    }
 }
 
 QDialog *updateResult(QWidget *parent, const QString &version, const QString &result) {
@@ -390,11 +348,12 @@ QDialog *updateResult(QWidget *parent, const QString &version, const QString &re
     layout->setSizeConstraint(QLayout::SetNoConstraint);
     layout->setContentsMargins(20, 18, 20, 18);
     layout->setSpacing(12);
+    OfflineNotes *notes = nullptr;
     const bool installed = result == "updated";
     heading(layout, dialog, installed ? "Vocum " + version + " installed" : "Update could not start");
     if (installed) {
         layout->addWidget(line("What’s new", "field"));
-        auto *notes = new OfflineNotes;
+        notes = new OfflineNotes;
         notes->setObjectName("updateNotes");
         notes->setAccessibleName("Release notes for Vocum " + version);
         notes->setOpenLinks(false);
@@ -422,7 +381,18 @@ QDialog *updateResult(QWidget *parent, const QString &version, const QString &re
     QObject::connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
     layout->addWidget(close, 0, Qt::AlignRight);
     close->setFocus();
-    fitResult(dialog);
+    // Size for the wrapped notes, up to the room in Settings. Long notes
+    // scroll independently, keeping the title and Close button accessible.
+    dialog->ensurePolished();
+    const QSize limit = parent->size().boundedTo(parent->screen()->availableGeometry().size() - QSize(24, 60));
+    const int width = qMin(limit.width(), 552);
+    int height = layout->totalHeightForWidth(width);
+    if (notes) {
+        notes->document()->setTextWidth(width - layout->contentsMargins().left() - layout->contentsMargins().right());
+        const int content = qCeil(notes->document()->size().height()) + 4;
+        height += qMax(notes->minimumSizeHint().height(), content) - notes->sizeHint().height();
+    }
+    dialog->resize(width, qMin(limit.height(), height));
     return dialog;
 }
 

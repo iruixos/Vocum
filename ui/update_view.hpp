@@ -1,7 +1,6 @@
 #pragma once
 
 #include "theme.hpp"
-#include "aero.hpp"
 #include <QAbstractButton>
 #include <QJsonObject>
 #include <QVariantAnimation>
@@ -11,7 +10,7 @@ class QComboBox;
 class QLabel;
 class QProgressBar;
 class QPushButton;
-class QScrollArea;
+class QDialog;
 
 namespace vocum {
 
@@ -36,19 +35,18 @@ private:
     QVariantAnimation pulse_{this};
 };
 
-class UpdateDialog final : public AeroDialog {
+class UpdateView final : public QWidget {
 public:
-    explicit UpdateDialog(QWidget *parent);
-    void fit();
-    void reject() override;
+    explicit UpdateView(QWidget *parent);
     struct VersionChoice {
         QString name;
         QJsonObject offer;
         QString published;
     };
     void setVersions(const QList<VersionChoice> &choices);
+    void refreshIcons();
 
-    QLabel *title, *detail, *preferenceError;
+    QLabel *title, *detail;
     QLabel *pickerNote, *pickerWarning;
     QComboBox *versions;
     QPushButton *choose, *refresh, *prepare;
@@ -56,15 +54,10 @@ public:
     QCheckBox *automatic, *previews, *resume;
     QComboBox *interval;
     QProgressBar *progress;
-    QPushButton *dismiss, *check, *install, *releases;
+    QPushButton *back, *check, *later, *install, *releases;
     QWidget *preferences;
-    bool installing = false;
-
-private:
-    QScrollArea *scroll_;
 };
 
 QDialog *updateResult(QWidget *parent, const QString &version, const QString &result);
-void fitResult(QDialog *dialog);
 
 }
