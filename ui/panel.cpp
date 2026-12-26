@@ -596,7 +596,8 @@ Panel::Panel(QWidget *parent) : QWidget(parent) {
     model = new DeviceChoice(false);
     model->addItem("Temporal", "temporal");
     model->addItem("Classic", "classic");
-    model->setToolTip("Switch live between Temporal and the Classic 1.2.4 filter.");
+    model->addItem("Cadence", "cadence");
+    model->setToolTip("Temporal and Classic use NVIDIA CUDA. Cadence can also run on the CPU.");
     strength = new Suppression;
     percentage_ = caption("85%");
     percentage_->setObjectName("percentage");

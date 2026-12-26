@@ -106,7 +106,7 @@ void readControls(Controls& settings, vocum::MonitorControl& monitor) {
 }
 
 QString modelName(vocum::Model model) {
-    return model == vocum::Model::Temporal ? "temporal" : "classic";
+    return model == vocum::Model::Cadence ? "cadence" : model == vocum::Model::Classic ? "classic" : "temporal";
 }
 
 // Describe what the worker actually used, including unsaved live previews.
@@ -129,7 +129,7 @@ struct SamplerState {
 };
 
 void stream(const QString& source, int initialStrength, vocum::Model model, bool cancelEcho,
-            vocum::VoiceSettings initialVoice, bool listenOnly, const QString& gpuId, bool inputOnly = false) {
+            vocum::VoiceSettings initialVoice, bool listenOnly, const QString& gpuId, bool lowLatency, bool inputOnly = false) {
     if (inputOnly && !listenOnly) throw std::logic_error("Raw listening requires a private stream.");
     const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     if (runtime.isEmpty()) throw std::runtime_error("Open Vocum in your desktop login session.");
@@ -139,7 +139,7 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
         throw std::runtime_error("Could not reserve the virtual microphone. Check for another running Vocum session.");
 
     Controls controlsState{vocum::ProcessingSettings{initialVoice, static_cast<std::uint8_t>(initialStrength),
-                                                    model == vocum::Model::Classic, cancelEcho, inputOnly}};
+                                                    model, cancelEcho, inputOnly}};
     vocum::MonitorControl monitor;
     bool listening = false;
     monitor.changed = [&](bool enabled, const std::string& error) {
@@ -154,9 +154,18 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
 
     // Raw standby listening is independent of the driver and any saved GPU.
     std::optional<vocum::Denoiser> denoiser;
-    if (!inputOnly) denoiser.emplace(model, true, gpuId.toStdString());
+    if (!inputOnly) {
+        try {
+            denoiser.emplace(model, true, gpuId.toStdString());
+        } catch (const std::runtime_error& error) {
+            if (model == vocum::Model::Cadence && gpuId.isEmpty()) throw;
+            throw std::runtime_error(std::string(error.what()) +
+                " For CPU filtering, choose Cadence and set the processing GPU to Automatic.");
+        }
+    }
     if (stopping.load()) return;
     const QString gpu = denoiser ? QString::fromStdString(denoiser->gpuName()) : QString();
+    const bool cpuOnly = denoiser && denoiser->gpuIndex() < 0;
     QJsonObject gpuInfo;
     std::optional<SamplerState> published;
     if (!listenOnly && denoiser) {
@@ -176,7 +185,7 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
         const auto settings = inputOnly ? vocum::VoiceSettings{} : current.voice;
         vocum::VoiceLevels status;
         if (denoiser) {
-            model = current.classic ? vocum::Model::Classic : vocum::Model::Temporal;
+            model = cpuOnly ? vocum::Model::Cadence : current.model;
             denoiser->setModel(model);
             if (playback && current.echo) {
                 if (!echo) echo.emplace();
@@ -231,15 +240,16 @@ void stream(const QString& source, int initialStrength, vocum::Model model, bool
         }
         return std::string{};
     };
-    auto ready = [&] { report({{"event", "ready"}, {"gpu", gpu}, {"model", modelName(model)}}); };
+    auto ready = [&] { report({{"event", "ready"}, {"gpu", gpu}, {"cpuOnly", cpuOnly},
+                               {"requestedFrames", lowLatency ? 128 : 480}, {"model", modelName(model)}}); };
     const int underruns = vocum::run_audio(source.toStdString(), filter, ready, stopping, monitor,
-                                           controlsState, listenOnly);
+                                           controlsState, listenOnly, lowLatency);
     report({{"event", "timing"}, {"underruns", underruns}});
 }
 
-// Exercise the same loaded model, CUDA kernel, transforms and overlap-add path
+// Exercise the same loaded model, transforms and overlap-add path
 // as a real session, without accessing any microphone or modifying the graph.
-void checkGpu(vocum::Model model, const QString& gpuId) {
+void checkModel(vocum::Model model, const QString& gpuId) {
     vocum::Denoiser denoiser(model, false, gpuId.toStdString());
     std::array<float, hop> input{}, output{};
     uint32_t random = 19;
@@ -261,7 +271,7 @@ void checkGpu(vocum::Model model, const QString& gpuId) {
             total += ms;
         }
         for (int i = 0; i < hop; ++i) {
-            if (!std::isfinite(output[i])) throw std::runtime_error("The CUDA noise filter returned non-finite audio.");
+            if (!std::isfinite(output[i])) throw std::runtime_error("The noise filter returned non-finite audio.");
             if (frame >= warmup) {
                 inputEnergy += input[i] * input[i];
                 outputEnergy += output[i] * output[i];
@@ -270,6 +280,7 @@ void checkGpu(vocum::Model model, const QString& gpuId) {
     }
     std::sort(timings.begin(), timings.end());
     report({{"event", "check"}, {"gpu", QString::fromStdString(denoiser.gpuName())},
+            {"processor", denoiser.gpuIndex() < 0 ? "cpu" : model == vocum::Model::Cadence ? "cpu+cuda" : "cuda"},
             {"sample_rate", 48000}, {"block_ms", 10}, {"model", modelName(model)},
             {"algorithmic_delay_ms", 10}, {"mean_processing_ms", total / frames},
             {"p99_processing_ms", timings[frames * 99 / 100 - 1]},
@@ -286,11 +297,14 @@ int main(int argc, char** argv) {
     try {
         QString gpuId;
         if (args.size() >= 3 && args.at(args.size()-2) == "--gpu" &&
-            (args.first() == "--input" || args.first() == "--check" || args.first() == "--check-classic")) {
+            (args.first() == "--input" || args.first() == "--check" || args.first() == "--check-classic" ||
+             args.first() == "--check-cadence")) {
             gpuId = args.takeLast();
             args.removeLast();
             if (gpuId.isEmpty()) throw std::runtime_error("Missing NVIDIA GPU identifier.");
         }
+        const bool lowLatency = args.size() >= 4 && args.first() == "--input" && args.last() == "--low-latency";
+        if (lowLatency) args.removeLast();
         if (args == QStringList{"--check-runtime"}) {
             // This probe must never initialize CUDA or connect to the audio graph.
             vocum::check_audio_client();
@@ -299,10 +313,12 @@ int main(int argc, char** argv) {
             listInputs();
         } else if (args == QStringList{"--list-gpus"}) {
             listGpus();
+        } else if (args == QStringList{"--check-cadence"}) {
+            checkModel(vocum::Model::Cadence, gpuId);
         } else if (args == QStringList{"--check"} || args == QStringList{"--check-classic"}) {
-            checkGpu(args[0] == "--check" ? vocum::Model::Temporal : vocum::Model::Classic, gpuId);
+            checkModel(args[0] == "--check" ? vocum::Model::Temporal : vocum::Model::Classic, gpuId);
         } else if (args.size() == 3 && args[0] == "--input" && !args[1].isEmpty() && args[2] == "--listen-input" && gpuId.isEmpty()) {
-            stream(args[1], 0, vocum::Model::Temporal, false, {}, true, {}, true);
+            stream(args[1], 0, vocum::Model::Temporal, false, {}, true, {}, lowLatency, true);
         } else if (args.size() >= 4 && args[0] == "--input" && !args[1].isEmpty() && args[2] == "--strength") {
             bool numeric = false;
             int strength = args[3].toInt(&numeric);
@@ -321,11 +337,12 @@ int main(int argc, char** argv) {
                 options.removeLast();
             }
             if (options == QStringList{"--model", "classic"}) model = vocum::Model::Classic;
+            else if (options == QStringList{"--model", "cadence"}) model = vocum::Model::Cadence;
             else if (!options.empty() && options != QStringList{"--model", "temporal"})
-                throw std::runtime_error("Expected [--model temporal|classic] [--voice JSON] [--echo] [--listen-only].");
-            stream(args[1], strength, model, echo, voice, listenOnly, gpuId);
+                throw std::runtime_error("Expected [--model temporal|classic|cadence] [--voice JSON] [--echo] [--listen-only].");
+            stream(args[1], strength, model, echo, voice, listenOnly, gpuId, lowLatency);
         } else {
-            throw std::runtime_error("Use --list, --list-gpus, --check-runtime, --check [--gpu ID], --check-classic [--gpu ID], --input DEVICE --listen-input, or --input DEVICE --strength 0..100 [--model temporal|classic] [--voice JSON] [--echo] [--listen-only] [--gpu ID].");
+            throw std::runtime_error("Use --list, --list-gpus, --check-runtime, --check [--gpu ID], --check-classic [--gpu ID], --check-cadence [--gpu ID], --input DEVICE --listen-input [--low-latency], or --input DEVICE --strength 0..100 [--model temporal|classic|cadence] [--voice JSON] [--echo] [--listen-only] [--low-latency] [--gpu ID].");
         }
     } catch (const std::exception& e) {
         report({{"event", "error"}, {"message", QString::fromUtf8(e.what())}});

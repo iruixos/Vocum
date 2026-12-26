@@ -77,16 +77,20 @@ void testOptions() {
         ok &= !parseVoice(o).has_value();
     }
     expect(ok, "incomplete, out-of-range or mistyped voice settings rejected");
-    const ProcessingSettings initial{{}, 85, false, false, false};
+    const ProcessingSettings initial{{}, 85, Model::Temporal, false, false};
     const auto changed = updatedSettings(initial, {{"strength", 0}, {"voice", voiceOptions(automatic)},
                                                     {"model", "classic"}, {"echo", true}, {"monitorRaw", true}});
-    expect(changed == ProcessingSettings{automatic, 0, true, true, true},
+    expect(changed == ProcessingSettings{automatic, 0, Model::Classic, true, true},
            "one live control snapshot includes the model, voice, strength, echo and headphone source");
+    const auto cadence = updatedSettings(changed, {{"model", "cadence"}});
+    expect(cadence == ProcessingSettings{automatic, 0, Model::Cadence, true, true} &&
+           updatedSettings(cadence, {{"model", "temporal"}}).model == Model::Temporal,
+           "Cadence and Temporal can be selected without changing other controls");
     expect(updatedSettings(changed, {{"strength", 101}, {"voice", QJsonObject{}}, {"echo", 1},
                                      {"model", "bad"}, {"monitorRaw", "false"}}) == changed,
            "malformed live controls preserve active values");
     expect(updatedSettings(changed, {{"strength", 100}, {"monitorRaw", false}}) ==
-           ProcessingSettings{automatic, 100, true, true, false}, "unrelated controls survive partial edits");
+           ProcessingSettings{automatic, 100, Model::Classic, true, false}, "unrelated controls survive partial edits");
 }
 
 void testManual() {

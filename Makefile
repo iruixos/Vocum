@@ -17,7 +17,8 @@ gui_resources = $(BUILD)/qrc_vocum.cpp
 gui_sources += ui/wayland_icons.cpp ui/instruments.cpp
 gui_moc = $(BUILD)/moc_loginportal.cpp
 engine_libs = Qt6Core libpipewire-0.3 gstreamer-fft-1.0
-filter_sources = engine/denoiser.cpp engine/spectrum.cpp engine/temporal.cpp
+cadence_sources = engine/cadence.cpp engine/cadence_model.cpp
+filter_sources = engine/denoiser.cpp engine/spectrum.cpp engine/temporal.cpp $(cadence_sources)
 voice_sources = engine/activity.cpp engine/activity_model.cpp engine/voice.cpp
 echo_sources = engine/echo.cpp engine/echo_evidence.cpp engine/echo_model.cpp
 engine_sources = service/main.cpp audio/routing.cpp $(echo_sources) $(filter_sources) $(voice_sources)
@@ -111,7 +112,11 @@ $(BUILD)/test-panel.o: tests/panel.cpp Makefile | $(BUILD)
 $(BUILD)/vocum: $(BUILD)/ui/main.o $(gui_common)
 	$(compile) $^ $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(gui_libs)) -lKF6DBusAddons -o "$@"
 
-$(BUILD)/vocum-engine: Makefile PKGBUILD $(engine_sources) engine/temporal.f32 audio/routing.hpp $(wildcard engine/*.hpp) $(voice_headers) | $(BUILD)
+$(BUILD)/cadence-verified: engine/quality48.safetensors engine/cadence.sha256 | $(BUILD)
+	sha256sum -c engine/cadence.sha256
+	touch "$@"
+
+$(BUILD)/vocum-engine: Makefile PKGBUILD $(engine_sources) engine/temporal.f32 $(BUILD)/cadence-verified audio/routing.hpp $(wildcard engine/*.hpp) $(voice_headers) | $(BUILD)
 	$(compile) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' $(shell $(PKG_CONFIG) --cflags $(engine_libs)) $(engine_sources) $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(engine_libs)) -ldl -pthread -o "$@"
 
 install: all install-docs
@@ -128,7 +133,7 @@ install-docs:
 	install -Dm644 PROVENANCE.md "$(DESTDIR)$(PREFIX)/share/doc/vocum/PROVENANCE.md"
 	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/licenses/vocum" LICENSE THIRD-PARTY.md COPYING.LGPL-3.0 COPYING.GPL-3.0 resources/*-COPYING ui/ext-background-effect-v1.xml
 	ln -sf ../../licenses/vocum/LICENSE ../../licenses/vocum/THIRD-PARTY.md "$(DESTDIR)$(PREFIX)/share/doc/vocum/"
-	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum/engine" engine/MODEL.md engine/TEMPORAL.md engine/VOICE.md
+	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/doc/vocum/engine" engine/MODEL.md engine/TEMPORAL.md engine/CADENCE.md engine/VOICE.md
 
 # Reference runners never ship with the live microphone engine.
 reference_libs = $(shell $(PKG_CONFIG) --cflags --libs gstreamer-fft-1.0)
@@ -140,9 +145,16 @@ $(BUILD)/classic-reference: engine/training/reference.cpp engine/spectrum.cpp $(
 $(BUILD)/temporal-reference: $(temporal_sources) $(model_inputs) | $(BUILD)
 	$(compile) $(temporal_sources) $(reference_libs) -o "$@"
 
-$(BUILD)/temporal-cuda: $(temporal_sources) $(model_inputs) engine/denoiser.cpp | $(BUILD)
-	$(compile) -DVOCUM_EVAL_CUDA $(temporal_sources) engine/denoiser.cpp $(reference_libs) -ldl -o "$@"
+$(BUILD)/cadence-reference: engine/training/cadence_reference.cpp $(cadence_sources) engine/spectrum.cpp engine/temporal.cpp $(model_inputs) $(BUILD)/cadence-verified | $(BUILD)
+	$(compile) $(filter %.cpp,$^) $(reference_libs) -o "$@"
 
+$(BUILD)/upstream-reference: engine/training/cadence_reference.cpp $(cadence_sources) $(wildcard engine/*.hpp) $(BUILD)/cadence-verified | $(BUILD)
+	$(compile) -DVOCUM_CADENCE_REFERENCE $(filter %.cpp,$^) $(reference_libs) -o "$@"
+
+$(BUILD)/temporal-cuda: $(temporal_sources) $(model_inputs) engine/denoiser.cpp $(cadence_sources) $(BUILD)/cadence-verified | $(BUILD)
+	$(compile) -DVOCUM_EVAL_CUDA $(filter %.cpp,$^) $(reference_libs) -ldl -o "$@"
+
+$(BUILD)/activity-inputs $(BUILD)/call-reference: $(BUILD)/cadence-verified
 $(BUILD)/activity-inputs: engine/training/activity_inputs.cpp $(filter_sources) engine/activity.cpp $(model_inputs) | $(BUILD)
 	$(compile) $(filter %.cpp,$^) $(reference_libs) -ldl -o "$@"
 
@@ -152,6 +164,9 @@ $(BUILD)/echo-inputs: engine/training/echo_inputs.cpp $(echo_sources) $(model_in
 $(BUILD)/call-reference: engine/training/call_reference.cpp $(filter_sources) $(echo_sources) $(voice_sources) $(model_inputs) | $(BUILD)
 	$(compile) $(filter %.cpp,$^) $(reference_libs) -ldl -o "$@"
 
+$(BUILD)/test-models: tests/models.cpp $(filter_sources) $(model_inputs) $(BUILD)/cadence-verified | $(BUILD)
+	$(compile) $(filter %.cpp,$^) $(reference_libs) -ldl -o "$@"
+
 $(BUILD)/test-echo: tests/echo.cpp $(echo_sources) engine/spectrum.cpp $(wildcard engine/*.hpp) | $(BUILD)
 	$(compile) $(filter %.cpp,$^) $(reference_libs) -o "$@"
 
@@ -159,10 +174,12 @@ $(BUILD)/test-voice: tests/voice.cpp $(voice_sources) engine/spectrum.cpp $(voic
 	$(compile) $(filter %.cpp,$^) $(reference_libs) $(shell $(PKG_CONFIG) --cflags --libs Qt6Core) -o "$@"
 
 .PHONY: test
-test: $(BUILD)/test-echo $(BUILD)/test-voice $(BUILD)/test-playout $(BUILD)/temporal-reference $(BUILD)/classic-reference $(BUILD)/test-panel $(BUILD)/vocum-engine
+test: $(BUILD)/test-models $(BUILD)/cadence-reference $(BUILD)/upstream-reference $(BUILD)/call-reference $(BUILD)/test-echo $(BUILD)/test-voice $(BUILD)/test-playout $(BUILD)/temporal-reference $(BUILD)/classic-reference $(BUILD)/test-panel $(BUILD)/vocum-engine
 	$(BUILD)/test-echo
 	$(BUILD)/test-voice
 	$(BUILD)/test-playout
+	CUDA_VISIBLE_DEVICES="" $(BUILD)/test-models
+	python3 -B tests/cadence.py $(BUILD)
 	python3 -B tests/gpus.py $(BUILD)/vocum-engine
 	python3 -B tests/panel.py $(BUILD)/test-panel
 	python3 -B engine/training/check_filter.py $(BUILD)/temporal-reference --classic $(BUILD)/classic-reference

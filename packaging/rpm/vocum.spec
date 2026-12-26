@@ -1,7 +1,7 @@
 Name:           vocum
-Version:        1.3.0beta9
+Version:        1.3.0beta10
 Release:        1%{?dist}
-Summary:        Native CUDA microphone noise suppression for PipeWire
+Summary:        Local CPU and CUDA microphone noise suppression for PipeWire
 License:        MIT
 URL:            https://vocum.app/
 Source0:        %{name}-%{version}.tar.gz
@@ -25,10 +25,10 @@ Requires:       pipewire
 Requires:       wireplumber
 
 %description
-Vocum filters microphone noise on an NVIDIA GPU and publishes the result as a
+Vocum filters microphone noise locally and publishes the result as a
 PipeWire microphone. Choose Orbit or Dock, customise the theme and monitor
-filtered audio through headphones. Vocum can start at login. Filtering uses
-the CUDA driver provided by the host's NVIDIA installation.
+filtered audio through headphones. Vocum can start at login. Cadence runs on the CPU.
+Temporal and Classic require the NVIDIA CUDA driver.
 
 %prep
 %autosetup

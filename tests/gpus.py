@@ -19,6 +19,15 @@ def check(engine, directory):
             assert result.returncode == 0, row
             return row["gpus"]
 
+    # No simulated card can initialize. Only Cadence in Automatic can start.
+    cpu = subprocess.run([engine, "--check-cadence"], env=dict(PATH=os.defpath, HOME=directory,
+                         LD_LIBRARY_PATH=directory), capture_output=True, timeout=30, check=True)
+    report = json.loads(cpu.stdout)
+    assert report["processor"] == "cpu" and report["gpu"] == "" and report["model"] == "cadence"
+    assert report["algorithmic_delay_ms"] == report["block_ms"] == 10
+    assert report["test_noise_reduction_db"] > 15
+    run("--check-cadence", "--gpu", "unknown", error="unavailable")
+    print("PASS Cadence CPU path, pinned-device error, noise suppression and latency", report)
     cards = run("--list-gpus")
     assert len(cards) == 2 and cards[0]["name"] == cards[1]["name"]
     assert cards[0]["bus"] != cards[1]["bus"] and cards[0]["id"] != cards[1]["id"]

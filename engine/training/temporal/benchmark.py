@@ -189,10 +189,16 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--render", action="store_true")
+    parser.add_argument("--cadence", action="store_true", help="also measure Cadence at 85%% and 100%%")
     args = parser.parse_args()
     runners = [
         ("classic", args.build / "classic-reference", 0.85),
         ("temporal", args.build / "temporal-reference", 0.85),
         ("full", args.build / "temporal-reference", 1.0),
     ]
+    if args.cadence:
+        runners.extend([
+            ("cadence", args.build / "cadence-reference", 0.85),
+            ("cadence-full", args.build / "cadence-reference", 1.0),
+        ])
     measure(args.root, runners, args.out, args.render)

@@ -213,7 +213,7 @@ struct MonitorUpdate {
 };
 
 // All server events, including stream process events, run on this loop. Audio
-// callbacks just copy buffers. CUDA inference runs independently on the caller.
+// callbacks just copy buffers. Model inference runs independently on the caller.
 class Connection {
 public:
     ~Connection() {
@@ -304,7 +304,11 @@ public:
         return result;
     }
 
-    void connect_audio(const std::string& id, bool listen_only) {
+    // A node latency request lets PipeWire negotiate the graph period.
+    // Never force a quantum or modify the server's persistent settings.
+    const char* latency = "480/48000";
+    void connect_audio(const std::string& id, bool listen_only, bool low_latency) {
+        if (low_latency) latency = "128/48000";
         if (source_exists)
             throw std::runtime_error("Vocum Microphone already exists. Stop the other Vocum session first.");
         auto matches = [&](const auto& item) { return item.second.device.id == id; };
@@ -320,7 +324,7 @@ public:
             PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Communication",
             PW_KEY_TARGET_OBJECT, serial.empty() ? id.c_str() : serial.c_str(),
             "node.dont-fallback", "true", "node.dont-move", "true", PW_KEY_NODE_DONT_RECONNECT, "true",
-            PW_KEY_NODE_GROUP, "vocum.processing", PW_KEY_NODE_LATENCY, "480/48000", nullptr);
+            PW_KEY_NODE_GROUP, "vocum.processing", PW_KEY_NODE_LATENCY, latency, nullptr);
         add_stream(capture, capture_hook, capture_events, "Vocum capture", capture_props, PW_DIRECTION_INPUT,
                    PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_DONT_RECONNECT);
         if (listen_only) return;
@@ -329,7 +333,7 @@ public:
             PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_CLASS, "Audio/Source",
             PW_KEY_NODE_VIRTUAL, "true", PW_KEY_OBJECT_LINGER, "false",
             PW_KEY_PRIORITY_SESSION, "-1", PW_KEY_NODE_GROUP, "vocum.processing",
-            PW_KEY_NODE_LATENCY, "480/48000", nullptr);
+            PW_KEY_NODE_LATENCY, latency, nullptr);
         add_stream(output.stream, output_hook, output_events, "Vocum Microphone", source_props, PW_DIRECTION_OUTPUT, 0);
     }
 
@@ -399,7 +403,7 @@ public:
             auto* props = pw_properties_new(
                 PW_KEY_NODE_NAME, "vocum.monitor", PW_KEY_MEDIA_NAME, "Vocum monitor",
                 PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Playback",
-                PW_KEY_MEDIA_CLASS, "Stream/Output/Audio", PW_KEY_NODE_LATENCY, "480/48000",
+                PW_KEY_MEDIA_CLASS, "Stream/Output/Audio", PW_KEY_NODE_LATENCY, latency,
                 PW_KEY_NODE_DONT_RECONNECT, "true", nullptr);
             monitor_wait_start = Clock::now();
             try {
@@ -449,7 +453,7 @@ public:
             PW_KEY_NODE_NAME, "vocum.echo-reference", PW_KEY_MEDIA_NAME, "Vocum echo reference",
             PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Capture",
             PW_KEY_STREAM_CAPTURE_SINK, "true", PW_KEY_NODE_PASSIVE, "true",
-            PW_KEY_NODE_LATENCY, "480/48000", nullptr);
+            PW_KEY_NODE_LATENCY, latency, nullptr);
         try {
             add_stream(reference, reference_hook, reference_events, "Vocum echo reference", props,
                        PW_DIRECTION_INPUT, PW_STREAM_FLAG_AUTOCONNECT);
@@ -674,13 +678,13 @@ std::vector<InputDevice> list_inputs() {
 
 int run_audio(const std::string& input_id, const ProcessBlock& process,
                const std::function<void()>& ready, const std::atomic_bool& stop, MonitorControl& monitor,
-               const std::atomic<ProcessingSettings>& settings, bool listen_only) {
+               const std::atomic<ProcessingSettings>& settings, bool listen_only, bool low_latency) {
     Connection session;
     session.open();
     std::unique_lock guard(session);
     session.sync();
     if (stop.load()) return 0;
-    session.connect_audio(input_id, listen_only);
+    session.connect_audio(input_id, listen_only, low_latency);
     auto deadline = Clock::now() + std::chrono::seconds(5);
     while (!session.initialized_audio()) {
         session.raise_error();

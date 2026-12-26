@@ -1,6 +1,7 @@
 """Cross-check the pre-release label, source manifest and model payload."""
 
 import hashlib
+import json
 import re
 import shutil
 import struct
@@ -99,6 +100,13 @@ class Beta(unittest.TestCase):
         self.assertEqual(len(files), len(set(files)))
         for path in (
             "engine/temporal.f32",
+            "engine/cadence.cpp",
+            "engine/cadence_model.cpp",
+            "engine/CADENCE.md",
+            "engine/quality48.safetensors",
+            "engine/cadence.sha256",
+            "resources/Accordance-COPYING",
+            "resources/GigaEdge-COPYING",
             "engine/temporal.cu",
             "engine/temporal_ptx.hpp",
             "engine/training/temporal/fit.py",
@@ -138,6 +146,9 @@ class Beta(unittest.TestCase):
             "ui/panel.cpp",
             "ui/preferences.cpp",
             "tests/graph.py",
+            "tests/models.cpp",
+            "tests/cadence.py",
+            "engine/training/cadence_reference.cpp",
             "tests/discovery.py",
             "tests/session_recovery.py",
             "tests/test_portable.py",
@@ -194,6 +205,11 @@ class Beta(unittest.TestCase):
             docs = root / "out/usr/share/doc/vocum"
             self.assertEqual(list(docs.glob("RELEASE_NOTES_*.md")), [docs / current])
             self.assertEqual((docs / current).read_bytes(), (SOURCE / current).read_bytes())
+            for name in ("CADENCE.md", "TEMPORAL.md", "VOICE.md", "MODEL.md"):
+                self.assertEqual((docs / "engine" / name).read_bytes(), (SOURCE / "engine" / name).read_bytes())
+            for credit in ("Accordance-COPYING", "GigaEdge-COPYING"):
+                notice = root / "out/usr/share/licenses/vocum" / credit
+                self.assertEqual(notice.read_bytes(), (SOURCE / "resources" / credit).read_bytes())
             if "beta" in VERSION:
                 banner = "resources/readme-header-beta.png"
                 self.assertEqual((docs / banner).read_bytes(), (SOURCE / banner).read_bytes())
@@ -211,6 +227,29 @@ class Beta(unittest.TestCase):
         self.assertTrue(
             all((word & 0x7F800000) != 0x7F800000 for (word,) in struct.iter_unpack("<I", data))
         )
+
+    def test_quality48_layout(self):
+        import numpy as np
+        name = "engine/quality48.safetensors"
+        data = (SOURCE / name).read_bytes()
+        digest = "ea1d31203b9a957b51f6e2bf203edfb6a78393dafa638bd344131d4771f65a15"
+        self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+        self.assertEqual((SOURCE / "engine/cadence.sha256").read_text().split(), [digest, name])
+        start = 8 + int.from_bytes(data[:8], "little")
+        self.assertEqual(start, 7536)
+        header = json.loads(data[8:start])
+        self.assertIn("MIT", header.pop("__metadata__")["license"])
+        self.assertEqual(len(header), 79)
+        self.assertEqual(list(header), sorted(header))
+        offset = 0
+        for key, entry in header.items():
+            self.assertEqual(entry["dtype"], "F32")
+            end = offset + 4 * int(np.prod(entry["shape"]))
+            self.assertEqual(entry["data_offsets"], [offset, end], key)
+            offset = end
+        self.assertEqual(offset, 2249684 * 4)
+        self.assertEqual(len(data), start + offset)
+        self.assertTrue(np.isfinite(np.frombuffer(data, "<f4", offset=start)).all())
 
     def test_reject_unverified_library_bundle(self):
         sys.path[:0] = [str(SOURCE / "packaging"), str(SOURCE / "packaging/appimage")]

@@ -50,7 +50,9 @@ inline ProcessingSettings updatedSettings(ProcessingSettings next, const QJsonOb
     if (value >= 0 && value <= 100) next.strength = value;
     if (const auto voice = parseVoice(command.value("voice").toObject())) next.voice = *voice;
     const auto model = command.value("model").toString();
-    if (model == "temporal" || model == "classic") next.classic = model == "classic";
+    if (model == "temporal") next.model = Model::Temporal;
+    else if (model == "classic") next.model = Model::Classic;
+    else if (model == "cadence") next.model = Model::Cadence;
     if (command.value("echo").isBool()) next.echo = command.value("echo").toBool();
     if (command.value("monitorRaw").isBool()) next.raw = command.value("monitorRaw").toBool();
     return next;

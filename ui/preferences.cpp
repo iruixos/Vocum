@@ -557,7 +557,9 @@ void SettingsDialog::buildThemes() {
 }
 
 void SettingsDialog::buildMicrophone() {
-    auto *column = page(Microphone, "Choose your input and processing GPU. Save to use them next time.");
+    auto *column = page(Microphone, {});
+    column->setContentsMargins(24, 16, 24, 12);
+    column->setSpacing(10);
     audioLock_ = label("Stop filtering in the main window to change your microphone.");
     column->addWidget(audioLock_);
     auto *source = card(column);
@@ -575,7 +577,10 @@ void SettingsDialog::buildMicrophone() {
         gpuHint_->setText("Looking for compatible NVIDIA GPUs…");
         scanGpus_();
     });
-    source->addWidget(label("Select the physical microphone you speak into."));
+    lowLatency_ = check("Request shorter PipeWire buffers", "lowLatency");
+    lowLatency_->setChecked(saved_.lowLatency);
+    source->addWidget(lowLatency_);
+    source->addWidget(label("Requests 128 frames at 48 kHz. Turn off if audio crackles."));
     auto *processing = card(column);
     processing->addWidget(label("NVIDIA processing GPU", "section"));
     gpuChoice_ = combo("NVIDIA processing GPU", "processingGpu");
@@ -598,7 +603,7 @@ void SettingsDialog::buildMicrophone() {
     auto *destination = card(column);
     destination->addWidget(label("Vocum Microphone", "section"));
     destination->addWidget(
-        label("Once filtering starts, select this virtual microphone in your call, game or recording app."));
+        label("Select this input in your calling or recording app after filtering starts."));
     auto *voice = action("Open Voice && Filter", "openVoice");
     destination->addWidget(voice, 0, Qt::AlignLeft);
     connect(voice, &QPushButton::clicked, this, [this] { select(Voice); });
@@ -613,6 +618,7 @@ void SettingsDialog::buildMicrophone() {
     });
 }
 
+bool SettingsDialog::lowLatency() const { return lowLatency_->isChecked(); }
 QString SettingsDialog::selectedGpu() const { return gpuChoice_->currentData().toString(); }
 
 void SettingsDialog::setGpus(const QJsonArray &devices) {
@@ -642,7 +648,7 @@ void SettingsDialog::setGpus(const QJsonArray &devices) {
     }
     gpuChoice_->setCurrentIndex(gpuChoice_->findData(preferred));
     if (!count && preferred.isEmpty())
-        gpuHint_->setText("No selectable GPU found. Check your NVIDIA driver. Raw listening still works.");
+        gpuHint_->setText("No selectable GPU found. Choose Cadence and Automatic to filter on the CPU.");
 }
 
 void SettingsDialog::buildVoice() {
@@ -712,6 +718,7 @@ void SettingsDialog::buildVoice() {
     model_ = combo("Noise filter", "settingsModel");
     model_->addItem("Temporal", "temporal");
     model_->addItem("Classic", "classic");
+    model_->addItem("Cadence", "cadence");
     modelRow->addWidget(model_);
     modelRow->addWidget(label("Suppression"));
     strength_ = slider("settingsStrength", "Noise suppression percentage", 0, 100);
@@ -720,6 +727,7 @@ void SettingsDialog::buildVoice() {
     modelRow->addWidget(percentage_ = label({}, "percentage"));
     percentage_->setMinimumWidth(48);
     percentage_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    filter->addWidget(modelHint_ = label({}, "modelHint"));
     auto *options = row(filter);
     echo_ = check("Cancel speaker echo", "settingsEcho");
     echo_->setToolTip("Use desktop playback to reduce speaker sound picked up by your microphone. Pauses while listening.");
@@ -966,8 +974,8 @@ void SettingsDialog::buildCompatibility() {
 
     auto *desktop = card(column);
     desktop->addWidget(label("Bundled AppImage · Linux x86-64", "section"));
-    desktop->addWidget(label("Use glibc 2.39+, OpenGL, PipeWire and WirePlumber. For filtering, use an NVIDIA "
-                             "driver and a CUDA GPU (compute capability 5.2+)."));
+    desktop->addWidget(label("Use glibc 2.39+, OpenGL, PipeWire and WirePlumber. Cadence runs on the CPU. "
+                             "Temporal and Classic require NVIDIA CUDA (compute capability 5.2+)."));
     auto *matrix = new QGridLayout;
     matrix->setHorizontalSpacing(20);
     matrix->setVerticalSpacing(7);
@@ -1004,8 +1012,8 @@ void SettingsDialog::buildCompatibility() {
 
 void SettingsDialog::buildAbout() {
     auto *column = page(About, {});
-    column->setContentsMargins(24, 16, 24, 12);
-    column->setSpacing(9);
+    column->setContentsMargins(24, 12, 24, 10);
+    column->setSpacing(7);
     column->addWidget(new Sample(Sample::AboutArt));
     auto *origin = card(column);
     auto *title = row(origin);
@@ -1086,19 +1094,21 @@ void SettingsDialog::syncSession(const Panel &panel, bool scanning, bool loginBu
     }
     input_->setEnabled(source.isEnabled());
     gpuChoice_->setEnabled(panel.refresh->isEnabled());
+    lowLatency_->setEnabled(panel.refresh->isEnabled());
+    model_->setEnabled(panel.model->isEnabled());
     refreshButton_->setEnabled(panel.refresh->isEnabled());
     refreshButton_->setText(scanning ? "Scanning…" : "Refresh");
     audioLock_->setVisible(!panel.refresh->isEnabled() || (!scanning && !source.count()));
     audioLock_->setText(scanning ? "Looking for microphones…"
                         : !source.count() ? "No microphones found. Connect a microphone and refresh."
-                                          : "Stop filtering or listening to change the microphone or GPU.");
+                                          : "Stop filtering or listening to change these settings.");
     for (auto *button : modes_->buttons())
         button->setEnabled(!scanning && !loginBusy);
     trayHint_->setText(trayAvailable ? "Click × to hide Vocum and keep filtering. Open it from the tray or choose "
                                        "Quit Vocum Beta there to stop and exit."
                                      : "No system tray is available. Closing exits Vocum. With a tray, × hides the "
                                        "window and keeps filtering until you choose Quit Vocum Beta.");
-    gpu_->setText("Linux x86-64 · Qt 6 · PipeWire · " + (gpu.isEmpty() ? "NVIDIA CUDA" : gpu));
+    gpu_->setText("Linux x86-64 · Qt 6 · PipeWire · " + (gpu.isEmpty() ? "CPU or NVIDIA CUDA" : gpu));
     describe();
 }
 
@@ -1109,9 +1119,12 @@ void SettingsDialog::describe() {
     loginFilter->setEnabled(modes_->button(int(LoginMode::Open))->isEnabled() && selected);
     loginFilter->setToolTip(selected ? loginFilter->accessibleDescription() : "Choose a microphone first.");
     percentage_->setText(QString::number(strength_->value()) + "%");
-    model_->setToolTip(model_->currentData() == "classic"
-                             ? "Classic uses the Vocum 1.2.4 model for comparison."
-                             : "Temporal uses recent audio to reduce keyboard clicks and fan noise.");
+    modelHint_->setText(model_->currentData() == "cadence"
+                        ? "Cadence targets fan noise, hum and typing. It can run on the CPU."
+                        : model_->currentData() == "classic"
+                        ? "Classic uses the original Vocum 1.2.4 filter on NVIDIA CUDA."
+                        : "Temporal targets typing during speech. It requires NVIDIA CUDA.");
+    model_->setToolTip(modelHint_->text());
     if (modes_->checkedId() == int(LoginMode::Filter)) {
         const QString source =
             input_->currentIndex() < 0 ? "Select a microphone before starting at login" : input_->currentText();
@@ -1126,8 +1139,10 @@ void SettingsDialog::preview() {
     preview_(look_);
     const auto &s = currentStyle();
     name_->setText(s.name);
-    credits_->setText(QString("Speaker echo cancellation builds on work by "
-                              "<a style='color:%1' href='https://github.com/Zazen9/'>Zazen9</a>.<br>"
+    credits_->setText(QString("Cadence uses <a style='color:%1' href='https://github.com/salute-developers/giga-edge-enhance'>GigaEdge Enhance</a> "
+                              "and code from <a style='color:%1' href='https://github.com/Zazen9/accordance'>Accordance</a> by "
+                              "<a style='color:%1' href='https://github.com/Zazen9/'>Zazen9</a>, "
+                              "also credited for echo cancellation.<br>"
                               "The Developer uses Axi design by "
                               "<a style='color:%1' href='https://github.com/darkharasho/'>darkharasho</a>.")
                           .arg(s.hotInk.name()));
@@ -1168,9 +1183,12 @@ void SettingsDialog::reset() {
     layouts_->button(0)->setChecked(true);
     meters_->setCurrentIndex(0);
     if (gpuChoice_->isEnabled()) gpuChoice_->setCurrentIndex(0);
+    if (lowLatency_->isEnabled()) lowLatency_->setChecked(false);
     reduced_->setChecked(false);
     close_->setChecked(false);
-    setAudio({});
+    AudioSettings defaults;
+    if (!model_->isEnabled()) defaults.model = model_->currentData().toString();
+    setAudio(defaults);
     audioChanged();
     if (modes_->button(0)->isEnabled()) modes_->button(0)->setChecked(true);
     if (automatic_->isEnabled()) {
@@ -1189,6 +1207,7 @@ Preferences SettingsDialog::choices() const {
     value.closeToTray = close_->isChecked();
     if (input_->currentIndex() >= 0) value.input = selectedInput();
     value.gpu = selectedGpu();
+    value.lowLatency = lowLatency();
     value.audio = audio();
     if (modes_->checkedButton()->isEnabled()) value.login = LoginMode(modes_->checkedId());
     value.updates = {automatic_->isChecked(), previews_->isChecked(), interval_->currentData().toInt()};

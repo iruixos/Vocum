@@ -2,18 +2,21 @@
 <component type="desktop-application">
   <id>com.iruixos.Vocum</id>
   <name>Vocum Beta</name>
-  <summary>Filter microphone noise locally with an NVIDIA GPU</summary>
+  <summary>Filter microphone noise locally on the CPU or an NVIDIA GPU</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <developer id="com.iruixos"><name>iruixos</name></developer>
   <description>
-    <p>Vocum uses a local speech model and CUDA to reduce background noise. Select a physical microphone and send the filtered audio to your calling, streaming or recording app through the Vocum Microphone PipeWire source.</p>
+    <p>Choose Cadence for local CPU filtering or use NVIDIA CUDA with Temporal and Classic. Select a physical microphone and send the filtered audio to your calling, streaming or recording app through the Vocum Microphone PipeWire source.</p>
     <p>Adjust the suppression strength, monitor your voice through headphones, and choose whether filtering starts when you log in.</p>
   </description>
   <launchable type="desktop-id">com.iruixos.Vocum.desktop</launchable>
   <url type="homepage">https://vocum.app/</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.3.0beta10" type="development" date="2026-12-26">
+      <description><p>Cadence combines GigaEdge Enhance and Temporal for local noise filtering. Use it on the CPU or with NVIDIA acceleration.</p></description>
+    </release>
     <release version="1.3.0beta9" type="development" date="2026-12-24">
       <description><p>Keep fully muted audio silent and use less CPU for speaker echo cancellation. AppImage updates leave filtering off when switching between beta and stable microphone profiles.</p></description>
     </release>

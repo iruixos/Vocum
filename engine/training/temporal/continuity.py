@@ -12,7 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from evaluate import filter_audio, fixture
 
 
-def run(root, out, build):
+def run(root, out, build, cadence=False):
+    models = [("classic", 0.85), ("temporal", 0.85), ("temporal", 1.0)]
+    if cadence:
+        models.extend([("cadence", 0.85), ("cadence", 1.0)])
     rng = np.random.default_rng(90839)
     keys = read_keys(root / "keyboard.zip")
     rows = []
@@ -34,7 +37,7 @@ def run(root, out, build):
             ("clean_return", second, z),
         ]
         signal = np.concatenate([c + n for _, c, n in scenarios])
-        for name, strength in [("classic", 0.85), ("temporal", 0.85), ("temporal", 1.0)]:
+        for name, strength in models:
             y = (
                 filter_audio(build / (name + "-reference"), signal * 0.035, strength).reshape(-1, N)
                 / 0.035
@@ -60,7 +63,7 @@ def run(root, out, build):
         writer.writerows(rows)
     for scene, _, _ in scenarios:
         print(scene, end=" ")
-        for name, strength in [("classic", 0.85), ("temporal", 0.85), ("temporal", 1.0)]:
+        for name, strength in models:
             values = [r[-1] for r in rows if r[1:4] == [name, strength, scene]]
             print(f"{name} {strength} {np.mean(values):.2f} min {np.min(values):.2f}", end="  ")
         print()
@@ -71,5 +74,6 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--build", type=Path, default=Path("build"))
+    parser.add_argument("--cadence", action="store_true", help="also measure Cadence at 85%% and 100%%")
     args = parser.parse_args()
-    run(args.root, args.out, args.build)
+    run(args.root, args.out, args.build, args.cadence)

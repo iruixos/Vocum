@@ -1,4 +1,5 @@
 #include "denoiser.hpp"
+#include "cadence.hpp"
 #include "spectrum.hpp"
 #include "network.hpp"
 #include "kernel.hpp"
@@ -118,9 +119,8 @@ public:
 
 std::vector<Gpu> listGpus() { return Driver{}.devices(); }
 
-struct Denoiser::Impl {
-    Model model;
-    explicit Impl(Model choice) : model(choice) {}
+namespace {
+struct Cuda {
     Driver driver;
     Handle encode = nullptr, project = nullptr, step = nullptr, decode = nullptr;
     DevicePtr params = 0, memory = 0;
@@ -129,19 +129,18 @@ struct Denoiser::Impl {
     Handle context = nullptr;
     Handle kernel = nullptr;
     DevicePtr input = 0, output = 0;
-    Spectrum spectrum;
     Gains masks{};
     std::string deviceName;
     std::vector<std::string> models;
     int activeIndex = -1;
 
-    ~Impl() {
+    ~Cuda() {
         // We own this context. Destroying it releases its module and both device
         // buffers, including if startup failed after a partial allocation.
         if (context) driver.destroy(context);
     }
 
-    void initialize(bool switchable, const std::string& gpuId) {
+    void initialize(Model model, bool switchable, const std::string& gpuId) {
         const auto cards = driver.devices();
         for (const auto& card : cards) models.push_back(card.name);
         if (!gpuId.empty() && std::count_if(cards.begin(), cards.end(),
@@ -164,7 +163,7 @@ struct Denoiser::Impl {
             break;
         }
         if (!context) throw std::runtime_error("No available NVIDIA CUDA GPU with compute capability 5.2 or newer.");
-        // Both networks share this context and the overlap-add buffer. Load
+        // The two CUDA networks share this context. Load
         // and verify the kernels before the graph starts, never on a switch.
         if (switchable || model == Model::Temporal) initializeTemporal();
         if (!switchable && model == Model::Temporal) return;
@@ -243,30 +242,99 @@ struct Denoiser::Impl {
     }
 };
 
-Denoiser::Denoiser(Model model, bool switchable, const std::string& gpuId) : impl(std::make_unique<Impl>(model)) {
-    impl->initialize(switchable, gpuId);
 }
+
+struct Denoiser::Impl {
+    Model model;
+    Spectrum spectrum;
+    Gains masks{};
+    std::unique_ptr<Cuda> gpu;
+    std::unique_ptr<cadence::Cadence> cadence;
+    std::unique_ptr<temporal::Memory> cpu;
+    bool primed, audible;
+
+    Impl(Model choice, bool switchable, const std::string& gpuId)
+        : model(choice), primed(choice == Model::Cadence), audible(primed) {
+        if (switchable || choice == Model::Cadence) cadence = std::make_unique<cadence::Cadence>();
+        try {
+            gpu = std::make_unique<Cuda>();
+            gpu->initialize(choice == Model::Cadence ? Model::Temporal : choice, switchable, gpuId);
+        } catch (const std::runtime_error&) {
+            // Only Cadence with Automatic GPU selection supports CPU inference.
+            // Never redirect a pinned device or silently replace a CUDA filter.
+            if (choice != Model::Cadence || !gpuId.empty()) throw;
+            gpu.reset();
+            cpu = std::make_unique<temporal::Memory>();
+        }
+    }
+
+    void analyze(const float* input) {
+        if (model == Model::Classic) {
+            spectrum.analyze(input);
+            gpu->infer(spectrum.observations);
+        } else if (gpu) {
+            spectrum.analyze(input, &gpu->data);
+            gpu->inferTemporal();
+        } else {
+            temporal::Input features;
+            spectrum.analyze(input, &features);
+            std::copy(features.begin(), features.end(), cpu->input);
+            temporal::reference(*cpu);
+            for (int k = 0; k < bins; ++k) masks[k] = cpu->output[temporal::band(k)];
+        }
+        if (gpu) masks = gpu->masks;
+    }
+
+    void process(const float* input, float* output, float strength, const Gains* echo) {
+        analyze(input);
+        // Keep the short overlap current for live switches. All three paths
+        // return the same previous block. Never blend in an undelayed dry mic.
+        if (gpu) spectrum.reconstruct(masks, strength, output, echo, model != Model::Classic);
+        const bool active = model == Model::Cadence;
+        if (!active && !audible) {
+            primed = false;
+            return;
+        }
+        if (!primed) cadence->reset();
+        std::array<float,hop> enhanced;
+        cadence->process(input, enhanced.data(), strength, &masks, echo);
+        if (active && audible) {
+            std::copy(enhanced.begin(), enhanced.end(), output);
+        } else if (primed) {
+            for (int i = 0; i < hop; ++i) {
+                const float t = float(i) / (hop - 1);
+                output[i] += (active ? t : 1.f - t) * (enhanced[i] - output[i]);
+            }
+        }
+        audible = active && primed;
+        primed = active;
+    }
+};
+
+Denoiser::Denoiser(Model model, bool switchable, const std::string& gpuId)
+    : impl(std::make_unique<Impl>(model, switchable, gpuId)) {}
 Denoiser::~Denoiser() = default;
-std::string Denoiser::gpuName() const { return impl->deviceName; }
-const std::vector<std::string>& Denoiser::gpuModels() const { return impl->models; }
-int Denoiser::gpuIndex() const { return impl->activeIndex; }
+std::string Denoiser::gpuName() const { return impl->gpu ? impl->gpu->deviceName : std::string{}; }
+const std::vector<std::string>& Denoiser::gpuModels() const {
+    static const std::vector<std::string> empty;
+    return impl->gpu ? impl->gpu->models : empty;
+}
+int Denoiser::gpuIndex() const { return impl->gpu ? impl->gpu->activeIndex : -1; }
 void Denoiser::setModel(Model model) {
     if (impl->model == model) return;
-    if (!impl->memory || !impl->kernel) throw std::logic_error("This denoiser was built for one model.");
-    if (model == Model::Temporal) {
+    auto& gpu = impl->gpu;
+    if (!gpu || !gpu->memory || !gpu->kernel) throw std::logic_error("This denoiser was built for one model.");
+    // Temporal and Cadence share the same uninterrupted Temporal history.
+    if (impl->model == Model::Classic) {
         static constexpr temporal::Memory empty{};
-        impl->driver.check(impl->driver.upload(impl->memory, &empty, sizeof(empty)), "Resetting Temporal state");
+        gpu->driver.check(gpu->driver.upload(gpu->memory, &empty, sizeof(empty)), "Resetting Temporal state");
     }
-    impl->spectrum.resetModelHistory();
+    if (model == Model::Classic || impl->model == Model::Classic) impl->spectrum.resetModelHistory();
     impl->model = model;
 }
 VoiceFrame Denoiser::frame() const { return impl->spectrum.view(impl->masks); }
 void Denoiser::process(const float* input, float* output, float strength, const Gains* echo) {
-    bool recurrent = impl->model == Model::Temporal;
-    impl->spectrum.analyze(input, recurrent ? &impl->data : nullptr);
-    if (recurrent) impl->inferTemporal();
-    else impl->infer(impl->spectrum.observations);
-    impl->spectrum.reconstruct(impl->masks, std::clamp(strength, 0.f, 1.f), output, echo, recurrent);
+    impl->process(input, output, std::clamp(strength, 0.f, 1.f), echo);
 }
 
 }

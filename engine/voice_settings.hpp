@@ -2,6 +2,7 @@
 #include <cstdint>
 
 namespace vocum {
+enum class Model : std::uint8_t { Temporal, Classic, Cadence };
 enum class Sensitivity : std::uint8_t { Open, Automatic, Manual };
 
 struct VoiceSettings {
@@ -24,7 +25,7 @@ struct VoiceSettings {
 struct alignas(8) ProcessingSettings {
     VoiceSettings voice;
     std::uint8_t strength;
-    bool classic : 1;
+    Model model : 2;
     bool echo : 1;
     bool raw : 1;
     bool operator==(const ProcessingSettings&) const = default;

@@ -32,6 +32,7 @@ struct Preferences {
     Appearance look;
     QString input;
     QString gpu;
+    bool lowLatency = false;
     AudioSettings audio;
     bool closeToTray = false;
     LoginMode login = LoginMode::Off;
@@ -51,6 +52,7 @@ class SettingsDialog final : public AeroDialog {
     void syncListen(bool listening, bool available, bool canSwitch, bool raw, const QString &message);
     QString selectedInput() const;
     QString selectedGpu() const;
+    bool lowLatency() const;
     void setGpus(const QJsonArray &devices);
     void setVoiceLevels(const QJsonObject &levels);
     Preferences choices() const;
@@ -89,12 +91,12 @@ class SettingsDialog final : public AeroDialog {
     QStackedWidget *stack_;
     QLabel *name_, *device_, *audioLock_, *trayHint_, *gpu_, *percentage_, *logo_;
     QComboBox *meters_, *input_, *gpuChoice_, *model_, *interval_, *listenSource_;
-    QLabel *gpuHint_, *credits_, *boostWarning_;
+    QLabel *modelHint_, *gpuHint_, *credits_, *boostWarning_;
     bool gpuScanStarted_ = false;
     QCheckBox *reduced_, *echo_, *close_, *automatic_, *previews_;
     QSlider *strength_;
     QComboBox *sensitivity_;
-    QCheckBox *autoGain_, *lowCut_;
+    QCheckBox *autoGain_, *lowCut_, *lowLatency_;
     QSlider *threshold_, *target_, *volume_;
     QLabel *sensitivityHint_, *opening_, *targetLevel_, *voiceStatus_, *voiceWarning_;
     QLabel *listenHint_, *outputLevel_;

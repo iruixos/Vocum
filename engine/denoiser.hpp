@@ -1,6 +1,7 @@
 #pragma once
 
 #include "spectrum.hpp"
+#include "voice_settings.hpp"
 #include <memory>
 #include <string>
 #include <vector>
@@ -9,7 +10,7 @@ namespace vocum {
 
 // Construct, use, and destroy on the same worker thread. Each hop contains
 // 480 mono floating-point samples at 48 kHz. The overlap adds one hop of delay.
-enum class Model { Temporal, Classic };
+
 
 struct Gpu {
     std::string id, name, bus;

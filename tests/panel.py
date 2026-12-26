@@ -51,7 +51,7 @@ if mode == 'error':
     sys.exit(1)
 if mode == 'crash':
     sys.exit(17)
-print(json.dumps(dict(event='ready',gpu='NVIDIA GeForce RTX 5080')))
+print(json.dumps(dict(event='ready',gpu='' if mode=='cpu' else 'NVIDIA GeForce RTX 5080',cpuOnly=mode=='cpu')))
 print(json.dumps(dict(event='levels',input=.38,output=.21,playback='--echo' in sys.argv)))
 for request in sys.stdin:
     obj=json.loads(request)
@@ -302,6 +302,17 @@ def main():
         assert all(b"--listen-only" in calls[n] for n in (0,4)) and b"--listen-only" not in calls[2]
         changes = [json.loads(s) for s in (root / "commands").read_bytes()[offset:].splitlines()]
         assert [item["monitorRaw"] for item in changes if "monitorRaw" in item] == [True, False], changes
+        beta.write_text("[General]\n")
+        for mode,scenario in (("", "--cadence"), ("cpu", "--cadence-cpu")):
+            (root / "behavior").write_text(mode)
+            before = (root / "invocations").read_bytes()
+            offset = len((root / "commands").read_bytes())
+            subprocess.run([image, scenario], env=env, check=True, timeout=30)
+            calls = (root / "invocations").read_bytes()[len(before):].splitlines()
+            assert calls == [b"--input sample --strength 85 --model cadence --low-latency"], calls
+            events = [json.loads(s) for s in (root / "commands").read_bytes()[offset:].splitlines()]
+            assert [x["model"] for x in events if "model" in x] == ([] if mode else ["temporal","cadence"]), events
+        print("PASS Cadence GPU and CPU sessions, live model rollback and opt-in buffer request")
         assert all(p.read_text() == text for p, text in old.items())
         if args.screenshots:
             args.screenshots.mkdir(exist_ok=True, parents=True)

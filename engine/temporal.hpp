@@ -13,6 +13,6 @@ constexpr int band(int bin) {
 }
 
 const float* weights();
-// For startup verification and the offline reference runner only.
+// Also supplies the Temporal estimate for Cadence on CPU-only systems.
 void reference(Memory& m);
 }

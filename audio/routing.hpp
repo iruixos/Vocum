@@ -39,6 +39,6 @@ int run_audio(const std::string& input_id,
                const ProcessBlock& process,
                const std::function<void()>& ready,
                const std::atomic_bool& stop, MonitorControl& monitor,
-               const std::atomic<ProcessingSettings>& settings, bool listen_only);
+               const std::atomic<ProcessingSettings>& settings, bool listen_only, bool low_latency);
 
 }

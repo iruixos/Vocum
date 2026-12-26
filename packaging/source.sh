@@ -7,7 +7,7 @@ version=$(sed -n 's/^pkgver=//p' PKGBUILD)
 files=(
     .gitattributes .gitignore COPYING.GPL-3.0 COPYING.LGPL-3.0 LICENSE Makefile PKGBUILD
     PROVENANCE.md README.md "RELEASE_NOTES_${version}.md" THIRD-PARTY.md UPDATES.md build.sh sign_updates.py
-    audio/*.{cpp,hpp} engine/MODEL.md engine/TEMPORAL.md engine/VOICE.md engine/temporal.f32 engine/temporal.sha256 engine/*.{cpp,cu,hpp} engine/training/*.{cpp,py,sh}
+    audio/*.{cpp,hpp} engine/CADENCE.md engine/quality48.safetensors engine/cadence.sha256 engine/MODEL.md engine/TEMPORAL.md engine/VOICE.md engine/temporal.f32 engine/temporal.sha256 engine/*.{cpp,cu,hpp} engine/training/*.{cpp,py,sh}
     engine/training/temporal/*.{py,sha256} engine/training/speaker/*.py
     packaging/KissFFT-COPYING packaging/source.sh packaging/{portable,vocum_build}.py
     packaging/appimage/{AppRun,vocum-engine,*.py,source-files.tsv}

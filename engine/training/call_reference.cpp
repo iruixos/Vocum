@@ -14,7 +14,8 @@ int main(int argc, char** argv) {
     using namespace vocum;
     if (argc < 3 || argc > 4) return 2;
     const bool classic = std::string_view(argv[1]) == "classic";
-    if (!classic && std::string_view(argv[1]) != "temporal") return 2;
+    const bool cadence = std::string_view(argv[1]) == "cadence";
+    if (!cadence && !classic && std::string_view(argv[1]) != "temporal") return 2;
     const std::string_view strength(argv[2]);
     const char* end = strength.data() + strength.size();
     int percent = 0;
@@ -25,7 +26,7 @@ int main(int argc, char** argv) {
         if (std::string_view(argv[3]) != "echo") return 2;
         echo.emplace();
     }
-    Denoiser denoiser(classic ? Model::Classic : Model::Temporal);
+    Denoiser denoiser(cadence ? Model::Cadence : classic ? Model::Classic : Model::Temporal);
     std::array<float, hop> input{}, playback{}, clean{}, base{};
     constexpr std::array<VoiceSettings, 3> modes{
         {{Sensitivity::Automatic}, {Sensitivity::Open, true}, {Sensitivity::Automatic, true}}};

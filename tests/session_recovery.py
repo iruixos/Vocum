@@ -96,7 +96,7 @@ def live_controls(engine, run, command, wait):
     proc = launch()
     original = graph()["vocum.microphone"]
     v = dict(sensitivity="open", threshold=-48, lowCut=False, autoGain=False, target=-22)
-    for db, model in ((24, "classic"), (-24, "temporal"), (-6, "classic"), (0, "temporal")):
+    for db, model in ((24, "classic"), (-24, "temporal"), (6, "cadence"), (-6, "classic"), (0, "cadence"), (0, "temporal")):
         change(voice=dict(v, volumeDb=db), model=model)
         levels(model=model, volumeDb=db)
         # Discard the peak window spanning the live change and the gain ramp.
@@ -127,7 +127,7 @@ def live_controls(engine, run, command, wait):
         change(echo=False)
         wait(lambda: "vocum.echo-reference" not in graph(), "Live echo did not stop")
         assert graph()["vocum.microphone"] == original
-    print("PASS live volume +24/-24/-6/0 dB, both models, echo and Listen on one virtual mic.",
+    print("PASS live volume +24/-24/+6/-6/0 dB, all three models, echo and Listen on one virtual mic.",
           "Underruns", stop(), flush=True)
 
 

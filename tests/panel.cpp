@@ -85,6 +85,9 @@ void testLinks(QWidget *panel) {
         auto *credits = get<QLabel>(panel, "projectCredits");
         check(credits->openExternalLinks() && credits->textInteractionFlags().testFlag(Qt::LinksAccessibleByKeyboard),
               "accessible GitHub links");
+        check(credits->text().contains("https://github.com/Zazen9/accordance") &&
+                  credits->text().contains("https://github.com/salute-developers/giga-edge-enhance"),
+              "Cadence model and port credits");
         credits->setFocus();
         for (const auto &profile : {"Zazen9", "darkharasho"}) {
             const QString url = QString("https://github.com/%1/").arg(profile);
@@ -1363,6 +1366,59 @@ int main(int argc, char **argv) {
             check(monitor->isEnabled() && model->isEnabled(), "same filtering session");
             QFile opened(QDir::homePath() + "/opened");
             check(opened.open(QFile::WriteOnly), "activation marker");
+            return;
+        }
+        if (scenario == "--cadence" || scenario == "--cadence-cpu") {
+            const bool cpu = scenario == "--cadence-cpu";
+            check(model->count() == 3 && model->findText("Cadence") == model->findData("cadence"),
+                  "three filters and stable Cadence identity");
+            if (!cpu) {
+                auto *d = settings(window);
+                press(d, "navVoice");
+                auto *choice = get<QComboBox>(d, "settingsModel");
+                choice->setCurrentIndex(choice->findData("cadence"));
+                check(model->currentData() == "cadence" && get<QLabel>(d, "modelHint")->text().contains("CPU"),
+                      "Cadence draft and processor hint");
+                grab(d, "settings-cadence");
+                press(d, "navMicrophone");
+                check(!get<QCheckBox>(d, "lowLatency")->isChecked(), "standard buffering by default");
+                press(d, "lowLatency");
+                check(QTest::qWaitFor([&] { return get<QComboBox>(d, "processingGpu")->count() == 3; }),
+                      "GPU scan completed on microphone page");
+                grab(d, "settings-latency");
+                press(d, "cancelSettings");
+                check(model->currentData() == "temporal" && !QSettings().contains("lowLatency"), "cancel draft");
+                d = settings(window);
+                press(d, "navMicrophone");
+                press(d, "lowLatency");
+                press(d, "navVoice");
+                get<QComboBox>(d, "settingsModel")->setCurrentIndex(model->findData("cadence"));
+                press(d, "saveSettings");
+            }
+            check(QSettings().value("lowLatency").toBool() && QSettings().value("model") == "cadence" &&
+                  model->currentData() == "cadence", "saved Cadence and low latency");
+            start->click();
+            check(QTest::qWaitFor([&] { return monitor->isEnabled(); }), "Cadence starts");
+            grab(&window, cpu ? "cadence-cpu" : "cadence");
+            check(model->isEnabled() != cpu, "CUDA-only alternatives locked without GPU");
+            auto *d = settings(window);
+            press(d, "navMicrophone");
+            check(!get<QCheckBox>(d, "lowLatency")->isEnabled(), "lock buffer request during capture");
+            press(d, "navVoice");
+            auto *choice = get<QComboBox>(d, "settingsModel");
+            check(choice->isEnabled() != cpu && choice->currentData() == "cadence", "Cadence session in Settings");
+            if (cpu) {
+                press(d, "restoreDefaults");
+                check(choice->currentData() == "cadence", "defaults preserve CPU-only session");
+            } else {
+                choice->setCurrentIndex(choice->findData("temporal"));
+                check(model->currentData() == "temporal", "live change from Cadence");
+            }
+            press(d, "cancelSettings");
+            check(model->currentData() == "cadence", "cancel restores Cadence");
+            start->click();
+            check(QTest::qWaitFor([&] { return model->isEnabled(); }), "models available after stopping");
+            app.quit();
             return;
         }
         if (scenario == "--return") {

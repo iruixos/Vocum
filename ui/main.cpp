@@ -100,7 +100,7 @@ class VocumWindow : public QWidget {
         scroll->viewport()->setAutoFillBackground(false);
         scroll->setAutoFillBackground(false);
         shell->addWidget(scroll);
-        panel_->model->setCurrentIndex(settings_.value("model").toString() == "classic" ? 1 : 0);
+        panel_->model->setCurrentIndex(std::max(0, panel_->model->findData(settings_.value("model"))));
         bool validStrength = false;
         const int strength = settings_.value("strength").toString().toInt(&validStrength);
         panel_->strength->setValue(validStrength && strength >= 0 && strength <= 100 ? strength : 85);
@@ -139,7 +139,10 @@ class VocumWindow : public QWidget {
             if (applyingAudio_) return;
             const auto model = panel_->model->currentData().toString();
             settings_.setValue("model", model);
-            if (mode_ == Mode::Running) command({{"model", model}});
+            if (mode_ == Mode::Running && !inputOnly_) {
+                command({{"model", model}});
+                renderState();
+            }
         });
         connect(panel_->echo, &QCheckBox::toggled, this, [this](bool enabled) {
             if (applyingAudio_) return;
@@ -360,6 +363,7 @@ class VocumWindow : public QWidget {
         panel_->echo->setChecked(value.echo);
         voice_ = value.voice;
         sendAudioChanges(before, value);
+        if (mode_ == Mode::Running && before.model != value.model) renderState();
         updateEchoState();
         syncListening();
     }
@@ -440,6 +444,7 @@ class VocumWindow : public QWidget {
         saved.closeToTray = closeToTray_;
         saved.input = panel_->input->currentData().toString();
         saved.gpu = settings_.value("processingGpu").toString();
+        saved.lowLatency = settings_.value("lowLatency").toBool();
         saved.audio = currentAudio();
         listeningBeforeSettings_ = panel_->monitor->isChecked();
         rawBeforeSettings_ = monitorRaw_;
@@ -486,8 +491,14 @@ class VocumWindow : public QWidget {
         dialog_->open();
     }
 
+    QString processorName() const {
+        if (cpuOnly_) return "CPU";
+        if (!gpu_.isEmpty() && panel_->model->currentData() == "cadence") return "CPU + " + gpu_;
+        return gpu_;
+    }
+
     void syncDialog() {
-        if (dialog_) dialog_->syncSession(*panel_, scanning_, loginChangePending_, hasTray(), gpu_);
+        if (dialog_) dialog_->syncSession(*panel_, scanning_, loginChangePending_, hasTray(), processorName());
         if (mode_ != Mode::Running) voiceLevels_ = {};
         if (dialog_) dialog_->setVoiceLevels(voiceLevels_);
         syncListening();
@@ -509,6 +520,7 @@ class VocumWindow : public QWidget {
         applyLook(look_);
         if (resizePanel) fitLayout();
         if (mode_ == Mode::Idle || listenOnly_) {
+            if (value.lowLatency != old.lowLatency) settings_.setValue("lowLatency", value.lowLatency);
             if (value.gpu != old.gpu) settings_.setValue("processingGpu", value.gpu);
             const int input = panel_->input->findData(value.input);
             if (!scanning_ && input >= 0 && (value.input != old.input || input != panel_->input->currentIndex())) {
@@ -604,7 +616,7 @@ class VocumWindow : public QWidget {
         workerTimer_.setSingleShot(true);
         connect(&workerTimer_, &QTimer::timeout, this, [this] {
             if (mode_ == Mode::Starting)
-                failSession("The microphone or CUDA took too long to start. Check your device and NVIDIA driver, then retry.");
+                failSession("The microphone or filter took too long to start. Check your device and try again.");
             else if (mode_ == Mode::Running)
                 failSession("The audio helper stopped responding. Check your audio session and restart filtering.");
         });
@@ -676,8 +688,7 @@ class VocumWindow : public QWidget {
                 issue_ = errorDetail(workerLog_ + worker_.readAllStandardError(),
                                      exitStatus == QProcess::NormalExit && !code
                                          ? "Filtering ended. Start again to reconnect."
-                                         : "The filter stopped unexpectedly. Check the microphone and NVIDIA "
-                                           "driver, then try again.");
+                                         : "The filter stopped unexpectedly. Check the microphone and try again.");
             }
             endSession();
         });
@@ -804,8 +815,9 @@ class VocumWindow : public QWidget {
         if (listenOnly_) args.append("--listen-only");
         else if (panel_->echo->isChecked()) args.append("--echo");
         const auto gpu = draft ? dialog_->selectedGpu() : settings_.value("processingGpu").toString();
-        if (!gpu.isEmpty()) args << "--gpu" << gpu;
         if (inputOnly_) args = {"--input", source, "--listen-input"};
+        if (draft ? dialog_->lowLatency() : settings_.value("lowLatency").toBool()) args << "--low-latency";
+        if (!inputOnly_ && !gpu.isEmpty()) args << "--gpu" << gpu;
         workerTimer_.start(30000);
         worker_.start(enginePath(), args);
     }
@@ -853,6 +865,7 @@ class VocumWindow : public QWidget {
                 sendAudioChanges(startingAudio_, currentAudio());
                 workerTimer_.start(12000);
                 gpu_ = evt.value("gpu").toString();
+                cpuOnly_ = evt.value("cpuOnly").toBool();
                 if (listenOnStart_) requestMonitor(true, inputOnly_);
                 if (!listenOnly_) settings_.setValue("input", panel_->input->currentData());
                 renderState();
@@ -904,7 +917,7 @@ class VocumWindow : public QWidget {
     void endSession() {
         const auto followUp = followUp_;
         followUp_ = FollowUp::None;
-        inputOnly_ = panelPreview_ = monitorRaw_ = listenOnStart_ = false;
+        cpuOnly_ = inputOnly_ = panelPreview_ = monitorRaw_ = listenOnStart_ = false;
         listenOnly_ = listeningBeforeSettings_ = listeningEdited_ = false;
         playbackConnected_ = false;
         workerTimer_.stop();
@@ -934,7 +947,7 @@ class VocumWindow : public QWidget {
         updates_->setFiltering(!listenOnly_ && mode_ == Mode::Running);
         panel_->input->setEnabled(idle && !scanning_ && panel_->input->count() > 0);
         panel_->refresh->setEnabled(idle && !scanning_);
-        panel_->model->setEnabled(idle || mode_ == Mode::Running);
+        panel_->model->setEnabled(idle || (mode_ == Mode::Running && !cpuOnly_));
         panel_->echo->setEnabled(idle || mode_ == Mode::Running);
         updateEchoState();
         panel_->strength->setEnabled(idle || mode_ == Mode::Running);
@@ -960,7 +973,7 @@ class VocumWindow : public QWidget {
         case Mode::Starting:
             state = "Starting";
             button = "Cancel";
-            info = inputOnly_ ? "Opening the microphone for raw listening…" : "Opening the microphone and starting CUDA…";
+            info = inputOnly_ ? "Opening the microphone for raw listening…" : "Opening the microphone and starting the filter…";
             break;
         case Mode::Running:
             state = inputOnly_ ? "Raw input" : listenOnly_ ? "Listening" : "Filtering";
@@ -969,7 +982,7 @@ class VocumWindow : public QWidget {
                  : listenOnly_ ? "Headphone preview only. Vocum Microphone is off."
                  : raw ? "Raw input in headphones. Vocum Microphone stays filtered."
                                : "Select Vocum Microphone in your calling or recording app.";
-            if (!gpu_.isEmpty()) info += "\nProcessing on " + gpu_ + ".";
+            if (!processorName().isEmpty()) info += "\nProcessing on " + processorName() + ".";
             break;
         case Mode::Stopping:
             state = "Stopping";
@@ -999,7 +1012,7 @@ class VocumWindow : public QWidget {
     vocum::VoiceSettings voice_;
     vocum::AudioSettings startingAudio_;
     bool applyingAudio_ = false, listenOnly_ = false;
-    bool inputOnly_ = false, panelPreview_ = false, listenOnStart_ = false;
+    bool cpuOnly_ = false, inputOnly_ = false, panelPreview_ = false, listenOnStart_ = false;
     bool monitorRaw_ = false, rawBeforeSettings_ = false;
     FollowUp followUp_ = FollowUp::None;
     bool listeningBeforeSettings_ = false, listeningEdited_ = false;
@@ -1031,7 +1044,7 @@ class VocumWindow : public QWidget {
 
 int main(int argc, char **argv) {
     const QByteArray flag = argc > 1 ? argv[1] : "";
-    const bool namedGpu = argc == 4 && (flag == "--check" || flag == "--check-classic") && QByteArray(argv[2]) == "--gpu";
+    const bool namedGpu = argc == 4 && (flag == "--check" || flag == "--check-classic" || flag == "--check-cadence") && QByteArray(argv[2]) == "--gpu";
     if (argc == 2 || namedGpu) {
         if (flag == "--version") {
             std::puts("Vocum " VOCUM_VERSION);
@@ -1039,11 +1052,12 @@ int main(int argc, char **argv) {
         }
         if (flag == "--help" || flag == "-h") {
             std::puts(
-                "Usage: vocum [--version | --check-runtime | --check | --check-classic | --list-inputs | --list-gpus | --login | --login-filter]\n"
+                "Usage: vocum [--version | --check-runtime | --check | --check-classic | --check-cadence | --list-inputs | --list-gpus | --login | --login-filter]\n"
                 "Run without arguments to open the microphone control panel.\n"
                 "  --version      Print the Vocum version.\n"
                 "  --check-runtime Verify both executables load and print Qt and PipeWire versions without using audio or CUDA.\n"
                 "  --check [--gpu ID]          Test Temporal on CUDA without using a microphone.\n"
+                "  --check-cadence [--gpu ID]  Test Cadence without using a microphone.\n"
                 "  --check-classic [--gpu ID]  Test the 1.2.4 noise filter on CUDA.\n"
                 "  --list-inputs  List available microphone inputs as JSON.\n"
                 "  --list-gpus    List selectable NVIDIA GPUs, local UUIDs and PCI addresses as JSON.\n"
@@ -1051,7 +1065,7 @@ int main(int argc, char **argv) {
                 "  --login-filter Start filtering the saved microphone at login.");
             return 0;
         }
-        if (flag == "--check-runtime" || flag == "--check" || flag == "--check-classic" || flag == "--list-inputs" || flag == "--list-gpus") {
+        if (flag == "--check-runtime" || flag == "--check" || flag == "--check-classic" || flag == "--check-cadence" || flag == "--list-inputs" || flag == "--list-gpus") {
             const QByteArray id = namedGpu ? argv[3] : "";
             QCoreApplication app(argc, argv);
             const auto path = QFile::encodeName(enginePath());

@@ -1,8 +1,8 @@
 # Voice controls and speaker echo
 
-[Set up a voice call](../README.md#voice-calls-and-discord) · [Temporal](TEMPORAL.md) · [Classic](MODEL.md) · [Recording credits](../THIRD-PARTY.md#temporal-training-and-evaluation)
+[Set up a voice call](../README.md#voice-calls-and-discord) · [Cadence](CADENCE.md) · [Temporal](TEMPORAL.md) · [Classic](MODEL.md) · [Recording credits](../THIRD-PARTY.md#temporal-training-and-evaluation)
 
-**Start with Temporal at 85% and Settings → Voice & Filter → Use call settings.** The preset enables automatic sensitivity and gain at −22 dBFS. With headphones on, choose **Listen** and adjust **Microphone volume** while speaking. Stop listening before trying speaker echo cancellation.
+**Start with Cadence or Temporal at 85% and Settings → Voice & Filter → Use call settings.** The preset enables automatic sensitivity and gain at −22 dBFS. With headphones on, choose **Listen** and adjust **Microphone volume** while speaking. Stop listening before trying speaker echo cancellation.
 
 **In standby**, Listen on the main panel uses `--listen-input` to capture and play the original device with no CUDA context. Start filtering releases that stream before opening the filtered mic and headphone playback. Listening from **Voice & Filter** creates a private preview. Both the raw helper and the `--listen-only` filter preview omit the virtual mic and speaker reference. Closing Settings ends a preview started there, even during startup.
 
@@ -14,14 +14,14 @@ Vocum processes sound locally. It retains no voice profile or recording. A secon
 
 ## What runs on the audio worker
 
-Each block holds 480 mono samples at 48 kHz. The existing 960-sample analysis window overlaps the preceding block. The additional processing uses data already in that window. No additional block is queued for detection, level control or the limiter. Graph buffering, drivers and the calling app still affect end-to-end latency.
+Each block holds 480 mono samples at 48 kHz. The activity detector uses a 960-sample analysis window covering two consecutive blocks. Cadence also uses the last 1,536 samples. No additional block is queued for detection, level control or the limiter. Graph buffering, drivers and the calling app still affect end-to-end latency.
 
 Capture and the virtual microphone share a PipeWire scheduling group. Listen and the speaker reference follow the output device separately. This keeps the mic timing stable when switching Listen. While cancelling echo, the worker can wait up to 0.25 ms from microphone arrival for playback in the same cycle. That uses part of the existing 2 ms scheduling margin. Audio callbacks stay free to deliver buffers.
 
 | Stage | Behaviour |
 | --- | --- |
 | Optional speaker echo | Match the default output monitor to the microphone. Remove the estimated speaker signal before denoising. Apply residual suppression during synthesis. |
-| Noise filter | The original Temporal or Classic weights estimate a spectral mask on the GPU. The strength slider blends the denoised result with the delayed input. |
+| Noise filter | Temporal and Classic estimate a spectral mask on the GPU. Cadence guides a complex GigaEdge mask with the Temporal estimate and uses that estimate for speech detection. The strength slider blends the denoised result with the delayed input. |
 | Optional low cut | A two-pole 70 Hz Butterworth high-pass reduces boom and vibration. Switching it crossfades across a block. |
 | Activity and level | Inspect the speech mask before strength blending, the analysis samples and recent history. Measure the filtered signal in dBFS before gain. |
 | Sensitivity | Keep the signal open, open on a manual level, or require speech evidence and a level above the estimated room floor. |
@@ -32,9 +32,9 @@ The UI reports the loudest 10 ms RMS level in each 100 ms interval, the latest g
 
 **GPU selection.** The microphone page asks the helper for compatible CUDA devices on demand. Automatic tries compatible devices in order until it can create a context. Explicit choices are matched by the [CUDA device UUID](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__DEVICE.html) on each new session. The [PCI bus address](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html) is a display label. A missing or ambiguous selection blocks filtering until the user selects a different card or Automatic. Closing without saving discards a draft choice.
 
-The worker prepares both CUDA models at startup so it can switch without rebuilding the PipeWire graph. It runs the selected model on each block. Switching clears model history while retaining the overlap between blocks. Echo cancellation opens and releases the playback reference independently.
+On CUDA, the worker prepares all three models before capture. Temporal and Cadence share Temporal history. Switching to or from Classic resets the feature history while retaining the overlap between blocks. Cadence warms up for one block before fading in. With Automatic and no usable CUDA, Cadence runs entirely on the CPU and the model selector is locked until the session stops. Echo cancellation opens and releases the playback reference independently.
 
-Beta 9 reads one set of processing controls for each 10 ms block. The worker replaces non-finite input with zero and bounds samples to ±2 before raw monitoring and filtering. Both models emit silence for a full block of digital zeros, even when the neighboring analysis window contains speech. This test has no amplitude threshold. A quiet signal still reaches the filter. Use a hardware mute for privacy.
+Vocum reads one set of processing controls for each 10 ms block. The worker replaces non-finite input with zero and bounds samples to ±2 before raw monitoring and filtering. All three filters emit silence for a full block of digital zeros, even when the neighboring analysis window contains speech. This test has no amplitude threshold. A quiet signal still reaches the filter. Use a hardware mute for privacy.
 
 ### Sensitivity and gain
 
@@ -71,7 +71,7 @@ The two small classifiers run on the CPU. They share a bounded normalization pas
 
 | Detector | Input and hidden layers | Training and validation | Selected epoch | Validation log loss | ROC AUC |
 | --- | --- | --- | ---: | ---: | ---: |
-| [Speech activity](training/temporal/activity.py) | 40 current statistics and 40 smoothed statistics, then 32 and 12 units | 7,587 and 408 two-second mixtures, each through both filters | 7 / 16 | 0.15813 | 0.98432 |
+| [Speech activity](training/temporal/activity.py) | 40 current statistics and 40 smoothed statistics, then 32 and 12 units | 7,587 and 408 two-second mixtures, each through Temporal and Classic | 7 / 16 | 0.15813 | 0.98432 |
 | [Independent sound after echo cancellation](training/temporal/echo_guard.py) | 32 current and 32 recent error and echo measurements, then 24 and 12 units | 1,208 and 136 eight-second mixtures | 16 / 16 | 0.21170 | 0.96613 |
 
 The speech training labels use clean energy in the emitted hop and the other half of the available window. The echo experiment uses 1,080 training and 120 validation rooms with speech. Labels compare local and reflected energy, including interruptions and non-speech sounds. Another 128 training and 16 validation mixtures use synthetic broadband interruptions at known times, with playback delays up to 910 ms. The selection criterion is minimum validation log loss. Scores describe frame classification on these mixtures. The actual gate uses separate thresholds and timing, so these scores cannot predict how often a call transmits.
@@ -126,6 +126,6 @@ The original fits used an RTX 5080 for the activity feature extraction. Changes 
 
 ### File-only comparison runner
 
-`build/call-reference temporal 85` reads one 480-sample little-endian float32 microphone block at a time from standard input. Use `classic` for the older model. With a final `echo` argument, supply a matching 480-sample playback block immediately after each microphone block. Append a zero block for each stream and discard the first result to align the output.
+`build/call-reference temporal 85` reads one 480-sample little-endian float32 microphone block at a time from standard input. Use `classic` for the older model or `cadence` for the combined filter. With a final `echo` argument, supply a matching 480-sample playback block immediately after each microphone block. Append a zero block for each stream and discard the first result to align the output.
 
-Each result contains 1,927 float32 values. The first four groups of 480 samples are the filter alone, automatic sensitivity alone after the filter, automatic gain alone after the filter, and both options. Seven values follow for speech probability, open flag, level, threshold, gain, limiting flag and echo dominance. The last value describes the current capture block. The processor uses the preceding echo decision for the emitted audio. The runner opens no microphone and requires CUDA.
+Each result contains 1,927 float32 values. The first four groups of 480 samples are the filter alone, automatic sensitivity alone after the filter, automatic gain alone after the filter, and both options. Seven values follow for speech probability, open flag, level, threshold, gain, limiting flag and echo dominance. The last value describes the current capture block. The processor uses the preceding echo decision for the emitted audio. The runner opens no microphone. Temporal and Classic require CUDA. Use `CUDA_VISIBLE_DEVICES="" build/call-reference cadence 85` for an offline CPU check.

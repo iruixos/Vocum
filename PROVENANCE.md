@@ -1,6 +1,12 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 9.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 10.
+
+## Beta 10 and Cadence
+
+The [Cadence filter](engine/CADENCE.md) adapts the [rustyedge-ultra crate in Accordance](https://github.com/Zazen9/accordance/tree/2dd99cd4d1f6e72dbf6c3d02bf39d051dcded15e/crates/rustyedge-ultra) by Zazen9 to C++20. Its quality48 parameters come from [GigaEdge Enhance](https://github.com/salute-developers/giga-edge-enhance/tree/48e5ddf0313dbca7c10110af533da81063163ae3) by Giga. The checked-in weights matched an independent conversion of the pinned original ONNX file using Accordance’s converter. The [two MIT notices](THIRD-PARTY.md#cadence) ship with every edition. Vocum adds Temporal guidance, dual-window synthesis at a 480-sample step, switching, CPU fallback, controls and tests. The original Vocum models and CUDA kernel remain unchanged.
+
+The comparison used synthetic signals, Giga’s test fixture, ALSA speaker-test clips, public VCTK speech and keyboard samples. The bundled numerical test uses a generated waveform. The optional shorter buffer setting uses [PipeWire’s node latency request](https://docs.pipewire.org/page_man_pipewire-props_7.html) and leaves scheduling to the server. The Accordance call client, speech gate, WebRTC processing and media transport are outside this integration.
 
 ## Beta 9 review
 
