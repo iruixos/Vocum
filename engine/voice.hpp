@@ -27,7 +27,7 @@ private:
     VoiceSettings previous{};
     double z1 = 0, z2 = 0;
     float background = -72, envelope = 0, gainDb = 0, speechPower = 0, headroom = 1;
-    int hold = 0, confidence = 0, speakingFor = 0, quietFor = 0;
+    int hold = 0, confidence = 0, gustRecovery = 0, speakingFor = 0, quietFor = 0;
     float previousEcho = 0, appliedDb = 0, previousFloor = 0;
 };
 

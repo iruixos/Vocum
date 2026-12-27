@@ -10,7 +10,12 @@ class Activity {
 public:
     static constexpr int width = 40;
     using Input = std::array<float, 2 * width>;
-    Input analyze(VoiceFrame frame, bool classic);
+    struct Analysis {
+        Input features;
+        bool rumbleOnly;
+        float upperSpeechPower;
+    };
+    Analysis analyze(VoiceFrame frame, bool classic);
     static float probability(const Input& input);
 
 private:

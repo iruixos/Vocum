@@ -5,6 +5,9 @@
 
 namespace vocum {
 namespace {
+constexpr float holdProbability = .80f;
+float automaticThreshold(float background) { return std::clamp(background + 8.f, -68.f, -38.f); }
+float openingLevel(float threshold, int hold) { return threshold - (hold ? 5.f : 0.f); }
 float decibels(float power) { return 10.f * std::log10(std::max(1.e-10f, power)); }
 float amplitude(float db) { return std::pow(10.f, db / 20.f); }
 }
@@ -31,11 +34,11 @@ bool VoiceProcessor::shouldOpen(const VoiceSettings& options, float level, float
                                 float echo, bool onset) {
     if (options.sensitivity != previous.sensitivity) hold = confidence = 0;
     if (options.sensitivity == Sensitivity::Open) return true;
-    bool active = level >= threshold - (hold ? 5.f : 0.f);
+    bool active = level >= openingLevel(threshold, hold);
     if (options.sensitivity == Sensitivity::Automatic) {
         // A confident onset can open immediately. Require confirmation for
         // ambiguous sounds and use a lower threshold for trailing consonants.
-        const bool likely = probability >= (hold ? .80f : .91f) && echo < .95f;
+        const bool likely = probability >= (hold ? holdProbability : .91f) && echo < .95f;
         confidence = likely ? std::min(2, confidence + 1) : 0;
         if (active && !hold && (onset || (likely && probability > .95f))) {
             // One short opening precedes the full hold. A lone impact
@@ -128,13 +131,29 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
     const bool detect = options.autoGain || options.sensitivity == Sensitivity::Automatic;
     bool onset = false, rejected = false, impact = false;
     if (detect) {
-        const auto input = activity.analyze(frame, classic);
-        result.probability = silent ? 0.f : Activity::probability(input);
+        const auto [input, rumbleOnly, upperSpeechPower] = activity.analyze(frame, classic);
+        // The classifier sees the signal before the 70 Hz high pass.
+        // Only veto a gust strong enough to open or renew a hold. Leave
+        // quiet syllable tails below that level on the normal gain path.
+        const bool guard = options.lowCut && options.sensitivity == Sensitivity::Automatic;
+        const float probability = silent ? 0.f : Activity::probability(input);
+        const bool gust = guard && rumbleOnly && probability >= holdProbability &&
+                          result.level >= openingLevel(automaticThreshold(background), hold);
+        result.probability = gust ? 0.f : probability;
+        // If the gust could have held the gate, keep the detector ready
+        // for a word starting in the next 240 ms. Require a fresh speech
+        // estimate above -60 dBFS outside the rumble bands for a fast start.
+        if (!guard || silent || echo >= .5f) gustRecovery = 0;
+        const bool returning = gustRecovery && !rumbleOnly && probability >= .75f && upperSpeechPower > 1.e-6f;
+        if (gust && echo < .5f)
+            gustRecovery = pauseHops;
+        else if (gustRecovery)
+            --gustRecovery;
         // Keep speech detection and AGC decisions independent of the dry mix.
         // Non-impulsive onsets with strong mask support get a short lead-in.
         const float retained = input[24];
-        onset =
-            echo < .5f && result.probability > .81f && retained > (classic ? .75f : .92f) && input[32] < .25f;
+        const bool supported = result.probability > .81f && retained > (classic ? .75f : .92f);
+        onset = echo < .5f && input[32] < .25f && (supported || returning);
         // Largest one-millisecond share of energy or edge energy in this 20 ms window.
         impact = input[32] >= .25f || input[33] >= .40f;
         rejected = echo > .45f || result.probability < .35f || retained < .12f;
@@ -146,10 +165,11 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
         }
     } else {
         activity = {};
+        gustRecovery = 0;
         background = -72;
     }
     result.threshold = options.sensitivity == Sensitivity::Automatic
-                           ? std::clamp(background + 8.f, -68.f, -38.f)
+                           ? automaticThreshold(background)
                            : float(options.threshold);
     result.open = shouldOpen(options, result.level, result.probability, result.threshold, echo, onset);
 

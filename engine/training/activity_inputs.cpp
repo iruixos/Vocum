@@ -15,7 +15,7 @@ int main(int argc, char** argv) {
     while (const auto bytes = std::fread(input.data(), 1, sizeof(input), stdin)) {
         if (bytes != sizeof(input)) return 1;
         denoiser.process(input.data(), output.data(), 1.f);
-        const auto values = detector.analyze(denoiser.frame(), classic);
+        const auto values = detector.analyze(denoiser.frame(), classic).features;
         if (std::fwrite(values.data(), sizeof(float), values.size(), stdout) != values.size()) return 1;
     }
     return std::ferror(stdin) || std::fflush(stdout) ? 1 : 0;

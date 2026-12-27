@@ -399,12 +399,12 @@ class VoiceMeter final : public QWidget {
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setFixedHeight(18);
     }
-    void showLevel(int db, int threshold, bool continuous) {
+    void showLevel(int db, int threshold, bool continuous, const QString &reading) {
+        if (accessibleDescription() != reading) setAccessibleDescription(reading);
         if (db_ == db && threshold_ == threshold && continuous_ == continuous) return;
         db_ = db;
         threshold_ = threshold;
         continuous_ = continuous;
-        setAccessibleDescription(db <= -100 ? "Silent" : QString::number(db) + " dBFS");
         update();
     }
 
@@ -814,6 +814,8 @@ void SettingsDialog::buildVoice() {
     echo_->setToolTip("Use desktop playback to reduce speaker sound picked up by your microphone. Pauses while listening.");
     options->addWidget(echo_, 1);
     lowCut_ = check("Reduce rumble below 70 Hz", "voiceLowCut");
+    lowCut_->setToolTip("With Automatic sensitivity, low-frequency gusts from a fan are less likely to open "
+                        "the microphone or keep it open after speech.");
     options->addWidget(lowCut_, 1);
 
     auto *gate = audioCard();
@@ -933,10 +935,15 @@ void SettingsDialog::setVoiceLevels(const QJsonObject &levels) {
     const auto gain = qRound(levels.value("gainDb").toDouble());
     const bool rawOnly = levels.value("inputOnly").toBool();
     const auto peak = rawOnly ? 0. : levels.value("output").toDouble();
-    const int outputDb = peak > 0 ? qRound(20 * std::log10(peak)) : -100;
-    outputMeter_->showLevel(outputDb, -100, look_.continuous);
-    outputLevel_->setText(!available || rawOnly ? "—" : outputDb <= -100 ? "Silent" : QString("%1 dBFS").arg(outputDb));
-    voiceMeter_->showLevel(db, threshold, look_.continuous);
+    const bool signal = peak > 0 && std::isfinite(peak);
+    const double outputDb = signal ? 20 * std::log10(peak) : -100;
+    const QString reading = !available || rawOnly ? "—"
+                            : !signal            ? "Silent"
+                            : outputDb < -99     ? "<-99 dBFS"
+                                                 : QString("%1 dBFS").arg(qRound(outputDb));
+    outputMeter_->showLevel(qRound(outputDb), -100, look_.continuous, reading);
+    outputLevel_->setText(reading);
+    voiceMeter_->showLevel(db, threshold, look_.continuous, db <= -100 ? "Silent" : QString::number(db) + " dBFS");
     QStringList details;
     if (available) {
         details << (db <= -100 ? "Silent" : QString("Level %1 dBFS").arg(db));

@@ -25,6 +25,7 @@
 #endif
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace vocum {
 namespace {
@@ -534,7 +535,8 @@ class Level final : public QWidget {
     Level(bool filtered, bool mini = false) : filtered_(filtered), mini_(mini) {
         setAccessibleName(QString(filtered ? "Filtered" : "Input") + " peak in dBFS");
         setAccessibleDescription(value_ + " dBFS");
-        setToolTip(accessibleName());
+        setToolTip(filtered ? "Peak sent to Vocum Microphone after processing, in dBFS. −∞ means digital silence."
+                            : "Raw microphone peak before filtering, in dBFS. Compare Filtered to see what calls receive.");
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
     void setAppearance(const Appearance &look) {
@@ -543,14 +545,17 @@ class Level final : public QWidget {
         update();
     }
     void setPeak(double peak) {
-        const double db = peak > 0 && std::isfinite(peak) ? std::clamp(20. * std::log10(peak), -60., 0.) : -60.;
+        const double db = peak > 0 && std::isfinite(peak) ? std::min(20. * std::log10(peak), 0.) : silence;
         if (db == db_) return;
         db_ = db;
-        value_ = db_ <= -60 ? QStringLiteral("−∞") : QString::number(db_, 'f', 1);
+        // Keep the bar's 60 dB range, but distinguish quiet output from zero.
+        value_ = db_ == silence ? QStringLiteral("−∞")
+                 : db_ < -99.  ? QStringLiteral("<-99")
+                               : QString::number(db_, 'f', 1);
         setAccessibleDescription(value_ + " dBFS");
         update();
     }
-    double fraction() const { return (db_ + 60.) / 60.; }
+    double fraction() const { return std::clamp((db_ + 60.) / 60., 0., 1.); }
     QSize sizeHint() const override { return {130, qMax(26, fontMetrics().height() + 4)}; }
     QSize minimumSizeHint() const override { return {mini_ ? 54 : 106, sizeHint().height()}; }
 
@@ -580,7 +585,8 @@ class Level final : public QWidget {
   private:
     const bool filtered_, mini_;
     bool dock_ = false, continuous_ = false;
-    double db_ = -60.;
+    static constexpr double silence = -std::numeric_limits<double>::infinity();
+    double db_ = silence;
     QString value_ = QStringLiteral("−∞");
 };
 

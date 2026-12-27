@@ -146,6 +146,79 @@ float tone(int hz) {
     return 10 * std::log10(power / (20 * hop * .005));
 }
 
+void testGusts() {
+    // A low pressure wave with a faint broadband floor. A confident low
+    // mask can make the unguarded classifier mistake this for an onset.
+    auto gust = [](Fixture& f, unsigned& state, int block, float amplitude = .005f) {
+        f.mask.fill(.04f);
+        std::fill_n(f.mask.begin(), 4, .998f);
+        for (int i = 0; i < hop; ++i) {
+            const double t = (block * hop + i) / 48000.;
+            state = state * 1664525u + 1013904223u;
+            const float noise = (int(state >> 16) - 32768) / 18000.f;
+            f.input[i] = amplitude * (std::sin(2 * std::numbers::pi * 31 * t) + .032f * noise);
+        }
+        f.output = f.input;
+    };
+    VoiceSettings settings{Sensitivity::Automatic, false, true};
+    settings.volumeDb = 6;
+    Fixture f;
+    unsigned seed = 713;
+    bool quiet = true;
+    for (int j = 0; j < 80; ++j) {
+        gust(f, seed, j);
+        const auto s = f.tick(settings);
+        quiet &= !s.open && f.peak() == 0;
+    }
+    expect(quiet, "a low-frequency gust alone cannot open Automatic with rumble reduction at 85%");
+    f.voiced(.012f);
+    VoiceLevels s;
+    for (int j = 0; j < 40; ++j) {
+        f.output = f.input;
+        s = f.tick(settings);
+    }
+    expect(s.open && f.peak() > .01f, "speech opens after the gust");
+    bool held = true, closed = true;
+    for (int j = 0; j < 80; ++j) {
+        gust(f, seed, j);
+        s = f.tick(settings);
+        if (j < 16) held &= s.open && f.peak() > 0;
+        if (j >= 25) closed &= !s.open && f.peak() == 0;
+    }
+    expect(held && closed, "wind preserves the speech hold and fade without renewing the hold");
+    Fixture lowVoice;
+    seed = 713;
+    bool stayedQuiet = true;
+    for (int j = 0; j < 50; ++j) {
+        gust(lowVoice, seed, j, .008f);
+        stayedQuiet &= !lowVoice.tick(settings).open && lowVoice.peak() == 0;
+    }
+    // 70 Hz with upper harmonics and only moderate mask support. The
+    // next word should not have to wait for a second classifier decision.
+    for (int i = 0; i < hop; ++i) {
+        const double t = 2 * std::numbers::pi * 70 * i / 48000.;
+        lowVoice.input[i] = .005f * (std::sin(t) + .6 * std::sin(2 * t) + .4 * std::sin(3 * t) + .2 * std::cos(5 * t));
+        lowVoice.mask[i] = i < 75 ? .85f : .12f;
+    }
+    lowVoice.output = lowVoice.input;
+    expect(stayedQuiet && lowVoice.tick(settings).open && lowVoice.peak() > 0,
+           "a low voice with harmonics starts promptly after a stronger gust");
+    bool unchanged = true;
+    for (auto mode : {Sensitivity::Open, Sensitivity::Manual, Sensitivity::Automatic}) {
+        Fixture control;
+        VoiceSettings options{mode, false, mode != Sensitivity::Automatic};
+        options.threshold = -72;
+        seed = 713;
+        bool passed = false;
+        for (int j = 0; j < 80; ++j) {
+            gust(control, seed, j);
+            passed |= control.tick(options).open && control.peak() > 0;
+        }
+        unchanged &= passed;
+    }
+    expect(unchanged, "Always open, Manual and Automatic without low cut retain their own decisions");
+}
+
 void testSuppression() {
     Fixture f;
     f.input.fill(.01f);
@@ -355,6 +428,7 @@ void testGain() {
 int main() {
     testOptions();
     testManual();
+    testGusts();
     testSuppression();
     testVolume();
     testGain();

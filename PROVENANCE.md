@@ -1,6 +1,10 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 12.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 13.
+
+## Beta 13 and rumble
+
+The [automatic sensitivity check](engine/VOICE.md#sensitivity-and-gain) reuses the existing frequency bands. The [regression tests](tests/voice.cpp) generate low pressure waves and noise locally. The model weights, training features and bundled dependencies are unchanged.
 
 ## Beta 12 and speech levels
 

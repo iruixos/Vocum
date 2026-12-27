@@ -162,7 +162,19 @@ void testPicker(QDialog *dialog, bool save) {
     press(dialog, "chooseHighlight");
 }
 
+void checkPeakReadings(Panel *panel, const QString &input, const QString &filtered) {
+    int meters = 0;
+    for (auto *child : panel->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) {
+        if (!child->accessibleName().endsWith("peak in dBFS")) continue;
+        const auto &reading = child->accessibleName().startsWith("Input") ? input : filtered;
+        check(child->accessibleDescription() == reading + " dBFS", "dBFS independent of the theme");
+        ++meters;
+    }
+    check(meters == 3, "including compact meter");
+}
+
 void testThemes(VocumWindow &window) {
+    auto *panel = static_cast<Panel *>(get<QWidget>(&window, "controlPanel"));
     auto *d = settings(window);
     grab(d, "settings-appearance");
     check(get(d, "layoutOrbit")->isChecked() && !get(d, "minimiseToTray")->isChecked(), "first run defaults");
@@ -191,6 +203,11 @@ void testThemes(VocumWindow &window) {
         check(currentStyle().id == s.id, "theme preview");
         check(get(d, "chooseHighlight")->isVisible() == s.developer(), "highlight visibility");
         grab(&window, "orbit-" + themeSlug(s.id));
+        panel->setLevels(.001, .0001);
+        checkPeakReadings(panel, "-60.0", "-80.0");
+        panel->setLevels(.000001, 0.);
+        checkPeakReadings(panel, "<-99", "−∞");
+        panel->setLevels(0., 0.);
         if (s.id == Theme::Skyline) grab(d, "settings-skyline");
         if (s.id == Theme::Aero) {
             check(window.testAttribute(Qt::WA_TranslucentBackground) &&
@@ -778,6 +795,13 @@ void testDock(VocumWindow &window) {
                                        status->text().contains("Gain +4"); }), "live voice telemetry");
     grab(d, "settings-voice-live");
     auto *voice = static_cast<SettingsDialog *>(d);
+    auto *outputLevel = get<QLabel>(d, "voiceOutputLevel");
+    voice->setVoiceLevels({{"levelDb", -72}, {"output", .0001}});
+    check(outputLevel->text() == "-80 dBFS", "quiet output remains measurable");
+    voice->setVoiceLevels({{"levelDb", -100}, {"output", .000001}});
+    check(outputLevel->text() == "<-99 dBFS", "very quiet output is distinct from digital silence");
+    voice->setVoiceLevels({{"levelDb", -100}, {"output", 0.}});
+    check(outputLevel->text() == "Silent", "zero output is silent");
     voice->setVoiceLevels({{"levelDb", -4}, {"input", 1.}, {"gainDb", -6}, {"limiting", true}});
     check(get<QLabel>(d, "voiceWarning")->isVisible() && status->text().contains("Limiting"), "peak warning");
     press(d, "voiceGain");
@@ -844,6 +868,13 @@ void testDockGeometry(VocumWindow &window) {
     if (live) {
         press(&window, "primary");
         check(QTest::qWaitFor([&] { return get(&window, "monitorOutput")->isEnabled(); }), "live Dock fixture");
+    }
+    if (currentStyle().developer()) {
+        auto *panel = static_cast<Panel *>(get<QWidget>(&window, "controlPanel"));
+        panel->setLevels(.00367, .0001);
+        grab(&window, "quiet-" + theme);
+        panel->setLevels(.00367, 0.);
+        grab(&window, "silent-" + theme);
     }
     if (currentStyle().instrument()) grab(&window, "live-" + theme);
     auto *d = settings(window);
@@ -1082,15 +1113,10 @@ void testInstruments(VocumWindow &window) {
                 const auto grip = (point(value) * dialImage.devicePixelRatio()).toPoint();
                 check(dialImage.pixelColor(grip) == s.colors.ink && dial->value() == value,
                       "handle location unaffected by peaks");
-                int meters = 0;
-                for (auto *child : panel->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) {
-                    if (!child->accessibleName().endsWith("peak in dBFS")) continue;
-                    const bool input = child->accessibleName().startsWith("Input");
-                    const auto reading = peak == 0 ? "−∞ dBFS" : input ? "-6.0 dBFS" : "0.0 dBFS";
-                    check(child->accessibleDescription() == reading, "dBFS independent of the theme");
-                    ++meters;
-                }
-                check(meters == 3, "including compact meter");
+                if (peak == 0)
+                    checkPeakReadings(panel, "−∞", "−∞");
+                else
+                    checkPeakReadings(panel, "-6.0", "0.0");
                 if (qEnvironmentVariableIsSet("TEST_VOCUM_SCREENSHOTS") && dialImage.devicePixelRatio() == 1)
                     grab(dial, QString("dial-%1-%2-%3").arg(name).arg(value).arg(peak == 0 ? "quiet" : "peak"));
             }

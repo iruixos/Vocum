@@ -9,8 +9,9 @@ constexpr int edges[] = {0, 2, 4, 6, 9, 13, 18, 24, 32, 43, 56, 74, 100, 136, 18
 constexpr float epsilon = 1.e-12f;
 }
 
-Activity::Input Activity::analyze(VoiceFrame frame, bool classic) {
-    Input input{};
+Activity::Analysis Activity::analyze(VoiceFrame frame, bool classic) {
+    Analysis result{};
+    auto& input = result.features;
     float total = epsilon, kept = 0, maskMean = 0, harmonic = 0, strongest = 0;
     // Relative band energy plus the *unblended* denoiser's estimate in
     // eight wider bands. Moving the suppression slider cannot train the
@@ -35,7 +36,15 @@ Activity::Input Activity::analyze(VoiceFrame frame, bool classic) {
         input[16 + pair] = speech / energy;
         total += energy;
         kept += speech;
+        if (pair > 0) result.upperSpeechPower += speech;
     }
+    // Estimated speech from 200 Hz up. The one-sided transform and
+    // sine window each contribute a factor of 1/2 to the power.
+    result.upperSpeechPower /= hop * hop;
+    // Check the existing linear powers before logging the model features.
+    // At 50 Hz per bin, require both dominance at DC/50 Hz and very
+    // little energy from 200 Hz up. Leave room for low voices with harmonics.
+    result.rumbleOnly = input[0] > .90f * total && input[0] + input[1] > .99f * total;
     for (int b = 0; b < 16; ++b)
         input[b] = std::log2(input[b] / total + 1.e-7f);
     input[24] = kept / total;
@@ -87,13 +96,13 @@ Activity::Input Activity::analyze(VoiceFrame frame, bool classic) {
     // values out of the next onset's running history.
     if (energy < 1.e-10f) {
         initialized = false;
-        return input;
+        return result;
     }
     for (int j = 0; j < width; ++j) {
         input[width + j] = initialized ? average[j] : input[j];
         average[j] = .82f * input[width + j] + .18f * input[j];
     }
     initialized = true;
-    return input;
+    return result;
 }
 }
