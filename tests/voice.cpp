@@ -165,12 +165,15 @@ void testGusts() {
     Fixture f;
     unsigned seed = 713;
     bool quiet = true;
+    float threshold = 0;
     for (int j = 0; j < 80; ++j) {
         gust(f, seed, j);
         const auto s = f.tick(settings);
         quiet &= !s.open && f.peak() == 0;
+        threshold = s.threshold;
     }
     expect(quiet, "a low-frequency gust alone cannot open Automatic with rumble reduction at 85%");
+    expect(threshold > -60.f && threshold < -52.f, "Automatic tracks the fan floor during quieter gusts");
     f.voiced(.012f);
     VoiceLevels s;
     for (int j = 0; j < 40; ++j) {

@@ -136,8 +136,9 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
         // Only veto a gust strong enough to open or renew a hold. Leave
         // quiet syllable tails below that level on the normal gain path.
         const bool guard = options.lowCut && options.sensitivity == Sensitivity::Automatic;
+        const bool rumble = guard && rumbleOnly;
         const float probability = silent ? 0.f : Activity::probability(input);
-        const bool gust = guard && rumbleOnly && probability >= holdProbability &&
+        const bool gust = rumble && probability >= holdProbability &&
                           result.level >= openingLevel(automaticThreshold(background), hold);
         result.probability = gust ? 0.f : probability;
         // If the gust could have held the gate, keep the detector ready
@@ -157,7 +158,9 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
         // Largest one-millisecond share of energy or edge energy in this 20 ms window.
         impact = input[32] >= .25f || input[33] >= .40f;
         rejected = echo > .45f || result.probability < .35f || retained < .12f;
-        if (result.probability < .50f && !silent && echo < .5f) {
+        // Quieter wind still belongs in the room estimate. Ignoring it
+        // can leave the threshold too low for the next, louder gust.
+        if ((rumble || result.probability < .50f) && !silent && echo < .5f) {
             // Asymmetric noise floor follower. Short loud transients should
             // have very little effect on the next quiet opening threshold.
             const float room = std::clamp(result.level, -86.f, -40.f);
