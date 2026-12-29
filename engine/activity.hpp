@@ -13,6 +13,9 @@ public:
     struct Analysis {
         Input features;
         bool rumbleOnly;
+        bool diffuseHiss;
+        bool speechInWind;
+        bool focusedSpeech;
         float upperSpeechPower;
     };
     Analysis analyze(VoiceFrame frame, bool classic);

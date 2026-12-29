@@ -222,6 +222,52 @@ void testGusts() {
     expect(unchanged, "Always open, Manual and Automatic without low cut retain their own decisions");
 }
 
+void testAirflowEvidence() {
+    // Isolate the spectral checks from classifier confidence and timing.
+    Activity detector;
+    std::array<float, windowSize> samples{};
+    samples.fill(.01f);
+    Gains power{}, mask{};
+    mask.fill(1);
+    auto analyze = [&] { return detector.analyze({samples, power, mask}, false); };
+    power[1] = 16;
+    power[2] = 6;
+    power[4] = 1;
+    expect(!analyze().rumbleOnly && analyze().rumbleOnly,
+           "mixed wind needs prior pressure across both low bands");
+    power[12] = 1;
+    const auto word = analyze();
+    expect(word.speechInWind && word.focusedSpeech && !word.rumbleOnly && !word.diffuseHiss,
+           "a distinct upper harmonic separates a quiet word from wind");
+    mask[4] = 0;
+    const auto whistle = analyze();
+    expect(whistle.speechInWind && !whistle.focusedSpeech,
+           "a single retained high tone still needs normal speech confidence");
+    mask[4] = 1;
+    power[100] = 2;
+    expect(!analyze().focusedSpeech, "treble-dominated noise cannot relax speech confidence");
+    power[100] = 0;
+    mask[12] = 0;
+    expect(analyze().rumbleOnly, "a rejected band cannot supply evidence of a new word");
+    samples.fill(0);
+    power.fill(0);
+    analyze();
+    samples.fill(.01f);
+    power[1] = 16;
+    power[2] = 6;
+    power[4] = 1;
+    expect(!analyze().rumbleOnly, "digital mute clears recent wind history");
+
+    // Equal power in a wide hiss and a narrow consonant.
+    power.fill(0);
+    std::fill_n(power.begin() + 64, 80, .125f);
+    const auto breath = analyze();
+    power.fill(0);
+    std::fill_n(power.begin() + 64, 8, 1.25f);
+    expect(breath.diffuseHiss && !analyze().diffuseHiss,
+           "isolated breath noise and a concentrated s sound are treated differently");
+}
+
 void testSuppression() {
     Fixture f;
     f.input.fill(.01f);
@@ -432,6 +478,7 @@ int main() {
     testOptions();
     testManual();
     testGusts();
+    testAirflowEvidence();
     testSuppression();
     testVolume();
     testGain();

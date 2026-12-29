@@ -1,6 +1,10 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 13.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 14.
+
+## Beta 14, desk fans and isolated breaths
+
+The [voice detector](engine/VOICE.md#sensitivity-and-gain) checks for airflow across several low frequency bands and for short bursts of high-frequency hiss. The [detector tests](tests/voice.cpp) and [Cadence tests](tests/cadence.py) generate their signals locally. This release keeps the existing model weights, training features and dependencies.
 
 ## Beta 13 and rumble
 

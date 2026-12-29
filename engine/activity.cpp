@@ -13,6 +13,8 @@ Activity::Analysis Activity::analyze(VoiceFrame frame, bool classic) {
     Analysis result{};
     auto& input = result.features;
     float total = epsilon, kept = 0, maskMean = 0, harmonic = 0, strongest = 0;
+    float lowSpeech = 0, highSpeech = 0, middle = 0, treble = 0;
+    float voiceBand = 0, squaredPower = 0;
     // Relative band energy plus the *unblended* denoiser's estimate in
     // eight wider bands. Moving the suppression slider cannot train the
     // detector to mistake a key strike for a louder voice.
@@ -29,6 +31,10 @@ Activity::Analysis Activity::analyze(VoiceFrame frame, bool classic) {
                     harmonic += p;
                     strongest = std::max(strongest, p);
                 }
+                if (k >= 9 && k < 160) {
+                    voiceBand += p;
+                    squaredPower += p * p;
+                }
             }
             energy += band;
             input[b] = band;
@@ -37,14 +43,43 @@ Activity::Analysis Activity::analyze(VoiceFrame frame, bool classic) {
         total += energy;
         kept += speech;
         if (pair > 0) result.upperSpeechPower += speech;
+        if (pair == 1) lowSpeech = speech; // 200–400 Hz
+        if (pair >= 2) {
+            highSpeech += speech;
+            if (pair < 5) middle += energy; // 450–2750 Hz
+            else treble += energy;          // 2800 Hz and up
+        }
     }
     // Estimated speech from 200 Hz up. The one-sided transform and
     // sine window each contribute a factor of 1/2 to the power.
     result.upperSpeechPower /= hop * hop;
-    // Check the existing linear powers before logging the model features.
-    // At 50 Hz per bin, require both dominance at DC/50 Hz and very
-    // little energy from 200 Hz up. Leave room for low voices with harmonics.
-    result.rumbleOnly = input[0] > .90f * total && input[0] + input[1] > .99f * total;
+    // A single deep gust can arrive without warning. Broaden the check
+    // only when the preceding windows also show sustained low pressure.
+    // Features 0 and 27 store log2(band / total) and log2(total), so
+    // their sum tracks the 0/50 Hz band's log power without a new filter.
+    const float bass = input[0] + input[1]; // below 200 Hz
+    const bool gust = input[0] > .90f * total && bass > .99f * total;
+    // Require energy in both low bands (over 1/4 and 1/256 of power)
+    // and about -57 dBFS in the first. A single deep tone followed
+    // by the first harmonics of a low voice is a different case.
+    const bool wind = initialized && average[0] > -2.f && average[1] > -8.f &&
+                      average[0] + average[27] > std::log2(2.e-6f * hop * hop);
+    // A short breath can have a confident mask across many high bins.
+    // Measure concentration from 450 Hz to 8 kHz before masking. Power
+    // spread evenly across 40 bins gives a ratio of 1/40. Narrow peaks
+    // in an initial consonant can still start a word.
+    constexpr float audible = 2.5e-6f * hop * hop; // about -56 dBFS
+    const bool diffuse = squaredPower < .025f * voiceBand * voiceBand;
+    result.diffuseHiss = diffuse && treble > 1.5f * middle && (wind || treble > audible);
+    result.speechInWind = wind && !diffuse && highSpeech >= audible;
+    // Extra support for a quiet onset requires retained energy on both
+    // sides of 450 Hz and distinct peaks. A high whistle alone cannot qualify.
+    result.focusedSpeech = result.speechInWind && lowSpeech >= audible && middle > treble &&
+                           squaredPower >= .10f * voiceBand * voiceBand;
+    // Keep a quiet voice with distinct upper harmonics eligible to open.
+    const bool mixed = wind && input[0] > .10f * total && bass > .80f * total &&
+                       highSpeech < .05f * total && !result.speechInWind;
+    result.rumbleOnly = gust || mixed;
     for (int b = 0; b < 16; ++b)
         input[b] = std::log2(input[b] / total + 1.e-7f);
     input[24] = kept / total;

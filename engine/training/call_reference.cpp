@@ -22,14 +22,18 @@ int main(int argc, char** argv) {
     const auto parsed = std::from_chars(strength.data(), end, percent);
     if (parsed.ec != std::errc{} || parsed.ptr != end || percent < 0 || percent > 100) return 2;
     std::optional<EchoCanceller> echo;
-    if (argc == 4) {
+    const bool lowCut = argc == 4 && std::string_view(argv[3]) == "low-cut";
+    if (argc == 4 && !lowCut) {
         if (std::string_view(argv[3]) != "echo") return 2;
         echo.emplace();
     }
     Denoiser denoiser(cadence ? Model::Cadence : classic ? Model::Classic : Model::Temporal);
     std::array<float, hop> input{}, playback{}, clean{}, base{};
-    constexpr std::array<VoiceSettings, 3> modes{
-        {{Sensitivity::Automatic}, {Sensitivity::Open, true}, {Sensitivity::Automatic, true}}};
+    const std::array<VoiceSettings, 3> modes{{
+        {Sensitivity::Automatic, false, lowCut},
+        {Sensitivity::Open, true, lowCut},
+        {Sensitivity::Automatic, true, lowCut},
+    }};
     std::array<VoiceProcessor, modes.size()> voices;
     while (const auto bytes = std::fread(input.data(), 1, sizeof(input), stdin)) {
         if (bytes != sizeof(input)) return 1;

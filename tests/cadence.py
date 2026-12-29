@@ -67,3 +67,50 @@ for strength in (0, 50, 85, 100):
             if strength == 0:
                 np.testing.assert_allclose(rows[1:,:480],blocks[:-1].clip(-2,2),atol=1.e-6,rtol=0)
 print('PASS 480-sample delay, CPU path, gain, gates, exact mute, echo, overload and tiny inputs')
+
+
+def fan_noise():
+    # Four seconds of low turbulent pressure, motor noise and broadband hiss.
+    # Use independent bands so the power can move across the low FFT bins.
+    rng = np.random.default_rng(258)
+    size = 4 * 48000
+    hz = np.fft.rfftfreq(size, 1 / 48000)
+
+    def band(cutoff):
+        bins = rng.normal(size=len(hz)) + 1j * rng.normal(size=len(hz))
+        bins *= np.minimum(hz / 2.5, 1.) / np.sqrt(1 + (hz / cutoff)**6)
+        samples = np.fft.irfft(bins)
+        return samples / np.sqrt(np.mean(samples**2))
+
+    wind = band(26) + .38 * band(115) + .38 * .28 * band(192)
+    wind *= 10**(-38/20) / np.sqrt(np.mean(wind**2))
+    hiss = band(5200) + .4 * rng.normal(size=size) + .9 * band(520)
+    return (wind + hiss * 10**(-61/20)).astype('<f4')
+
+
+def check_air(samples, strength):
+    wind = np.pad(samples, (0, 480))
+    data = subprocess.check_output([build/'call-reference', 'cadence', str(strength), 'low-cut'],
+                                   input=wind.tobytes(), env=dict(os.environ, CUDA_VISIBLE_DEVICES=''))
+    rows = np.frombuffer(data, '<f4').reshape(len(wind)//480, 1927)[1:]
+    assert np.isfinite(rows).all() and np.max(abs(rows[:, 960:1440])) > .001
+    np.testing.assert_array_equal(rows[:, 480:960], 0)    # Automatic
+    np.testing.assert_array_equal(rows[:, 1440:1920], 0)  # Automatic with gain
+    np.testing.assert_array_equal(rows[:, 1921], 0)       # No hidden gate openings
+
+
+fan = fan_noise()
+breaths = fan.copy()
+for i in range(3):
+    # Short, diffuse bursts of air across the upper part of the spectrum.
+    n = 9600
+    hz = np.fft.rfftfreq(n, 1/48000)
+    rng = np.random.default_rng(500 + i)
+    shape = np.sqrt((1 + (3000/(1+hz))**4) * (1 + (hz/7500)**6))
+    pulse = np.fft.irfft(np.fft.rfft(rng.normal(size=n)) / shape)
+    start = (30 + 120*i)*480
+    breaths[start:start+n] += .006*np.sin(np.pi*np.arange(n)/n)*pulse
+for strength in (85, 100):
+    check_air(fan, strength)
+    check_air(breaths, strength)
+print('PASS mixed fan and isolated breath noise stay silent at 85% and 100% with rumble reduction')

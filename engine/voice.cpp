@@ -129,23 +129,28 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
     VoiceLevels result;
     result.level = decibels(power);
     const bool detect = options.autoGain || options.sensitivity == Sensitivity::Automatic;
-    bool onset = false, rejected = false, impact = false;
+    bool onset = false, rejected = false, impact = false, speechInWind = false;
     if (detect) {
-        const auto [input, rumbleOnly, upperSpeechPower] = activity.analyze(frame, classic);
+        const auto evidence = activity.analyze(frame, classic);
+        const auto& input = evidence.features;
         // The classifier sees the signal before the 70 Hz high pass.
         // Only veto a gust strong enough to open or renew a hold. Leave
         // quiet syllable tails below that level on the normal gain path.
         const bool guard = options.lowCut && options.sensitivity == Sensitivity::Automatic;
-        const bool rumble = guard && rumbleOnly;
+        const bool rumble = guard && evidence.rumbleOnly;
         const float probability = silent ? 0.f : Activity::probability(input);
         const bool gust = rumble && probability >= holdProbability &&
                           result.level >= openingLevel(automaticThreshold(background), hold);
-        result.probability = gust ? 0.f : probability;
+        // Only screen isolated breaths. A sustained s or f within a word
+        // must still be able to renew the normal speech hold.
+        const bool hiss = guard && !hold && evidence.diffuseHiss;
+        result.probability = gust || hiss ? 0.f : probability;
         // If the gust could have held the gate, keep the detector ready
         // for a word starting in the next 240 ms. Require a fresh speech
         // estimate above -60 dBFS outside the rumble bands for a fast start.
         if (!guard || silent || echo >= .5f) gustRecovery = 0;
-        const bool returning = gustRecovery && !rumbleOnly && probability >= .75f && upperSpeechPower > 1.e-6f;
+        const bool returning = gustRecovery && !rumble && result.probability >= .75f &&
+                               evidence.upperSpeechPower > 1.e-6f;
         if (gust && echo < .5f)
             gustRecovery = pauseHops;
         else if (gustRecovery)
@@ -154,13 +159,19 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
         // Non-impulsive onsets with strong mask support get a short lead-in.
         const float retained = input[24];
         const bool supported = result.probability > .81f && retained > (classic ? .75f : .92f);
-        onset = echo < .5f && input[32] < .25f && (supported || returning);
         // Largest one-millisecond share of energy or edge energy in this 20 ms window.
         impact = input[32] >= .25f || input[33] >= .40f;
+        // Low voices can score poorly over a fan. Strong, concentrated
+        // speech energy can qualify for the short onset. A full hold still
+        // requires confirmation from the classifier.
+        const float required = evidence.focusedSpeech ? .50f : .75f;
+        speechInWind = guard && evidence.speechInWind && !rumble && probability >= required && echo < .5f && !impact;
+        onset = speechInWind || (echo < .5f && input[32] < .25f && (supported || returning));
         rejected = echo > .45f || result.probability < .35f || retained < .12f;
         // Quieter wind still belongs in the room estimate. Ignoring it
         // can leave the threshold too low for the next, louder gust.
-        if ((rumble || result.probability < .50f) && !silent && echo < .5f) {
+        // A brief hiss alone should not raise the next opening threshold.
+        if ((rumble || probability < .50f) && !silent && echo < .5f) {
             // Asymmetric noise floor follower. Short loud transients should
             // have very little effect on the next quiet opening threshold.
             const float room = std::clamp(result.level, -86.f, -40.f);
@@ -174,6 +185,9 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
     result.threshold = options.sensitivity == Sensitivity::Automatic
                            ? automaticThreshold(background)
                            : float(options.threshold);
+    // Strong airflow can lift the noise floor above a quiet word. Only
+    // relax this hop's threshold when the upper bands support speech.
+    if (speechInWind) result.threshold = std::min(result.threshold, -56.f);
     result.open = shouldOpen(options, result.level, result.probability, result.threshold, echo, onset);
 
     float nextGain = 0;
