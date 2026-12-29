@@ -203,9 +203,9 @@ def exercise(work, screenshots):
                XDG_RUNTIME_DIR=str(work), XDG_CONFIG_HOME=str(work / 'config'),
                XDG_DATA_HOME=str(work / 'data'), XDG_CACHE_HOME=str(work / 'cache'),
                DBUS_SESSION_BUS_ADDRESS='disabled:')
-    settings = work / 'config/Vocum/VocumBeta.conf'
+    settings = work / 'config/Vocum' / ('VocumBeta.conf' if 'beta' in VERSION else 'Vocum.conf')
     settings.parent.mkdir(parents=True, exist_ok=True)
-    desktop = work / 'config/autostart/vocum-beta-login.desktop'
+    desktop = work / 'config/autostart' / ('vocum-beta-login.desktop' if 'beta' in VERSION else 'vocum-login.desktop')
     desktop.parent.mkdir(exist_ok=True)
     desktop.write_text(f'[Desktop Entry]\nExec="{live}" --appimage-extract-and-run --login\n')
     desktop_hash = checksum(desktop)

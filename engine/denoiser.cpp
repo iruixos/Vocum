@@ -1,8 +1,6 @@
 #include "denoiser.hpp"
 #include "cadence.hpp"
 #include "spectrum.hpp"
-#include "network.hpp"
-#include "kernel.hpp"
 #include "temporal_ptx.hpp"
 #include <cstddef>
 
@@ -127,8 +125,6 @@ struct Cuda {
     temporal::Input data{};
     temporal::Mask bands{};
     Handle context = nullptr;
-    Handle kernel = nullptr;
-    DevicePtr input = 0, output = 0;
     Gains masks{};
     std::string deviceName;
     std::vector<std::string> models;
@@ -140,7 +136,7 @@ struct Cuda {
         if (context) driver.destroy(context);
     }
 
-    void initialize(Model model, bool switchable, const std::string& gpuId) {
+    void initialize(const std::string& gpuId) {
         const auto cards = driver.devices();
         for (const auto& card : cards) models.push_back(card.name);
         if (!gpuId.empty() && std::count_if(cards.begin(), cards.end(),
@@ -163,24 +159,8 @@ struct Cuda {
             break;
         }
         if (!context) throw std::runtime_error("No available NVIDIA CUDA GPU with compute capability 5.2 or newer.");
-        // The two CUDA networks share this context. Load
-        // and verify the kernels before the graph starts, never on a switch.
-        if (switchable || model == Model::Temporal) initializeTemporal();
-        if (!switchable && model == Model::Temporal) return;
-        Handle module;
-        driver.check(driver.load(&module,spectralMaskPtx), "Compiling the denoising network on the NVIDIA driver");
-        driver.check(driver.function(&kernel,module,"spectral_mask"), "Loading denoising kernel");
-        driver.check(driver.allocate(&input,sizeof(Features)), "Reserving GPU feature buffer");
-        driver.check(driver.allocate(&output,sizeof(Gains)), "Reserving GPU mask buffer");
-
-        Features probe{};
-        for (int k=0; k<bins; ++k) for (int j=0;j<features;++j)
-            probe[k][j] = float(((k*31+j*13) % 63)-31)/17.f;
-        infer(probe);
-        for (int k=0; k<bins; ++k) {
-            if (!std::isfinite(masks[k]) || std::abs(masks[k]-predict(probe[k].data())) > .001f)
-                throw std::runtime_error("CUDA neural network startup check failed (prediction mismatch).");
-        }
+        // Both filters share this one CUDA network.
+        initializeTemporal();
     }
 
     void initializeTemporal() {
@@ -232,14 +212,6 @@ struct Cuda {
         for (int k=0; k<bins; ++k) masks[k] = bands[temporal::band(k)];
     }
 
-    void infer(const Features& observations) {
-        driver.check(driver.upload(input, observations.data(), sizeof(observations)), "Sending spectral features to CUDA");
-        void* args[] = {&input, &output};
-        constexpr unsigned threads = 64;
-        driver.check(driver.launch(kernel,(bins+threads-1)/threads,1,1,threads,1,1,0,nullptr,args,nullptr),
-                     "Running CUDA denoising network");
-        driver.check(driver.download(masks.data(),output,sizeof(masks)), "Reading CUDA speech masks");
-    }
 };
 
 }
@@ -258,7 +230,7 @@ struct Denoiser::Impl {
         if (switchable || choice == Model::Cadence) cadence = std::make_unique<cadence::Cadence>();
         try {
             gpu = std::make_unique<Cuda>();
-            gpu->initialize(choice == Model::Cadence ? Model::Temporal : choice, switchable, gpuId);
+            gpu->initialize(gpuId);
         } catch (const std::runtime_error&) {
             // Only Cadence with Automatic GPU selection supports CPU inference.
             // Never redirect a pinned device or silently replace a CUDA filter.
@@ -269,10 +241,7 @@ struct Denoiser::Impl {
     }
 
     void analyze(const float* input) {
-        if (model == Model::Classic) {
-            spectrum.analyze(input);
-            gpu->infer(spectrum.observations);
-        } else if (gpu) {
+        if (gpu) {
             spectrum.analyze(input, &gpu->data);
             gpu->inferTemporal();
         } else {
@@ -287,9 +256,9 @@ struct Denoiser::Impl {
 
     void process(const float* input, float* output, float strength, const Gains* echo) {
         analyze(input);
-        // Keep the short overlap current for live switches. All three paths
+        // Keep the short overlap current for live switches. Both paths
         // return the same previous block. Never blend in an undelayed dry mic.
-        if (gpu) spectrum.reconstruct(masks, strength, output, echo, model != Model::Classic);
+        if (gpu) spectrum.reconstruct(masks, strength, output, echo);
         const bool active = model == Model::Cadence;
         if (!active && !audible) {
             primed = false;
@@ -322,17 +291,21 @@ const std::vector<std::string>& Denoiser::gpuModels() const {
 int Denoiser::gpuIndex() const { return impl->gpu ? impl->gpu->activeIndex : -1; }
 void Denoiser::setModel(Model model) {
     if (impl->model == model) return;
-    auto& gpu = impl->gpu;
-    if (!gpu || !gpu->memory || !gpu->kernel) throw std::logic_error("This denoiser was built for one model.");
+    if (!impl->gpu || !impl->cadence) throw std::logic_error("This denoiser was built for one model.");
     // Temporal and Cadence share the same uninterrupted Temporal history.
-    if (impl->model == Model::Classic) {
-        static constexpr temporal::Memory empty{};
-        gpu->driver.check(gpu->driver.upload(gpu->memory, &empty, sizeof(empty)), "Resetting Temporal state");
-    }
-    if (model == Model::Classic || impl->model == Model::Classic) impl->spectrum.resetModelHistory();
     impl->model = model;
 }
 VoiceFrame Denoiser::frame() const { return impl->spectrum.view(impl->masks); }
+void Denoiser::resetStream() {
+    impl->spectrum.resetStream();
+    if (impl->cpu) *impl->cpu = {};
+    if (auto& gpu = impl->gpu; gpu && gpu->memory) {
+        static constexpr temporal::Memory empty{};
+        gpu->driver.check(gpu->driver.upload(gpu->memory, &empty, sizeof(empty)), "Clearing Temporal state");
+    }
+    if (impl->cadence) impl->cadence->reset();
+    impl->audible = impl->primed = impl->model == Model::Cadence;
+}
 void Denoiser::process(const float* input, float* output, float strength, const Gains* echo) {
     impl->process(input, output, std::clamp(strength, 0.f, 1.f), echo);
 }

@@ -17,11 +17,11 @@
   <img src="resources/preview-beta.png" alt="Orbit with the Cadence filter at 85%, speaker echo off and a sample USB microphone." width="438" />
 </p>
 
-Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording, and streaming on Linux. All three filters run locally. Cadence works on the CPU. Temporal and Classic require an NVIDIA GPU.
+Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording and streaming on Linux. Audio processing stays on your computer. **Cadence** is the default and runs with or without an NVIDIA GPU. **Temporal** requires CUDA.
 
-**Vocum 1.3.0 Beta 14** helps keep desk fans and short sniffs from opening the microphone between words. Choose Automatic sensitivity and enable rumble reduction to try it. [Reduce wind noise](#voice-calls-and-discord) · [Updates in Settings](resources/preview-updates.png)
+**Vocum 1.3.0 Beta 15** lets you [compare ten seconds of your own voice](#mic-check-and-mute), mute a call without disconnecting and see when audio is dropping out. [Release notes](RELEASE_NOTES_1.3.0beta15.md) · [Updates in Settings](resources/preview-updates.png)
 
-[**Download the portable AppImage**](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-14/Vocum-1.3.0beta14-x86_64.AppImage) · [Checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-14/Vocum-1.3.0beta14-x86_64.AppImage.sha256) · [What changed](RELEASE_NOTES_1.3.0beta14.md)
+[**Download the portable AppImage**](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage) · [Checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage.sha256) · [What changed](RELEASE_NOTES_1.3.0beta15.md)
 
 Put on headphones and press **Listen** in standby to hear your raw microphone. Start filtering to hear the change, or switch sources in **Settings → Voice & Filter**. [Set up Discord](#voice-calls-and-discord) · [Preview Aero glass](#aero-glass) · [Check your Linux desktop](#install)
 
@@ -29,22 +29,22 @@ Put on headphones and press **Listen** in standby to hear your raw microphone. S
 
 [![Dock showing the filter and a sample microphone](resources/preview-dock.png)](resources/preview-dock.png)
 
-Try **Cadence** at 85% for a noisy room. **Temporal** remains the default. Choose **Classic** for the 1.2.4 noise model. Each filter works with the [local speech and echo detectors](engine/VOICE.md). Nearby voices can still come through.
+Start at **85%** in a noisy room. Beta 15 removes Classic. A saved Classic choice moves to Cadence the next time you open that profile. A saved Temporal choice stays on Temporal. Your microphone, GPU selection and suppression level stay in place.
 
-[Beta 14 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-14) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta14.md) · [Cadence tests](engine/CADENCE.md#listening-and-measurements) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
+[Beta 15 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-15) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta15.md) · [Cadence tests](engine/CADENCE.md#listening-and-measurements) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
 
 ## Quick start
 
-1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-14/Vocum-1.3.0beta14-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-14/Vocum-1.3.0beta14-x86_64.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
+1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
 2. Stop filtering in other copies. Select your physical **Input microphone**, put on headphones and press **Listen** on the main panel. You’ll hear your raw input. Press the same button again to stop.
 3. Open **Settings → Voice & Filter**. Select **Cadence** at 85% and try **Use call settings**. Choose **Filtered** and press **Listen**. Switch between **Raw input** and **Filtered** as you type and speak. **Save settings** keeps your edits. Closing this private Settings preview stops it.
 4. Select **Start filtering** and choose **Vocum Microphone** in your calling app. Listen for clipped syllables or keyboard clicks. [Share feedback](https://github.com/iruixos/Vocum/issues) with the model, suppression, mic, CPU or GPU and PipeWire buffer size if known. Keep recordings private unless everyone in them agreed to share.
 
-The beta has separate preferences and a separate login entry. All copies use the same virtual microphone. To go back, turn off any beta login action, stop the beta and open your stable copy. A new beta profile starts with automatic updates, listening and speaker echo off.
+The beta has separate preferences and a separate login entry. A login entry created for one channel cannot start filtering in the other channel in Beta 15. All copies use the same virtual microphone. To go back, turn off any beta login action, stop the beta and open your stable copy. A new beta profile starts with automatic updates, listening and speaker echo off.
 
 ## Install
 
-Use the **bundled x86-64 AppImage** on a Linux desktop with glibc 2.39 or newer, Fontconfig, OpenGL/EGL and a PipeWire session with WirePlumber. Check the host with `getconf GNU_LIBC_VERSION`. For Temporal and Classic you also need an NVIDIA CUDA driver with compute capability 5.2 or newer. Check it with `nvidia-smi -L`. Without CUDA, select **Cadence** and keep the processing GPU on **Automatic** before you start filtering. The AppImage supplies Qt, KDE and the audio client libraries. Your system supplies the graphics driver, sound server and device access.
+Use the **bundled x86-64 AppImage** on a Linux desktop with glibc 2.39 or newer, Fontconfig, OpenGL/EGL and a PipeWire session with WirePlumber. Check the host with `getconf GNU_LIBC_VERSION`. For Temporal you also need an NVIDIA CUDA driver with compute capability 5.2 or newer. Check it with `nvidia-smi -L`. Without CUDA, select **Cadence** and keep the processing GPU on **Automatic** before you start filtering. The AppImage supplies Qt, KDE and the audio client libraries. Your system supplies the graphics driver, sound server and device access.
 
 | Desktop | Compatibility checks from the Beta 4 packaging work |
 | --- | --- |
@@ -58,10 +58,10 @@ The isolated environments exercised X11 and Wayland windows, the updater’s fil
 
 ### Bundled AppImage (recommended)
 
-Save the [AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-14/Vocum-1.3.0beta14-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-14/Vocum-1.3.0beta14-x86_64.AppImage.sha256) to a folder you own. In that folder, run the following commands.
+Save the [AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage.sha256) to a folder you own. In that folder, run the following commands.
 
 ```sh
-app=Vocum-1.3.0beta14-x86_64.AppImage
+app=Vocum-1.3.0beta15-x86_64.AppImage
 sha256sum -c "$app.sha256" &&
   chmod +x "$app" &&
   "./$app" --check-runtime &&
@@ -69,15 +69,15 @@ sha256sum -c "$app.sha256" &&
   "./$app"
 ```
 
-Stop if the checksum fails. `--check-runtime` tests the app, helper and PipeWire client modules without opening your mic or using CUDA. It prints the loaded Qt and PipeWire client versions. `--check-cadence` runs a generated signal through Cadence and reports block time, processor and filter delay. `--check` tests Temporal on the GPU. Use `--check-classic` for Classic or `--list-inputs` to inspect PipeWire sources.
+Stop if the checksum fails. `--check-runtime` tests the app, helper and PipeWire client modules without opening your mic or using CUDA. It prints the loaded Qt and PipeWire client versions. `--check-cadence` runs a generated signal through Cadence and reports block time, processor and filter delay. In Beta 15, `--check` also tests Cadence. Use `--check-temporal` to test Temporal on the GPU or `--list-inputs` to inspect PipeWire sources.
 
 If [FUSE is unavailable](https://docs.appimage.org/user-guide/troubleshooting/fuse.html), run `"./$app" --appimage-extract-and-run`. Put options such as `--check-runtime` after that flag. The login entry and updater remember extraction mode. To move the AppImage, first turn off **At login**, move it and re-enable the setting in its new location.
 
 ### AppImage with system libraries
 
-The [smaller system-libs file](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-14/Vocum-1.3.0beta14-x86_64-system-libs.AppImage) and [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-14/Vocum-1.3.0beta14-x86_64-system-libs.AppImage.sha256) are for desktops that already provide compatible Qt 6.8+ with SVG and the appropriate Wayland or XCB plugins, KDE Frameworks 6 (KDBusAddons and KWindowSystem), GStreamer FFT, PipeWire and a recent C++ runtime. Test it with `--check-runtime`. If any library is missing, use the bundled build. On a read-only system such as Bazzite, keep the bundled file in your home directory.
+The [smaller system-libs file](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64-system-libs.AppImage) and [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64-system-libs.AppImage.sha256) are for desktops that already provide compatible Qt 6.8+ with SVG and the appropriate Wayland or XCB plugins, KDE Frameworks 6 (KDBusAddons and KWindowSystem), GStreamer FFT, PipeWire and a recent C++ runtime. Test it with `--check-runtime`. If any library is missing, use the bundled build. On a read-only system such as Bazzite, keep the bundled file in your home directory.
 
-Existing `x86_64-v3` installations can still update. The [v3 download](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-14/Vocum-1.3.0beta14-x86_64-v3.AppImage) contains the same baseline code and libraries as the recommended bundle and keeps its own updater identity. New installations only need one AppImage.
+Existing `x86_64-v3` installations can still update. The [v3 download](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64-v3.AppImage) contains the same baseline code and libraries as the recommended bundle and keeps its own updater identity. New installations only need one AppImage.
 
 ### AppImage updates
 
@@ -105,11 +105,21 @@ Click the version in the footer and select **Choose version…**. The list shows
 
 Installing stable turns off preview checks in this beta profile. The stable app reads its own settings. Choosing a version does not pin it. Automatic checks can still offer later updates.
 
+## Mic check and mute
+
+Stop filtering and listening. Choose your microphone and filter, put on headphones and open **Settings → Mic check**. Start the check, stay quiet for two seconds, then speak for eight. Try a soft first word and leave a pause. Play both versions to hear what changed. Capture closes before playback. The check creates no virtual microphone and saves no audio file. Clear it or leave the page to erase both takes.
+
+[![Mic check results and playback controls](resources/preview-mic-check.png)](resources/preview-mic-check.png)
+
+During a call the same page shows processing time, late blocks, underruns and dropped samples. The timing covers the local audio engine. Your hardware, network and calling app add their own delay.
+
+To **mute** while filtering, use the microphone button, the tray menu or **Ctrl+Shift+M** while Vocum has focus. Vocum Microphone stays connected and sends silence. The physical mic stays open. If an app uses the physical input directly, muting Vocum has no effect on it. To release the microphone, stop filtering and listening.
+
 ## Set up your microphone
 
 On first use, Vocum prefers the desktop’s default input if PipeWire reports an available match. Check the selection before pressing **Start filtering**. A saved microphone takes priority. If it disappears, reconnect it and refresh, or choose another input explicitly. Vocum excludes its own output and ambiguous duplicate device IDs.
 
-**[Reduce monitoring delay](resources/preview-gpu.png).** Stop filtering and listening. In **Settings → Microphone**, select **Request shorter PipeWire buffers**, save and start again. Vocum requests 128 frames at 48 kHz. PipeWire chooses the actual size for the graph. Shorter buffers increase scheduling load. If you hear crackles or gaps, turn the option off to restore the 480-frame request.
+**[Reduce monitoring delay](resources/preview-gpu.png).** Stop filtering and listening. In **Settings → Microphone**, select **Request shorter PipeWire buffers**, save and start again. Vocum requests 128 frames at 48 kHz. PipeWire chooses the actual size for the graph. Shorter buffers increase scheduling load. After repeated dropouts, Vocum temporarily requests the normal size and retries shorter buffers when the stream settles. If you hear crackles or gaps, turn the option off to restore the 480-frame request.
 
 Stop filtering or listening to change your microphone or GPU. Under **Settings → Microphone → NVIDIA processing GPU**, **Automatic** tries the next compatible GPU if it can’t open the first one. You can also choose a specific card. The PCI address distinguishes identical models. Vocum saves a local GPU identifier when you choose **Save settings**. If the card disappears, select Automatic or reconnect it and use **Refresh**. Vocum won’t silently move a pinned session to another card.
 
@@ -121,15 +131,15 @@ Stop filtering or listening to change your microphone or GPU. Under **Settings �
 
 **Quiet syllables and pauses.** With automatic gain on, brief dips in speech detection now ease the boost down over up to 60 ms. You may hear a little more room sound between words. Try speaking softly, pausing for a second and starting another sentence. Vocum briefly remembers the gain your voice needed and brings it back gradually when speech returns.
 
-**Using Vocum Sampler** · While filtering, this build makes the active filter, Voice & Filter settings, listening status and GPU model list available to local clients that can read the Vocum Microphone node in PipeWire. Sampler can attach that information, the microphone label and OS details to each recording pair, including changes you preview before saving. Recording starts only in Sampler. Review **Setup** and your note before sharing a ZIP. You can leave setup details out of the export.
+**Using Vocum Sampler** · While filtering, this build makes the active filter, Voice & Filter settings, listening status and GPU model list available to local clients that can read the Vocum Microphone node in PipeWire. Sampler can attach that information, the microphone label and OS details to each recording pair, including changes you preview before saving. Start a saved recording in Sampler. Review **Setup** and your note before sharing a ZIP. You can leave setup details out of the export.
 
 For Cadence, use the updated Sampler with Beta 10 or later and record a new pair. Older copies of Sampler discarded settings they didn’t recognise. Changing Vocum versions cannot restore missing details in a saved pair.
 
 - **[Cadence](engine/CADENCE.md)** combines GigaEdge Enhance with Temporal to reduce steady room noise and typing. It uses the CPU and accelerates the Temporal part with CUDA when available. On a CPU-only session, stop filtering before changing models.
 - **Temporal** looks at recent spectral and timing patterns to reduce clicks, fans and other non-speech sounds. Start at 85%. Increase it for a loud keyboard or lower it to protect very quiet speech.
-- **Classic** runs the earlier model through the beta audio routing. Keep the stable AppImage for a comparison with the original routing as well.
+- **Prefer nearby speech** is optional under **Automatic** sensitivity. After a clear phrase, it makes much quieter voices less likely to reopen the mic. It uses volume and cannot tell who is talking. Leave it off if you speak softly, move away from the mic or share it.
 - **Cancel speaker echo** uses a local copy of playback from your default output while filtering. It helps with audio that speakers feed back into your mic. Vocum discards the reference stream while you listen and resumes it afterwards. If playback is unavailable the noise filter still runs. To test echo cancellation, keep listening off and check the virtual microphone in a recording app.
-- The optional desktop reference stays in memory. Vocum saves your device choice and settings. The app does not record conversations or enroll voices.
+- Vocum keeps the echo reference in memory. It saves device choices and preferences. The optional mic check holds two short takes in memory until you clear them or leave the page.
 
 ### Voice calls and Discord
 
@@ -202,9 +212,9 @@ The footer links open [Vocum.app](https://vocum.app/), [iruixos](https://iruixos
 
 ## What the filter handles
 
-All three filters process 48 kHz audio locally in 10 ms steps. Each returns the previous block. Audio devices, PipeWire, and the calling app add their own delay. A quiet keyboard between words and a click directly over a consonant are different tests. Results vary with the voice, keyboard and microphone position. People talking nearby, music and loud impacts can still pass through. The offline speaker experiment is separate from the app.
+Both filters process 48 kHz audio locally in 10 ms steps. Each returns the previous block. Audio devices, PipeWire, and the calling app add their own delay. A quiet keyboard between words and a click directly over a consonant are different tests. Results vary with the voice, keyboard and microphone position. People talking nearby, music and loud impacts can still pass through. The offline speaker experiment is separate from the app.
 
-[Cadence design and measurements](engine/CADENCE.md) · [Voice controls and echo tests](engine/VOICE.md) · [Temporal training and evaluation](engine/TEMPORAL.md) · [Classic model](engine/MODEL.md)
+[Cadence design and measurements](engine/CADENCE.md) · [Voice controls and echo tests](engine/VOICE.md) · [Temporal training and evaluation](engine/TEMPORAL.md) · [Classic history](engine/MODEL.md)
 
 ## Troubleshooting
 
@@ -218,7 +228,7 @@ All three filters process 48 kHz audio locally in 10 ms steps. Each returns the 
 | `GLIBCXX` or `CXXABI` version missing | Use the bundled download for its C++ runtime. For a `GLIBC` error, check the desktop’s glibc version against the 2.39 minimum. |
 | Saved mic unavailable | Reconnect it, then select **Refresh**. A duplicate device ID is unsafe for automatic selection. |
 | Audio helper stops responding | Check the device, PipeWire and NVIDIA driver, then start again. Vocum stops the session if startup stalls, audio events stop or it cannot confirm a listening change. |
-| CUDA fails to start | For CPU filtering choose Cadence and set **Settings → Microphone → NVIDIA processing GPU** to Automatic. Check for a missing GPU. Run `vocum --list-gpus` locally and `vocum --check` to test the default card. Omit device identifiers from reports. |
+| CUDA fails to start | For CPU filtering choose Cadence and set **Settings → Microphone → NVIDIA processing GPU** to Automatic. Check for a missing GPU. Run `vocum --list-gpus` locally and `vocum --check-temporal` to test the default card. Omit device identifiers from reports. |
 | Your physical mic is missing | Run `vocum --list-inputs` in the same desktop session. Reconnect the mic and open **Settings → Microphone** and click **Refresh**. |
 | Your calling app cannot find Vocum | Start filtering, then run `wpctl status` and look for **Vocum Microphone** under sources. For a PulseAudio client, check `pactl list short sources` and the PipeWire PulseAudio service. |
 
@@ -233,7 +243,7 @@ make -j2
 
 Run `make test` with Qt Test, Python 3, NumPy and OpenSSL installed. The panel tests use an isolated profile, sample audio events and local browser-link checks. They do not need a microphone.
 
-Beta 14 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
+Beta 15 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
 
 ### Rebuild the portable packages
 

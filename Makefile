@@ -97,7 +97,7 @@ $(BUILD)/ui:
 
 $(BUILD)/ui/wayland_icons.o: $(if $(filter $(BUILD)/xdg-icon.o,$(glass_sources)),$(BUILD)/xdg-icon.h)
 $(BUILD)/ui/wayland_blur.o: $(BUILD)/background-effect.h
-$(BUILD)/ui/main.o $(BUILD)/test-panel.o: PKGBUILD
+$(gui_objects) $(BUILD)/test-panel.o: PKGBUILD
 $(BUILD)/ui/%.o: ui/%.cpp Makefile | $(BUILD)/ui
 	$(compile) $(gui_flags) $(gui_defines) -MMD -MP -c "$<" -o "$@"
 
@@ -116,13 +116,16 @@ $(BUILD)/cadence-verified: engine/quality48.safetensors engine/cadence.sha256 | 
 	sha256sum -c engine/cadence.sha256
 	touch "$@"
 
-$(BUILD)/vocum-engine: Makefile PKGBUILD $(engine_sources) engine/temporal.f32 $(BUILD)/cadence-verified audio/routing.hpp $(wildcard engine/*.hpp) $(voice_headers) | $(BUILD)
+$(BUILD)/vocum-engine: Makefile PKGBUILD $(engine_sources) engine/temporal.f32 $(BUILD)/cadence-verified $(wildcard audio/*.hpp engine/*.hpp) $(voice_headers) | $(BUILD)
 	$(compile) -DVOCUM_VERSION='"$(VOCUM_VERSION)"' $(shell $(PKG_CONFIG) --cflags $(engine_libs)) $(engine_sources) $(LDFLAGS) $(shell $(PKG_CONFIG) --libs $(engine_libs)) -ldl -pthread -o "$@"
 
 install: all install-docs
 	install -Dm755 $(BUILD)/vocum "$(DESTDIR)$(PREFIX)/bin/vocum"
 	install -Dm755 $(BUILD)/vocum-engine "$(DESTDIR)$(LIBEXECDIR)/vocum-engine"
 	install -Dm644 resources/vocum.desktop "$(DESTDIR)$(PREFIX)/share/applications/vocum.desktop"
+ifeq ($(findstring beta,$(VOCUM_VERSION)),)
+	sed -i 's/^Name=Vocum Beta$$/Name=Vocum/' "$(DESTDIR)$(PREFIX)/share/applications/vocum.desktop"
+endif
 	install -Dm644 resources/vocum.svg "$(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/vocum.svg"
 
 install-docs:
@@ -139,9 +142,6 @@ install-docs:
 reference_libs = $(shell $(PKG_CONFIG) --cflags --libs gstreamer-fft-1.0)
 temporal_sources = engine/training/temporal_reference.cpp engine/spectrum.cpp engine/temporal.cpp
 model_inputs = $(wildcard engine/*.hpp) engine/temporal.f32
-$(BUILD)/classic-reference: engine/training/reference.cpp engine/spectrum.cpp $(model_inputs) | $(BUILD)
-	$(compile) engine/training/reference.cpp engine/spectrum.cpp $(reference_libs) -o "$@"
-
 $(BUILD)/temporal-reference: $(temporal_sources) $(model_inputs) | $(BUILD)
 	$(compile) $(temporal_sources) $(reference_libs) -o "$@"
 
@@ -174,19 +174,20 @@ $(BUILD)/test-voice: tests/voice.cpp $(voice_sources) engine/spectrum.cpp $(voic
 	$(compile) $(filter %.cpp,$^) $(reference_libs) $(shell $(PKG_CONFIG) --cflags --libs Qt6Core) -o "$@"
 
 .PHONY: test
-test: $(BUILD)/test-models $(BUILD)/cadence-reference $(BUILD)/upstream-reference $(BUILD)/call-reference $(BUILD)/test-echo $(BUILD)/test-voice $(BUILD)/test-playout $(BUILD)/temporal-reference $(BUILD)/classic-reference $(BUILD)/test-panel $(BUILD)/vocum-engine
+test: $(BUILD)/vocum $(BUILD)/test-models $(BUILD)/cadence-reference $(BUILD)/upstream-reference $(BUILD)/call-reference $(BUILD)/test-echo $(BUILD)/test-voice $(BUILD)/test-playout $(BUILD)/temporal-reference $(BUILD)/test-panel $(BUILD)/vocum-engine
 	$(BUILD)/test-echo
 	$(BUILD)/test-voice
 	$(BUILD)/test-playout
 	CUDA_VISIBLE_DEVICES="" $(BUILD)/test-models
 	python3 -B tests/cadence.py $(BUILD)
 	python3 -B tests/gpus.py $(BUILD)/vocum-engine
+	python3 -B tests/profiles.py $(BUILD)/vocum
 	python3 -B tests/panel.py $(BUILD)/test-panel
-	python3 -B engine/training/check_filter.py $(BUILD)/temporal-reference --classic $(BUILD)/classic-reference
+	python3 -B engine/training/check_filter.py $(BUILD)/temporal-reference
 	python3 -B -m unittest discover -s tests
 	python3 -B packaging/appimage/test_apprun.py
 
-$(BUILD)/test-playout: tests/playout.cpp audio/routing.cpp audio/routing.hpp engine/sample.hpp engine/voice_settings.hpp | $(BUILD)
+$(BUILD)/test-playout: tests/playout.cpp audio/routing.cpp $(wildcard audio/*.hpp) engine/sample.hpp engine/voice_settings.hpp | $(BUILD)
 	$(compile) tests/playout.cpp $(shell $(PKG_CONFIG) --cflags --libs libpipewire-0.3) -o "$@"
 
 $(BUILD)/test-panel: $(BUILD)/test-panel.o $(gui_common)

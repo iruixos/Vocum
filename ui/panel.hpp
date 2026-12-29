@@ -32,7 +32,8 @@ class Panel final : public QWidget {
     QComboBox *input, *model;
     QCheckBox *monitor, *echo;
     QSlider *strength;
-    QPushButton *start, *hideButton, *collapse, *settings, *refresh;
+    QPushButton *start, *hideButton, *collapse, *settings, *refresh, *mute;
+    void setMute(bool muted, bool allowed);
 
   protected:
     void paintEvent(QPaintEvent *) override;

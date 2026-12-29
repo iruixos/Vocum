@@ -9,7 +9,7 @@ constexpr int edges[] = {0, 2, 4, 6, 9, 13, 18, 24, 32, 43, 56, 74, 100, 136, 18
 constexpr float epsilon = 1.e-12f;
 }
 
-Activity::Analysis Activity::analyze(VoiceFrame frame, bool classic) {
+Activity::Analysis Activity::analyze(VoiceFrame frame) {
     Analysis result{};
     auto& input = result.features;
     float total = epsilon, kept = 0, maskMean = 0, harmonic = 0, strongest = 0;
@@ -126,7 +126,7 @@ Activity::Analysis Activity::analyze(VoiceFrame frame, bool classic) {
         }
     }
     input[38] = std::log2(energy);
-    input[39] = classic ? 1.f : 0.f;
+    input[39] = 0.f; // Reserved model flag in the trained classifier.
     // An exact mute has no spectral distribution. Keep its arbitrary log
     // values out of the next onset's running history.
     if (energy < 1.e-10f) {

@@ -108,10 +108,12 @@ void VoiceProcessor::limit(float* output) {
     }
 }
 
-VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* output, VoiceSettings options,
+VoiceLevels VoiceProcessor::process(VoiceFrame frame, float* output, VoiceSettings options,
                                     float echoDominance, int strength) {
     const float echo = previousEcho; // The previous hop is the one being emitted.
     previousEcho = echoDominance;
+    const bool nearby = options.nearby && options.sensitivity == Sensitivity::Automatic && strength > 0;
+    if (!nearby || (localFrames && ++localAge >= 600)) localFrames = localAge = 0;
     if (!options.enabled() && !previous.enabled()) {
         headroom = 1.f;
         return {};
@@ -131,7 +133,7 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
     const bool detect = options.autoGain || options.sensitivity == Sensitivity::Automatic;
     bool onset = false, rejected = false, impact = false, speechInWind = false;
     if (detect) {
-        const auto evidence = activity.analyze(frame, classic);
+        const auto evidence = activity.analyze(frame);
         const auto& input = evidence.features;
         // The classifier sees the signal before the 70 Hz high pass.
         // Only veto a gust strong enough to open or renew a hold. Leave
@@ -158,7 +160,7 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
         // Keep speech detection and AGC decisions independent of the dry mix.
         // Non-impulsive onsets with strong mask support get a short lead-in.
         const float retained = input[24];
-        const bool supported = result.probability > .81f && retained > (classic ? .75f : .92f);
+        const bool supported = result.probability > .81f && retained > .92f;
         // Largest one-millisecond share of energy or edge energy in this 20 ms window.
         impact = input[32] >= .25f || input[33] >= .40f;
         // Low voices can score poorly over a fan. Strong, concentrated
@@ -188,7 +190,21 @@ VoiceLevels VoiceProcessor::process(VoiceFrame frame, bool classic, float* outpu
     // Strong airflow can lift the noise floor above a quiet word. Only
     // relax this hop's threshold when the upper bands support speech.
     if (speechInWind) result.threshold = std::min(result.threshold, -56.f);
+    // A sustained foreground phrase can inform the next opening. Don't
+    // interrupt syllables or tighten the threshold within a short pause.
+    // Ease back to the room estimate if the speaker moves away.
+    if (nearby && !hold && localFrames >= 30 && localAge >= 40) {
+        const float decay = std::max(0, localAge - 300) * .12f;
+        result.threshold = std::max(result.threshold, localLevel - 18.f - decay);
+    }
     result.open = shouldOpen(options, result.level, result.probability, result.threshold, echo, onset);
+    if (nearby && result.open && !impact && !rejected && echo < .25f && result.probability >= .93f &&
+        result.level > background + 10.f) {
+        // Pre-gain levels keep the estimate independent of volume and AGC.
+        localFrames = std::min(localFrames + 1, 60);
+        localLevel += (result.level - localLevel) / localFrames;
+        localAge = 0;
+    }
 
     float nextGain = 0;
     bool fadeBoost = false;

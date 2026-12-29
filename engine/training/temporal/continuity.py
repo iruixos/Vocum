@@ -13,7 +13,7 @@ from evaluate import filter_audio, fixture
 
 
 def run(root, out, build, cadence=False):
-    models = [("classic", 0.85), ("temporal", 0.85), ("temporal", 1.0)]
+    models = [("temporal", 0.85), ("temporal", 1.0)]
     if cadence:
         models.extend([("cadence", 0.85), ("cadence", 1.0)])
     rng = np.random.default_rng(90839)

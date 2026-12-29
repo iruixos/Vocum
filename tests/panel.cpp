@@ -106,7 +106,8 @@ void testLinks(QWidget *panel) {
         }
         grab(dialog, "attributions");
         press(dialog, "openNotices");
-        check(links.last == QUrl("https://github.com/iruixos/Vocum/blob/beta/1.3/THIRD-PARTY.md"), "full notices");
+        check(links.last == QUrl(beta ? "https://github.com/iruixos/Vocum/blob/beta/1.3/THIRD-PARTY.md" :
+                                 "https://github.com/iruixos/Vocum/blob/main/THIRD-PARTY.md"), "full notices");
         press(dialog, "closeAttributions");
         check(qApp->activeModalWidget() == panel && !panel->findChild<QDialog *>("vocumAttributions") &&
                   get(panel, "navAbout")->isChecked(), "close returns to About");
@@ -360,7 +361,7 @@ void testMarks(VocumWindow &window) {
         auto *d = settings(window);
         press(d, "navThemes");
         press(d, "theme-" + themeSlug(style.id));
-        for (const auto &page : {"Appearance", "Themes", "Microphone", "Voice", "Startup", "Updates",
+        for (const auto &page : {"Appearance", "Themes", "Microphone", "Voice", "Mic check", "Startup", "Updates",
                                  "Compatibility", "About"}) {
             press(d, QString("nav") + page);
             auto *area = qobject_cast<QScrollArea *>(d->findChild<QStackedWidget *>()->currentWidget());
@@ -459,7 +460,7 @@ void testMarks(VocumWindow &window) {
     press(d, "saveSettings");
     QFile marker(QDir::homePath() + "/passed-settings");
     check(marker.open(QFile::WriteOnly), "Settings test marker");
-    std::puts("PASS all eight Settings pages, embedded Updates and confirmation marks across 12 themes");
+    std::puts("PASS all nine Settings pages, embedded Updates and confirmation marks across 12 themes");
 }
 
 void testCompare(VocumWindow &window) {
@@ -604,7 +605,7 @@ void testPreview(VocumWindow &window) {
     press(d, "voiceLowCut");
     press(d, "settingsListen");
     waitListen(true);
-    check(strength->value() == 51 && echo->isChecked() && model->currentData() == "classic", "live draft");
+    check(strength->value() == 51 && echo->isChecked() && model->currentData() == "temporal", "live draft");
     check(!QSettings().contains("voiceProcessing") && !QSettings().contains("model") &&
           !QSettings().contains("strength") && !QSettings().contains("cancelEcho"), "draft stays out of storage");
     check(QTest::qWaitFor([&] { return get<QLabel>(d, "voiceStatus")->text().contains("Gain +4"); }),
@@ -613,7 +614,7 @@ void testPreview(VocumWindow &window) {
     d->close();
     settle();
     waitListen(false);
-    check(strength->value() == 85 && !echo->isChecked() && model->currentData() == "temporal",
+    check(strength->value() == 85 && !echo->isChecked() && model->currentData() == "cadence",
           "X restores the live filter");
     monitor->click();
     waitListen(true);
@@ -642,13 +643,13 @@ void testPreview(VocumWindow &window) {
     const auto stored = QSettings().value("voiceProcessing").toByteArray();
     auto saved = parseVoice(QJsonDocument::fromJson(stored).object());
     check(saved && saved->volumeDb == -4 && saved->autoGain && QSettings().value("cancelEcho").toBool() &&
-           QSettings().value("model") == "classic" && QSettings().value("strength").toInt() == 78,
+           QSettings().value("model") == "temporal" && QSettings().value("strength").toInt() == 78,
           "save commits already-previewed audio");
     d = open();
     press(d, "restoreDefaults");
     check(strength->value() == 85 && !echo->isChecked(), "defaults preview");
     press(d, "cancelSettings");
-    check(strength->value() == 78 && echo->isChecked() && model->currentData() == "classic" &&
+    check(strength->value() == 78 && echo->isChecked() && model->currentData() == "temporal" &&
           QSettings().value("voiceProcessing").toByteArray() == stored, "cancel restores committed draft");
     d = open();
     get(d, "settingsListen")->click();
@@ -685,7 +686,7 @@ void testPreview(VocumWindow &window) {
 
 void testSettings(VocumWindow &window) {
     auto *d = settings(window);
-    for (const auto &page : {"Microphone", "Voice", "Startup", "Updates", "Compatibility", "About"}) {
+    for (const auto &page : {"Microphone", "Voice", "Mic check", "Startup", "Updates", "Compatibility", "About"}) {
         press(d, QString("nav") + page);
         if (QString(page) == "Microphone")
             check(QTest::qWaitFor([&] { return get<QComboBox>(d, "processingGpu")->count() == 3; }), "GPU list");
@@ -994,7 +995,7 @@ void testLiveThemes(VocumWindow &window, bool change) {
             check(monitor->isChecked() == listen && echo->isChecked() &&
                   get<QSlider>(&window, "suppression")->value() == 85 &&
                   get<QComboBox>(&window, "inputMicrophone")->currentData() == "sample" &&
-                  get<QComboBox>(&window, "noiseFilter")->currentData() == "temporal",
+                  get<QComboBox>(&window, "noiseFilter")->currentData() == "cadence",
                   "live preview preserves monitored input, model, echo and strength");
         }
         press(d, listen ? "saveSettings" : "cancelSettings");
@@ -1205,7 +1206,11 @@ void testVersionPicker(VocumWindow &window) {
     auto *notes = get<QTextBrowser>(confirmation, "updateNotes");
     check(confirmation->parentWidget() == editor && qApp->activeModalWidget() == confirmation &&
               !notes->toPlainText().contains("unavailable for this build"), "read the packaged notes in Settings");
-    check(!notes->verticalScrollBar()->maximum() || confirmation->height() >= editor->height(),
+    const int available = qMin(editor->height(), editor->screen()->availableGeometry().height() - 60);
+    if (notes->verticalScrollBar()->maximum() && confirmation->height() < available)
+        std::fprintf(stderr, "Notes height %d, limit %d, viewport %d, scroll %d\n",
+                     confirmation->height(), available, notes->viewport()->height(), notes->verticalScrollBar()->maximum());
+    check(!notes->verticalScrollBar()->maximum() || confirmation->height() >= available,
           "notes scroll only if the parent has no more room");
     grab(confirmation, "installed" + suffix);
     press(confirmation, "closeConfirmation");
@@ -1332,7 +1337,7 @@ void testTray(VocumWindow &window) {
     auto *tray = window.findChild<QSystemTrayIcon *>();
     check(window.hasTray() && tray && tray->isVisible(), "tray is visible");
     for (auto *a : tray->contextMenu()->actions())
-        if (a->text() == "Open Vocum Beta") a->trigger();
+        if (a->text() == "Open " + appTitle()) a->trigger();
     check(window.isVisible() && get(&window, "monitorOutput")->isEnabled(), "reopen after X");
     auto *editor = settings(window);
     const bool reduced = get(editor, "reduceMotion")->isChecked();
@@ -1358,10 +1363,14 @@ void testTray(VocumWindow &window) {
 } // namespace
 
 int main(int argc, char **argv) {
+    if (argc == 2 && QByteArray(argv[1]) == "--profile-name") {
+        std::puts(qPrintable(vocum::profileName()));
+        return 0;
+    }
     QApplication app(argc, argv);
     check(QFileInfo(enginePath()).canonicalFilePath() == qEnvironmentVariable("TEST_VOCUM_ENGINE"),
           "test engine not installed");
-    app.setApplicationName("VocumBeta");
+    app.setApplicationName(vocum::profileName());
     app.setOrganizationName("Vocum");
     app.setApplicationVersion(VOCUM_VERSION);
     app.setStyle("Fusion");
@@ -1379,6 +1388,66 @@ int main(int argc, char **argv) {
     auto *start = get<QPushButton>(&window, "primary");
     auto *slider = get<QSlider>(&window, "suppression");
     QTimer::singleShot(0, &app, [&] {
+        if (scenario == "--privacy") {
+            check(QTest::qWaitFor([&] { return start->isEnabled(); }), "devices for migration");
+            check(model->count() == 2 && model->findData("classic") < 0 && model->currentData() == "cadence" &&
+                  QSettings().value("model") == "cadence" && slider->value() == 69, "retired selection migrated");
+            auto *mute = get(&window, "muteMic");
+            check(!mute->isEnabled(), "mute unavailable on standby");
+            start->click();
+            check(QTest::qWaitFor([&] { return mute->isEnabled(); }), "mute enabled for filtering");
+            auto muted = [&](bool yes) {
+                check(QTest::qWaitFor([&] { return mute->isEnabled() && mute->property("muted").toBool() == yes; }),
+                      "mute acknowledged");
+                check(monitor->isEnabled() != yes, "Listen disabled while muted");
+            };
+            mute->click();
+            muted(true);
+            grab(&window, "muted");
+            for (auto *a : window.findChild<QSystemTrayIcon *>()->contextMenu()->actions())
+                if (a->text() == "Unmute microphone") a->trigger();
+            muted(false);
+            QTest::keyClick(&window, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+            muted(true);
+            auto *d = settings(window);
+            press(d, "navMic check");
+            check(!get(d, "recordCheck")->isEnabled(), "mic check disabled in a call");
+            check(get<QLabel>(d, "streamTiming")->text().contains("0.78"), "processing time visible");
+            QTest::keyClick(d, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+            muted(false);
+            grab(d, "live-timing");
+            press(d, "cancelSettings");
+            start->click();
+            check(QTest::qWaitFor([&] { return model->isEnabled() && !mute->isEnabled() &&
+                                              start->text().contains("Start"); }), "call stopped");
+            d = settings(window);
+            press(d, "navVoice");
+            get<QComboBox>(d, "voiceSensitivity")->setCurrentIndex(1);
+            auto *nearby = get(d, "voiceNearby");
+            check(nearby->isVisible() && !nearby->isChecked(), "nearby preference off by default");
+            press(d, "voiceNearby");
+            press(d, "cancelSettings");
+            d = settings(window);
+            press(d, "navMic check");
+            grab(d, "mic-check");
+            press(d, "recordCheck");
+            check(QTest::qWaitFor([&] { return get(d, "playOriginal")->isEnabled(); }), "check ready");
+            check(get<QLabel>(d, "checkResults")->text().contains("17.3 dB quieter"), "matched levels visible");
+            grab(d, "mic-check-results");
+            press(d, "playOriginal");
+            check(QTest::qWaitFor([&] { return !get(d, "playOriginal")->isEnabled(); }), "playing original");
+            press(d, "playFiltered");
+            check(QTest::qWaitFor([&] { return !get(d, "playFiltered")->isEnabled(); }), "playing filtered");
+            press(d, "stopReplay");
+            check(QTest::qWaitFor([&] { return !get(d, "stopReplay")->isEnabled(); }), "replay stopped");
+            press(d, "navVoice");
+            check(QTest::qWaitFor([&] { return start->text().contains("Start"); }), "leave clears recording");
+            press(d, "navMic check");
+            check(!get(d, "playOriginal")->isEnabled(), "no replay after dismissal");
+            press(d, "cancelSettings");
+            app.quit();
+            return;
+        }
         if (scenario == "--login-settings") {
             auto *retry = get<QTimer>(&window, "loginRetry");
             check(QTest::qWaitFor([&] { return retry->isActive(); }), "login waiting for a saved input");
@@ -1576,8 +1645,8 @@ int main(int argc, char **argv) {
         }
         if (scenario == "--cadence" || scenario == "--cadence-cpu") {
             const bool cpu = scenario == "--cadence-cpu";
-            check(model->count() == 3 && model->findText("Cadence") == model->findData("cadence"),
-                  "three filters and stable Cadence identity");
+            check(model->count() == 2 && model->findText("Cadence") == model->findData("cadence"),
+                  "two filters and stable Cadence identity");
             if (!cpu) {
                 auto *d = settings(window);
                 press(d, "navVoice");
@@ -1628,7 +1697,7 @@ int main(int argc, char **argv) {
             return;
         }
         if (scenario == "--return") {
-            check(model->currentData() == "classic" && echo->isChecked() && !monitor->isChecked(), "saved audio");
+            check(model->currentData() == "temporal" && echo->isChecked() && !monitor->isChecked(), "saved audio");
             check(window.height() < 120 && get(&window, "toggleDock")->isVisible(), "compact Dock persisted");
             check(currentStyle().id == Theme::Developer && currentStyle().selection == QColor("#9b1b30"),
                   "Developer restored");
@@ -1645,7 +1714,7 @@ int main(int argc, char **argv) {
             press(d, "saveSettings");
             check(currentStyle().id == Theme::Dark && !get(&window, "toggleDock")->isVisible(), "restored Orbit");
             check(loginMode() == LoginMode::Off && !QSettings().value("minimiseToTray").toBool(), "startup reset");
-            check(model->currentData() == "temporal" && !echo->isChecked(), "audio defaults");
+            check(model->currentData() == "cadence" && !echo->isChecked(), "audio defaults");
             app.quit();
             return;
         }
@@ -1672,11 +1741,11 @@ int main(int argc, char **argv) {
                 check(!window.close() && !window.isVisible(), "tray hidden on X");
                 auto *tray = window.findChild<QSystemTrayIcon *>();
                 for (auto *a : tray->contextMenu()->actions())
-                    if (a->text() == "Quit Vocum Beta") a->trigger();
+                    if (a->text() == "Quit " + appTitle()) a->trigger();
             }
             return;
         }
-        check(model->currentData() == "temporal" && !echo->isChecked(), "initial model and echo");
+        check(model->currentData() == "cadence" && !echo->isChecked(), "initial model and echo");
         check(window.close() && !window.isVisible(), "default X exits even with tray");
         window.show();
         grab(&window, "preview-beta");
@@ -1685,13 +1754,13 @@ int main(int argc, char **argv) {
         testThemes(window);
         testSettings(window);
         start->click();
-        check(QTest::qWaitFor([&] { return monitor->isEnabled(); }), "Temporal started");
+        check(QTest::qWaitFor([&] { return monitor->isEnabled(); }), "Cadence started");
         check(model->isEnabled() && echo->isEnabled(), "live model and echo");
-        grab(&window, "temporal");
+        grab(&window, "cadence");
         testDock(window);
         testTray(window);
         start->click();
-        check(QTest::qWaitFor([&] { return model->isEnabled(); }), "Temporal stopped");
+        check(QTest::qWaitFor([&] { return model->isEnabled(); }), "Cadence stopped");
         model->setCurrentIndex(1);
         echo->click();
         start->click();
@@ -1703,7 +1772,7 @@ int main(int argc, char **argv) {
         check(echo->accessibleDescription() == "Paused while listening", "missing echo pause notice");
         grab(&window, "monitor");
         start->click();
-        check(QTest::qWaitFor([&] { return model->isEnabled(); }), "Classic stopped");
+        check(QTest::qWaitFor([&] { return model->isEnabled(); }), "Temporal stopped");
         check(!monitor->isChecked() && echo->isChecked(), "listening reset");
         press(&window, "toggleDock");
         app.quit();

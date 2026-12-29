@@ -1,3 +1,4 @@
+#include "identity.hpp"
 #include "instance.hpp"
 
 #include <KDBusService>
@@ -17,7 +18,8 @@ void connectGuiActivation(KDBusService *service, QWidget &panel) {
     if (!service) return;
     QObject::connect(service, &KDBusService::activateRequested, &panel,
                      [&panel](const QStringList &arguments, const QString &) {
-        if (arguments.contains("--login") || arguments.contains("--login-filter")) return;
+        if (arguments.contains("--login") || arguments.contains("--login-filter") ||
+            arguments.contains(loginFlag(true)) || arguments.contains(loginFlag(false))) return;
         if (panel.isMinimized()) panel.showNormal();
         else panel.show();
         KWindowSystem::updateStartupId(panel.windowHandle());

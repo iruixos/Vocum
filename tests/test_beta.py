@@ -80,6 +80,7 @@ class Beta(unittest.TestCase):
         self.assertEqual("beta-1.3.0-12", release_tag("1.3.0beta12"))
         self.assertEqual("beta-1.3.0-13", release_tag("1.3.0beta13"))
         self.assertEqual("beta-1.3.0-14", release_tag("1.3.0beta14"))
+        self.assertEqual("beta-1.3.0-15", release_tag("1.3.0beta15"))
         self.assertEqual("beta-1.3.0-1-r2", release_tag("1.3.0beta1", 2))
         self.assertEqual("release-1.2.4", release_tag("1.2.4"))
         self.assertEqual("release-1.2.4-r2", release_tag("1.2.4", 2))
@@ -87,7 +88,7 @@ class Beta(unittest.TestCase):
         self.assertEqual(re.search(r"^Version:\s+(\S+)", spec, re.MULTILINE)[1], VERSION)
         info = ET.parse(SOURCE / "packaging/flatpak/com.iruixos.Vocum.metainfo.xml")
         release = info.find("./releases/release")
-        self.assertEqual(release.attrib["version"], VERSION)
+        self.assertEqual(release.attrib["version"], VERSION.replace("beta", "~beta"))
         if "beta" in VERSION:
             self.assertEqual(release.attrib["type"], "development")
         self.assertTrue(changes().strip())
@@ -102,7 +103,19 @@ class Beta(unittest.TestCase):
     def test_source_inventory(self):
         files = self.source_files(SOURCE)
         self.assertEqual(len(files), len(set(files)))
+        retired = {
+            "engine/kernel.hpp", "engine/mask.cu", "engine/network.hpp", "engine/weights.hpp",
+            "engine/training/frontend.cpp", "engine/training/reference.cpp",
+            "engine/training/embed-kernel.sh",
+        }
+        self.assertFalse(retired.intersection(files))
         for path in (
+            "ui/identity.hpp",
+            "audio/mic_check.hpp",
+            "audio/timing.hpp",
+            "tests/profiles.py",
+            "tests/speech_calls.py",
+            "resources/preview-mic-check.png",
             "engine/temporal.f32",
             "engine/cadence.cpp",
             "engine/cadence_model.cpp",

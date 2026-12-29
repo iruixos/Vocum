@@ -1,4 +1,4 @@
-"""Stress the production CUDA helper with isolated synthetic nodes. Requires a working GPU and WirePlumber 0.5+."""
+"""Stress the production helper with isolated synthetic nodes and WirePlumber 0.5+."""
 import argparse
 from contextlib import ExitStack, contextmanager
 import json
@@ -43,7 +43,7 @@ def event(proc, kind, timeout=12):
     raise RuntimeError(f"Timed out waiting for {kind}")
 
 
-def live_controls(engine, run, command, wait):
+def live_controls(engine, run, command, wait, cpu):
     """Use only the private sine source, the null sink and the real 48 kHz engine."""
     def graph():
         return {node["info"]["props"].get("node.name"): node["info"]["props"]["object.serial"]
@@ -93,11 +93,51 @@ def live_controls(engine, run, command, wait):
     stop()
     print("PASS standby Listen captures and plays without publishing a microphone or tapping playback", flush=True)
 
+    proc = launch("--mic-check")
+    change(monitor=True)
+    for _ in range(115):
+        step = event(proc, "check")
+        if step["state"] == "ready":
+            break
+        assert step["state"] == "recording" and 0 <= step["position"] < 1000
+        if step["position"] % 200 == 0:
+            assert not {"vocum.microphone", "vocum.monitor", "vocum.echo-reference"} & graph().keys()
+    assert step["state"] == "ready" and step["speech"] is False  # Constant sine, no contrast
+    wait(lambda: "vocum.capture" not in graph(), "Recording continued after the check")
+    for track in ("original", "filtered"):
+        change(replay=track)
+        for _ in range(60):
+            step = event(proc, "check")
+            if step["state"] == track and step["position"] > 15:
+                break
+        assert step["state"] == track and step["position"] > 15, step
+        assert "vocum.monitor" in graph()
+        assert not {"vocum.microphone", "vocum.capture", "vocum.echo-reference"} & graph().keys()
+    change(replay="stop")
+    wait(lambda: "vocum.monitor" not in graph(), "Replay didn't release headphones")
+    stop()
+    print("PASS private 10 s check, no graph publication, capture closed before A/B, stop and erase", flush=True)
+
     proc = launch()
     original = graph()["vocum.microphone"]
+    ready = levels(model="cadence")
+    telemetry = ready["inputOnly"] is False and not any(key not in ready for key in ("p95", "lost", "late", "queued"))
+    assert telemetry and ready["output"] > .01
+    for _ in range(3):
+        change(mute=True)
+        assert event(proc, "mute")["muted"]
+        assert levels(muted=True)["output"] == 0
+        change(monitor=True)
+        assert not event(proc, "monitor")["enabled"]
+        assert graph()["vocum.microphone"] == original and "vocum.monitor" not in graph()
+        change(mute=False)
+        assert not event(proc, "mute")["muted"]
+        assert levels(muted=False)["output"] > .01
+    print("PASS default Cadence, mute cycles, no playback while muted, same virtual node and live timing", flush=True)
     v = dict(sensitivity="open", threshold=-48, lowCut=False, autoGain=False, target=-22)
-    for db, model in ((24, "classic"), (-24, "temporal"), (6, "cadence"), (-6, "classic"), (0, "cadence"), (0, "temporal")):
+    for db, model in ((24, "cadence"), (-24, "temporal"), (6, "cadence"), (-6, "temporal"), (0, "cadence"), (0, "temporal")):
         change(voice=dict(v, volumeDb=db), model=model)
+        if cpu: model = "cadence"
         levels(model=model, volumeDb=db)
         # Discard the peak window spanning the live change and the gain ramp.
         event(proc, "levels")
@@ -106,7 +146,7 @@ def live_controls(engine, run, command, wait):
     change(voice=dict(v, volumeDb=25), model="bad", echo="bad")
     for _ in range(2):
         row = event(proc, "levels")
-        assert row["model"] == "temporal" and row["volumeDb"] == 0
+        assert row["model"] == ("cadence" if cpu else "temporal") and row["volumeDb"] == 0
     for percent in (0, 50, 85, 100, 0):
         change(strength=percent)
         levels(strength=percent)
@@ -127,15 +167,18 @@ def live_controls(engine, run, command, wait):
         change(echo=False)
         wait(lambda: "vocum.echo-reference" not in graph(), "Live echo did not stop")
         assert graph()["vocum.microphone"] == original
-    print("PASS live volume +24/-24/+6/-6/0 dB, all three models, echo and Listen on one virtual mic.",
+    print("PASS live volume +24/-24/+6/-6/0 dB, echo and Listen on one virtual mic.",
           "Underruns", stop(), flush=True)
 
 
-def check(engine, home, disconnect):
+def check(engine, home, disconnect, cpu):
     env = dict(HOME=str(home), PATH=os.defpath, LANG="C.UTF-8", XDG_RUNTIME_DIR=str(home),
                XDG_CONFIG_HOME=str(home / "config"), XDG_STATE_HOME=str(home / "state"),
                XDG_CACHE_HOME=str(home / "cache"), XDG_DATA_HOME=str(home / "data"),
-               PIPEWIRE_RUNTIME_DIR=str(home), PIPEWIRE_REMOTE="pipewire-0")
+               PIPEWIRE_RUNTIME_DIR=str(home), PIPEWIRE_REMOTE="pipewire-0",
+               DBUS_SESSION_BUS_ADDRESS="disabled:", DBUS_SYSTEM_BUS_ADDRESS="disabled:")
+    if cpu:
+        env["CUDA_VISIBLE_DEVICES"] = ""
 
     def command(*args):
         return sp.check_output(args, env=env, timeout=8, text=True)
@@ -169,7 +212,7 @@ def check(engine, home, disconnect):
                        "node.virtual = true }", "-", stdin=tone)
 
         def start():
-            return run(engine, "--input", "vocum.test.source", "--strength", "85", "--model", "temporal",
+            return run(engine, "--input", "vocum.test.source", "--strength", "85", "--model", "cadence",
                        "--echo", stdin=sp.PIPE, stdout=sp.PIPE, bufsize=0)
 
         def nodes():
@@ -178,7 +221,7 @@ def check(engine, home, disconnect):
         source = generator()
         wait(lambda: "vocum.test.source" in nodes(), "Missing source")
         if not disconnect:
-            live_controls(engine, run, command, wait)
+            live_controls(engine, run, command, wait, cpu)
         proc = start()
         event(proc, "ready")
         event(proc, "levels")
@@ -229,7 +272,8 @@ def check(engine, home, disconnect):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("engine", type=Path)
+    parser.add_argument("--cpu", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="vocum-recovery-") as tmp:
         for disconnect in (True, False):
-            check(args.engine.resolve(), Path(tmp), disconnect)
+            check(args.engine.resolve(), Path(tmp), disconnect, args.cpu)

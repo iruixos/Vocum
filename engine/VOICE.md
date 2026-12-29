@@ -1,6 +1,6 @@
 # Voice controls and speaker echo
 
-[Set up a voice call](../README.md#voice-calls-and-discord) · [Cadence](CADENCE.md) · [Temporal](TEMPORAL.md) · [Classic](MODEL.md) · [Recording credits](../THIRD-PARTY.md#temporal-training-and-evaluation)
+[Set up a voice call](../README.md#voice-calls-and-discord) · [Cadence](CADENCE.md) · [Temporal](TEMPORAL.md) · [Classic history](MODEL.md) · [Recording credits](../THIRD-PARTY.md#temporal-training-and-evaluation)
 
 **Start with Cadence or Temporal at 85% and Settings → Voice & Filter → Use call settings.** The preset enables automatic sensitivity and gain at −22 dBFS. With headphones on, choose **Listen** and adjust **Microphone volume** while speaking. Stop listening before trying speaker echo cancellation.
 
@@ -10,7 +10,7 @@
 
 **While filtering**, your call hears edits immediately. **Save settings** commits them. **Cancel**, Escape or × restores the previous controls and listening state. The app never saves Listen as a startup preference. Beta 5 profiles load with volume at 0 dB.
 
-Vocum processes sound locally. It retains no voice profile or recording. A second person in the room can open the gate. The gate is a convenience for calls, so use a physical mute for privacy. A call service can still gate, compress or transmit the incoming sound according to its own settings.
+Vocum processes sound locally. It builds no voice profile. The optional ten-second mic check holds the original and filtered tracks in memory for playback until cleared or dismissed. A second person in the room can open the gate. The gate is a convenience for calls, so use a physical mute for privacy. A call service can still gate, compress or transmit the incoming sound according to its own settings.
 
 ## What runs on the audio worker
 
@@ -21,7 +21,7 @@ Capture and the virtual microphone share a PipeWire scheduling group. Listen and
 | Stage | Behaviour |
 | --- | --- |
 | Optional speaker echo | Match the default output monitor to the microphone. Remove the estimated speaker signal before denoising. Apply residual suppression during synthesis. |
-| Noise filter | Temporal and Classic estimate a spectral mask on the GPU. Cadence guides a complex GigaEdge mask with the Temporal estimate and uses that estimate for speech detection. The strength slider blends the denoised result with the delayed input. |
+| Noise filter | Temporal estimates a spectral mask on the GPU. Cadence guides a complex GigaEdge mask with the Temporal estimate and uses that estimate for speech detection. The strength slider blends the denoised result with the delayed input. |
 | Optional low cut | A two-pole 70 Hz Butterworth high-pass reduces boom and vibration. Switching it crossfades across a block. |
 | Activity and level | Inspect the speech mask before strength blending, the analysis samples and recent history. Measure the filtered signal in dBFS before gain. |
 | Sensitivity | Keep the signal open, open on a manual level, or require speech evidence and a level above the estimated room floor. |
@@ -32,9 +32,9 @@ The UI reports the loudest 10 ms RMS level in each 100 ms interval, the latest g
 
 **GPU selection.** The microphone page asks the helper for compatible CUDA devices on demand. Automatic tries compatible devices in order until it can create a context. Explicit choices are matched by the [CUDA device UUID](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__DEVICE.html) on each new session. The [PCI bus address](https://docs.nvidia.com/cuda/cuda-driver-api/group__CUDA__MEM.html) is a display label. A missing or ambiguous selection blocks filtering until the user selects a different card or Automatic. Closing without saving discards a draft choice.
 
-On CUDA, the worker prepares all three models before capture. Temporal and Cadence share Temporal history. Switching to or from Classic resets the feature history while retaining the overlap between blocks. Cadence warms up for one block before fading in. With Automatic and no usable CUDA, Cadence runs entirely on the CPU and the model selector is locked until the session stops. Echo cancellation opens and releases the playback reference independently.
+On CUDA, the worker prepares both filters before capture. Temporal and Cadence share Temporal history. Cadence is the default for new installations. Beta 15 migrates saved Classic choices to Cadence and preserves explicit Temporal choices. Cadence warms up for one block before fading in. With Automatic and no usable CUDA, Cadence runs entirely on the CPU and the model selector is locked until the session stops. Echo cancellation opens and releases the playback reference independently.
 
-Vocum reads one set of processing controls for each 10 ms block. The worker replaces non-finite input with zero and bounds samples to ±2 before raw monitoring and filtering. All three filters emit silence for a full block of digital zeros, even when the neighboring analysis window contains speech. This test has no amplitude threshold. A quiet signal still reaches the filter. Use a hardware mute for privacy.
+Vocum reads one set of processing controls for each 10 ms block. The worker replaces non-finite input with zero and bounds samples to ±2 before raw monitoring and filtering. Both filters emit silence for a full block of digital zeros, even when the neighboring analysis window contains speech. This test has no amplitude threshold. A quiet signal still reaches the filter. Use a hardware mute for privacy.
 
 ### Sensitivity and gain
 
@@ -60,11 +60,21 @@ Digital mute, a closed gate, likely impacts, loud arrivals and speaker playback 
 
 Since Beta 8 a pause of 240 ms suspends positive gain. The processor keeps the last correction available for up to 1.5 seconds. Three consecutive qualifying speech blocks are needed to bring it back. The return starts with at most 9 dB of remembered correction, ramps by at most 4 dB per 10 ms block and continues with the normal slower attack. A louder return reduces the requested correction. Disabling automatic gain clears the memory. This uses the existing activity estimate, block size and limiter. Neither denoiser needs new weights.
 
+### Nearby speech, mute and private checks
+
+With **Automatic** sensitivity and nonzero suppression, **Prefer nearby speech** can learn the typical pre-gain level of a clear phrase from at least 30 qualifying 10 ms blocks. After a pause it can raise the reopening threshold for much quieter sounds. The estimate expires after six seconds without another qualifying block. Turning the option off, choosing another sensitivity mode or setting suppression to zero clears the reference. It starts off. It cannot identify a speaker or measure distance and can miss quiet word starts.
+
+Mute leaves Vocum Microphone connected. The audio worker invalidates queued audio, resets filter and speech history and discards the first input buffer on unmute. The shortcut works when Vocum has focus. A missing helper acknowledgement stops the session. Mute affects the virtual input only.
+
+Start **Mic check** in standby. It compares the same ten seconds of microphone input before and after filtering, aligned for the 480-sample filter delay. Stay quiet for two seconds and speak for eight. The helper stores two mono float32 tracks in memory, about 3.84 MB in total. It closes capture before playback and creates no virtual microphone. Clear the check or leave the page to release the samples. A level change alone cannot tell you whether words stayed clear. Use headphones and compare the takes.
+
+During filtering the same page shows processing time, missed 10 ms deadlines, underruns and lost samples. Four affected blocks in a rolling second trigger a temporary request for normal buffers when shorter buffers are selected. A retry needs 15 healthy seconds. Repeated failed retries increase this to at most 120 seconds. PipeWire controls the actual graph size. Overload never switches the outgoing stream to raw input.
+
 ### Local recording setup
 
 The filtering worker updates the `vocum.sampler.v1` property of its PipeWire output node when the applied setup changes. Local clients with read access to this node can inspect the compact JSON. It carries the worker version, model, suppression percentage, sensitivity mode and threshold, automatic gain and target, low cut, output volume, requested and active echo cancellation, listening mode and GPU model names with an automatic/manual selection flag and index. It excludes hardware IDs and audio samples. A private standby Listen session creates no Vocum Microphone node.
 
-The `model` field is `temporal`, `classic` or `cadence`. CPU-only Cadence reports a selected GPU index of −1. Sampler follows the linked microphone and adds its label and the local operating system when the user records. It keeps approximate frame offsets for observed changes, including unsaved previews and reversions. The property is optional. Older helpers and a server that does not expose it still allow audio capture with partial setup information.
+The `model` field is `cadence` or `temporal` in Beta 15. Older versions also used `classic`. CPU-only Cadence reports a selected GPU index of −1. Sampler follows the linked microphone and adds its label and the local operating system when the user records. It keeps approximate frame offsets for observed changes, including unsaved previews and reversions. The property is optional. Older helpers and a server that does not expose it still allow audio capture with partial setup information.
 
 ### Echo cancellation
 
@@ -88,6 +98,8 @@ The two small classifiers run on the CPU. They share a bounded normalization pas
 | [Independent sound after echo cancellation](training/temporal/echo_guard.py) | 32 current and 32 recent error and echo measurements, then 24 and 12 units | 1,208 and 136 eight-second mixtures | 16 / 16 | 0.21170 | 0.96613 |
 
 The speech training labels use clean energy in the emitted hop and the other half of the available window. The echo experiment uses 1,080 training and 120 validation rooms with speech. Labels compare local and reflected energy, including interruptions and non-speech sounds. Another 128 training and 16 validation mixtures use synthetic broadband interruptions at known times, with playback delays up to 910 ms. The selection criterion is minimum validation log loss. Scores describe frame classification on these mixtures. The actual gate uses separate thresholds and timing, so these scores cannot predict how often a call transmits.
+
+The original activity detector used examples from both historical filters. Beta 15 keeps the trained weights and supplies the Temporal features for both current filters. For the original training sources use [Beta 14](https://github.com/iruixos/Vocum/tree/beta-1.3.0-14/engine/training).
 
 ## Beta 5 regression results
 
@@ -137,8 +149,12 @@ cmp engine/echo_weights.hpp "$experiment/echo/echo_weights.hpp"
 
 The original fits used an RTX 5080 for the activity feature extraction. Changes in CUDA, the numerical libraries or architecture can affect exact weights. Compare the validation runs and rendered signals as well as the file hashes.
 
+### Two voices and an echo path
+
+Run `python3 -IB tests/speech_calls.py build/call-reference first.wav second.wav` with two different speech samples, each at least four seconds long, mono PCM16 at 48 kHz. It uses Cadence on the CPU. It tests both speakers in both roles with a pause, a level change and a simulated routing change. It measures the near voice and echo separately and opens no audio device. The WAV files stay outside the repository.
+
 ### File-only comparison runner
 
-`build/call-reference temporal 85` reads one 480-sample little-endian float32 microphone block at a time from standard input. Use `classic` for the older model or `cadence` for the combined filter. A final `low-cut` argument enables rumble reduction for all three voice modes. With a final `echo` argument, supply a matching 480-sample playback block immediately after each microphone block. Append a zero block for each stream and discard the first result to align the output.
+`build/call-reference temporal 85` reads one 480-sample little-endian float32 microphone block at a time from standard input. Use `cadence` for the combined filter. A final `low-cut` argument enables rumble reduction for all three voice modes. With a final `echo` argument, supply a matching 480-sample playback block immediately after each microphone block. Append a zero block for each stream and discard the first result to align the output.
 
-Each result contains 1,927 float32 values. The first four groups of 480 samples are the filter alone, automatic sensitivity alone after the filter, automatic gain alone after the filter, and both options. Seven values follow for speech probability, open flag, level, threshold, gain, limiting flag and echo dominance. The last value describes the current capture block. The processor uses the preceding echo decision for the emitted audio. The runner opens no microphone. Temporal and Classic require CUDA. Use `CUDA_VISIBLE_DEVICES="" build/call-reference cadence 85` for an offline CPU check.
+Each result contains 1,927 float32 values. The first four groups of 480 samples are the filter alone, automatic sensitivity alone after the filter, automatic gain alone after the filter, and both options. Seven values follow for speech probability, open flag, level, threshold, gain, limiting flag and echo dominance. The last value describes the current capture block. The processor uses the preceding echo decision for the emitted audio. The runner opens no microphone. Temporal requires CUDA. Use `CUDA_VISIBLE_DEVICES="" build/call-reference cadence 85` for an offline CPU check.

@@ -1,6 +1,12 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 14.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 15.
+
+## Beta 15, local comparison and call controls
+
+We implemented the mic check, mute, processing counters, buffer retry logic and relative speech level option in Vocum’s existing C++ engine and Qt interface. We reviewed [OpenKrisp](https://github.com/OpenKrisp/OpenKrisp) and [HushMic](https://github.com/Fovty/hushmic) for ideas about usability and testing. No code or model from either project is distributed in Vocum. The new two-voice regression runs on locally supplied speech samples. The project’s existing training and evaluation credits remain in [Third-party notices](THIRD-PARTY.md).
+
+Cadence is the default from this beta. The historical Classic model and its dedicated kernel have been retired. Existing Temporal and Cadence weights are unchanged.
 
 ## Beta 14, desk fans and isolated breaths
 

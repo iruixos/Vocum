@@ -2,7 +2,7 @@
 #include <cstdint>
 
 namespace vocum {
-enum class Model : std::uint8_t { Temporal, Classic, Cadence };
+enum class Model : std::uint8_t { Cadence, Temporal };
 enum class Sensitivity : std::uint8_t { Open, Automatic, Manual };
 
 struct VoiceSettings {
@@ -11,11 +11,12 @@ struct VoiceSettings {
     static constexpr int minVolume = -24, warnVolume = 12, maxVolume = 24;
     static constexpr int fullGateStrength = 85;
     Sensitivity sensitivity = Sensitivity::Open;
-    bool autoGain = false;
-    bool lowCut = false;
+    bool autoGain : 1 = false;
+    bool lowCut : 1 = false;
     std::int8_t threshold = -48;
     std::int8_t target = -22;
     std::int8_t volumeDb = 0;
+    bool nearby = false;
     bool enabled() const { return autoGain || lowCut || sensitivity != Sensitivity::Open || volumeDb != 0; }
     bool operator==(const VoiceSettings&) const = default;
 };

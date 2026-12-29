@@ -68,24 +68,21 @@ def extract(data, folder, tool, split, count):
             x.tofile(f)
             labels.extend(active)
     np.save(folder / (split + ".npy"), np.array(labels))
-    for model in ("temporal", "classic"):
-        dest = folder / f"{split}-{model}.raw"
-        with audio.open("rb") as src, dest.open("wb") as out:
-            subprocess.run([tool.resolve(), model], stdin=src, stdout=out, check=True)
-        assert dest.stat().st_size == len(labels) * WIDTH * 4
-        print(split, model, len(labels), "hops", flush=True)
+    dest = folder / f"{split}-temporal.raw"
+    with audio.open("rb") as src, dest.open("wb") as out:
+        subprocess.run([tool.resolve(), "temporal"], stdin=src, stdout=out, check=True)
+    assert dest.stat().st_size == len(labels) * WIDTH * 4
+    print(split, "temporal", len(labels), "hops", flush=True)
 
 
 def load(folder, split):
     y = np.load(folder / (split + ".npy"))
-    x = []
-    for model in ("temporal", "classic"):
-        # Each production decision is aligned to the preceding hop.
-        frames = np.memmap(folder / f"{split}-{model}.raw", mode="r", dtype="<f4")
-        x.append(frames.reshape(len(y), WIDTH)[1:].reshape(-1, WIDTH))
+    # Both current filters use the same Temporal features, delayed one hop.
+    frames = np.memmap(folder / f"{split}-temporal.raw", mode="r", dtype="<f4")
+    x = frames.reshape(len(y), WIDTH)[1:]
     keep = np.arange(len(y) - 1) % 200
     keep = (keep >= 3) & (keep < 198)
-    return np.concatenate([a[keep] for a in x]), np.tile(y[:-1][keep], 2)
+    return x[keep], y[:-1][keep]
 
 
 def export(model, mean, scale, path, name="activity", script="activity"):

@@ -1,5 +1,5 @@
 // Exercise the production transitions without opening a microphone. Run with
-// --gpu on CUDA hosts to require all three models and test rapid switching.
+// --gpu on CUDA hosts to require both models and test rapid switching.
 #include "engine/cadence.hpp"
 #include "engine/denoiser.hpp"
 
@@ -43,9 +43,9 @@ void testReset() {
 }
 
 void testSession(bool gpu) {
-    constexpr auto c = Model::Cadence, t = Model::Temporal, k = Model::Classic;
+    constexpr auto c = Model::Cadence, t = Model::Temporal;
     // Include one-block visits, interrupted warmup and both directions of every pair.
-    constexpr std::array order{c,c,t,c,k,c,c,c,k,k,t,t,c,c,t,t,k,c,t,k,k,c,c};
+    constexpr std::array order{c,c,t,c,t,c,c,c,t,t,t,t,c,t,c,t,t,c,t,t,t,c,c};
     for (float strength : {0.f, .85f, 1.f}) {
         Denoiser filter(c, true);
         require((filter.gpuIndex() >= 0) == gpu, "Unexpected processing device");
@@ -56,6 +56,17 @@ void testSession(bool gpu) {
             require(locked, "CPU session allowed a CUDA-only model");
         }
         std::mt19937 rng(55);
+        Block hot{}, quiet{}, emitted{};
+        hot.fill(.25f);
+        for (const auto model : {c, gpu ? t : c}) {
+            filter.setModel(model);
+            for (int i = 0; i < 9; ++i) filter.process(hot.data(), emitted.data(), strength);
+            filter.resetStream();
+            for (int i = 0; i < 4; ++i) {
+                filter.process(quiet.data(), emitted.data(), strength);
+                require(quiet == emitted, "Stale filter history after mute");
+            }
+        }
         Block previous{}, input{}, output{};
         for (size_t i = 0; i < order.size() * 5; ++i) {
             filter.setModel(gpu ? order[i % order.size()] : c);
@@ -71,7 +82,7 @@ void testSession(bool gpu) {
             previous = input;
         }
     }
-    std::puts(gpu ? "PASS three-way live switching, alignment and exact mute"
+    std::puts(gpu ? "PASS two-way live switching, alignment and exact mute"
                   : "PASS Cadence CPU session, model lock, alignment and exact mute");
 }
 } // namespace

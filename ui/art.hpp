@@ -8,6 +8,7 @@ namespace vocum {
 
 enum class Glyph {
     Mic,
+    Muted,
     Listen,
     Echo,
     Output,

@@ -20,6 +20,8 @@ struct Path {
 constexpr Path paths[] = {
     {"M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6",
      "M9 3h6v11H9zM5 9v5l3 3h8l3-3V9M12 17v4M8 21h8"}, // mic
+    {"M3 3l18 18M9 5a3 3 0 0 1 6 0v6M9 10v1a3 3 0 0 0 5 2M5 10v1a7 7 0 0 0 11 6M19 10v1l-.5 2M12 18v4M9 22h6",
+     "M3 3l18 18M9 5V3h6v8M9 10v4h4M5 10v4l3 3h7M19 9v4M12 17v4M8 21h8"}, // muted
     {"M3 16v-4a9 9 0 0 1 18 0v4M3 14a2 2 0 0 1 2-2h2v9H5a2 2 0 0 1-2-2ZM21 14a2 2 0 0 0-2-2h-2v9h2a2 2 0 0 0 2-2Z",
      "M3 15V8l5-5h8l5 5v7M3 13h5v8H3zM16 13h5v8h-5z"}, // listen
     {"M3 9h4l5-5v16l-5-5H3zM15.5 8.5q3.5 3.5 0 7M18.5 5q7 7 0 14",

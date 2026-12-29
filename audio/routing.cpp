@@ -39,10 +39,12 @@ void check(int result, const char* action) {
 class Queue {
 public:
     size_t size() const { return count_; }
+    uint64_t dropped() const { return dropped_; }
     void clear() { head_ = count_ = 0; }
     void discard(size_t length) { advance(std::min(length, count_)); }
 
     void push(const float* samples, size_t length) {
+        if (length > data_.size() - count_) dropped_ += length - (data_.size() - count_);
         if (length >= data_.size()) {
             samples += length - data_.size();
             length = data_.size();
@@ -75,6 +77,7 @@ private:
     std::array<float, queue_capacity> data_{};
     size_t head_ = 0;
     size_t count_ = 0;
+    uint64_t dropped_ = 0;
 };
 
 // SPA offsets can wrap within mapped buffers. Empty chunks still advance the
@@ -168,6 +171,11 @@ struct AudioOutput {
     pw_stream* stream = nullptr;
     Queue queue;
     Playout state;
+    const std::atomic<unsigned>* generation = nullptr;
+    unsigned accepted = 0;
+    int quantum = 0;
+    const float* review = nullptr;
+    size_t played = 0;
 
     void reset() {
         queue.clear();
@@ -177,11 +185,41 @@ struct AudioOutput {
         if (stream && pw_stream_get_state(stream, nullptr) == PW_STREAM_STATE_STREAMING)
             queue.push(samples, frame_size);
     }
+    size_t fill(spa_data& plane, uint64_t requested) {
+        if (generation && ((accepted & 1u) || accepted != generation->load())) reset();
+        if (!review) return play_chunk(queue, state, plane, requested);
+        // The input stream has been destroyed. Only the chosen recording
+        // can reach this private output, including the final partial block.
+        if (!plane.chunk) return 0;
+        if (!plane.data) {
+            plane.chunk->size = 0;
+            plane.chunk->flags = SPA_CHUNK_FLAG_EMPTY;
+            return 0;
+        }
+        const size_t capacity = plane.maxsize / sizeof(float);
+        const size_t frames = requested ? std::min<uint64_t>(requested, capacity) : capacity;
+        const size_t n = std::min(frames, MicCheck::samples - played);
+        std::memcpy(plane.data, review + played, n * sizeof(float));
+        std::memset(static_cast<char*>(plane.data) + n * sizeof(float), 0, (frames - n) * sizeof(float));
+        played += n;
+        plane.chunk->offset = 0;
+        plane.chunk->stride = sizeof(float);
+        plane.chunk->size = frames * sizeof(float);
+        plane.chunk->flags = n ? SPA_CHUNK_FLAG_NONE : SPA_CHUNK_FLAG_EMPTY;
+        return frames;
+    }
     void publish() {
         auto* buf = pw_stream_dequeue_buffer(stream);
         if (!buf) return;
-        if (buf->buffer->n_datas)
-            buf->size = play_chunk(queue, state, buf->buffer->datas[0], buf->requested);
+        if (buf->buffer->n_datas) {
+            auto& plane = buf->buffer->datas[0];
+            buf->size = quantum = fill(plane, buf->requested);
+            // A control can arrive while the callback is copying samples.
+            if (generation && generation->load() != accepted && buf->size) {
+                std::memset(plane.data, 0, plane.chunk->size);
+                plane.chunk->flags = SPA_CHUNK_FLAG_EMPTY;
+            }
+        }
         pw_stream_queue_buffer(stream, buf);
     }
 };
@@ -221,7 +259,7 @@ public:
         close_monitor();
         close_reference();
         close_metadata();
-        spa_hook_remove(&capture_hook);
+        if (capture) spa_hook_remove(&capture_hook);
         spa_hook_remove(&output_hook);
         spa_hook_remove(&registry_hook);
         spa_hook_remove(&core_hook);
@@ -343,6 +381,32 @@ public:
                input_received;
     }
     int underruns() const { return output.state.underruns; }
+    void change_buffers(bool normal) {
+        latency = normal ? "480/48000" : "128/48000";
+        const spa_dict_item item = SPA_DICT_ITEM_INIT(PW_KEY_NODE_LATENCY, latency);
+        const spa_dict properties = SPA_DICT_INIT(&item, 1);
+        for (auto* stream : {capture, output.stream, reference, monitor.stream})
+            if (stream) pw_stream_update_properties(stream, &properties);
+    }
+    void attach(const std::atomic<unsigned>& generation) {
+        output.generation = monitor.generation = &generation;
+    }
+    void snapshot(StreamStatus& status) const {
+        status.underruns = output.state.underruns;
+        status.lost = captured.dropped() + output.queue.dropped();
+        status.queued = captured.size() + output.queue.size();
+        status.quantum = output.quantum;
+    }
+    void invalidate(unsigned epoch) {
+        captured.clear();
+        played.clear();
+        output.reset();
+        monitor.reset();
+        headphones = {};
+        output.accepted = monitor.accepted = epoch;
+        // The first capture buffer can straddle the unmute instant.
+        skip_input = !(epoch & 1u);
+    }
     void describe(const std::string& setup) {
         if (setup.empty() || !output.stream) return;
         const spa_dict_item item = SPA_DICT_ITEM_INIT("vocum.sampler.v1", setup.c_str());
@@ -389,6 +453,19 @@ public:
         output.push(filtered);
         if (monitor.stream) monitor.push(headphones.select(input, filtered, raw));
     }
+    void finish_capture() {
+        spa_hook_remove(&capture_hook);
+        pw_stream_destroy(capture);
+        capture = nullptr;
+        target_id = PW_ID_ANY;
+        captured.clear();
+    }
+    void select_review(const float* samples) {
+        close_monitor();
+        monitor.review = samples;
+        monitor.played = 0;
+    }
+    size_t played_samples() const { return monitor.played; }
     Clock::time_point last_input = Clock::now();
 
     std::optional<MonitorUpdate> update_monitor(MonitorControl::Request request) {
@@ -587,6 +664,10 @@ private:
         auto* buf = pw_stream_dequeue_buffer(s.capture);
         if (!buf) return;
         if (buf->buffer->n_datas && capture_chunk(s.captured, buf->buffer->datas[0])) {
+            if (s.skip_input) {
+                s.captured.clear();
+                s.skip_input = false;
+            }
             s.input_received = true;
             s.last_input = Clock::now();
             s.notify();
@@ -629,7 +710,7 @@ private:
     HeadphoneMix headphones;
     spa_hook core_hook{}, registry_hook{}, capture_hook{}, output_hook{}, monitor_hook{}, reference_hook{};
     int sync_seq = 0;
-    bool started = false, synced = false, input_received = false, monitor_announced = false;
+    bool started = false, synced = false, input_received = false, monitor_announced = false, skip_input = false;
     Clock::time_point monitor_wait_start, reference_retry;
     uint32_t target_id = PW_ID_ANY;
     std::string error;
@@ -661,6 +742,47 @@ const pw_stream_events Connection::reference_events = [] {
     pw_stream_events e{}; e.version = PW_VERSION_STREAM_EVENTS; e.state_changed = reference_state_changed; e.process = receive_playback; return e;
 }();
 
+void review(Connection& session, std::unique_lock<Connection>& guard, const MicCheck& recording,
+            MonitorControl& control, const std::atomic_bool& stop) {
+    using Play = MicCheck::Play;
+    using Request = MonitorControl::Request;
+    guard.unlock();
+    const auto result = recording.measure();
+    guard.lock();
+    auto track = Play::Stop;
+    auto finished = Clock::time_point{};
+    std::string error;
+    while (!stop.load()) {
+        session.raise_error();
+        auto action = control.replay.exchange(Play::None);
+        if (action != Play::None) {
+            error.clear();
+            track = action;
+            session.select_review(recording.track(track));
+            finished = {};
+        }
+        if (track != Play::Stop) {
+            const auto event = session.update_monitor(action == Play::None ? Request::None : Request::Enable);
+            if (event && !event->enabled) {
+                error = event->error;
+                track = Play::Stop;
+            } else if (session.played_samples() == MicCheck::samples) {
+                // Give the final graph cycle time to reach the headphones.
+                if (finished == Clock::time_point{}) finished = Clock::now() + std::chrono::milliseconds(200);
+                if (Clock::now() >= finished) {
+                    track = Play::Stop;
+                    session.select_review(nullptr);
+                }
+            }
+        }
+        const size_t progress = session.played_samples() / MicCheck::hop;
+        guard.unlock();
+        control.check(progress, track, &result, error);
+        guard.lock();
+        session.wait();
+    }
+}
+
 } // namespace
 
 void check_audio_client() {
@@ -679,7 +801,10 @@ std::vector<InputDevice> list_inputs() {
 int run_audio(const std::string& input_id, const ProcessBlock& process,
                const std::function<void()>& ready, const std::atomic_bool& stop, MonitorControl& monitor,
                const std::atomic<ProcessingSettings>& settings, bool listen_only, bool low_latency) {
+    if (monitor.check && !listen_only) throw std::logic_error("Mic check requires a private session.");
+    auto recording = monitor.check ? std::make_unique<MicCheck>() : nullptr;
     Connection session;
+    session.attach(monitor.epoch);
     session.open();
     std::unique_lock guard(session);
     session.sync();
@@ -698,15 +823,26 @@ int run_audio(const std::string& input_id, const ProcessBlock& process,
     guard.lock();
 
     std::array<float, frame_size> input{}, playback{}, output{};
+    Timing timing;
+    auto& status = timing.status;
     while (!stop.load()) {
         session.raise_error();
-        if (auto update = session.update_monitor(monitor.pending.exchange(MonitorControl::Request::None))) {
+        const auto epoch = monitor.epoch.load();
+        if (epoch != status.epoch) {
+            status.epoch = epoch;
+            session.invalidate(epoch);
+        }
+        auto request = monitor.pending.exchange(MonitorControl::Request::None);
+        if (recording) request = MonitorControl::Request::None;
+        else if (status.muted() && request == MonitorControl::Request::Enable)
+            request = MonitorControl::Request::Disable;
+        if (auto update = session.update_monitor(request)) {
             guard.unlock();
             monitor.changed(update->enabled, update->error);
             guard.lock();
         }
         const auto current = settings.load(std::memory_order_relaxed);
-        session.update_reference(!listen_only && current.echo);
+        session.update_reference(!listen_only && current.echo && !status.muted());
         if (session.captured.size() < frame_size) {
             if (Clock::now() - session.last_input > std::chrono::seconds(5))
                 throw std::runtime_error("The selected microphone stopped sending audio.");
@@ -714,11 +850,28 @@ int run_audio(const std::string& input_id, const ProcessBlock& process,
             continue;
         }
         bool echo = session.take_frame(input.data(), playback.data());
+        session.snapshot(status);
         guard.unlock();
-        for (float& sample : input) sample = sanitize(sample);
-        const auto setup = process(input.data(), echo ? playback.data() : nullptr, output.data(), current);
+        const auto start = Clock::now();
+        if (status.muted()) input.fill(0.f);
+        else for (float& sample : input) sample = sanitize(sample);
+        const auto setup = process(input.data(), echo ? playback.data() : nullptr, output.data(), current, status);
+        const bool normal = status.normalBuffers;
+        if (!status.muted()) timing.observe(std::chrono::duration<double, std::milli>(Clock::now() - start).count(), low_latency);
+        if (recording) {
+            recording->append(input.data(), output.data());
+            if (!recording->complete() && recording->recorded() % 10 == 0)
+                monitor.check(recording->recorded(), MicCheck::Play::None, nullptr, {});
+        }
         guard.lock();
-        session.submit(output.data(), input.data(), current.raw);
+        if (recording && recording->complete()) {
+            session.finish_capture();
+            review(session, guard, *recording, monitor, stop);
+            break;
+        }
+        if (normal != status.normalBuffers) session.change_buffers(status.normalBuffers);
+        if (!status.muted() && epoch == monitor.epoch.load())
+            session.submit(output.data(), input.data(), current.raw);
         session.describe(setup);
     }
     return session.underruns();

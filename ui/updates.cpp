@@ -1,3 +1,4 @@
+#include "identity.hpp"
 #include "updates.hpp"
 #include "update_view.hpp"
 #include "autostart.hpp"
@@ -98,7 +99,7 @@ Updates::Updates(QWidget *panel, QSettings &settings, Theme theme, std::function
     button_->setTheme(theme);
     panel->installEventFilter(this);
     // Malformed settings must not enable network checks or previews.
-    view_->automatic->setChecked(settings_.value(automaticKey, false).toString() == "true");
+    view_->automatic->setChecked(settings_.value(automaticKey, !beta).toString() == "true");
     view_->previews->setChecked(settings_.value(previewKey, false).toString() == "true");
     const auto saved = settings_.value(intervalKey, 6).toString();
     int index = view_->interval->findData(saved.toInt());
@@ -517,7 +518,7 @@ bool Updates::receive(const QJsonObject &msg) {
         notifier_->setEnabled(false); // The supervisor now closes its pipe and waits for our exit.
         // Only a verified and approved restart may change the beta channel.
         // Older stable builds use their own independent profile.
-        if (!preview_ && saved_.previews) {
+        if (beta && !preview_ && saved_.previews) {
             settings_.setValue(restoreKey, true);
             settings_.setValue(previewKey, false);
             settings_.sync();
@@ -620,11 +621,11 @@ void Updates::render() {
             title = "Downgrade to " + candidate_;
             text = "This replaces Vocum " + installed_ + " with an older verified build. ";
             if (selection_["legacy_v3"].toBool()) text += "Future updates will use x86-64-v3. ";
-            if (!preview_) text += "Stable uses its own settings. ";
+            if (beta && !preview_) text += "Stable uses its own settings. ";
             text += filtering_ ? "Restarting disconnects your microphone. Filtering stays off."
                                : "Review your settings before restarting filtering.";
         }
-        if (!preview_ && saved_.previews) text += " Restarting turns off beta checks in this profile.";
+        if (beta && !preview_ && saved_.previews) text += " Restarting turns off beta checks in this profile.";
         if (deferred_) {
             title = "Restart postponed";
             text = "You’re still using Vocum " + installed_ + ". Review version " + candidate_ +
@@ -648,7 +649,7 @@ void Updates::render() {
             if (legacy) note += "Only the v3 bundle is available for this version. Future updates will stay on v3. ";
             if (chosen["downgrade"].toBool()) note += "Older versions may lack fixes or ignore newer settings. ";
             if (chosen["prerelease"].toBool()) note += "This is a pre-release. ";
-            else if (choices().previews) note += "Installing stable turns off beta checks in this profile. ";
+            else if (beta && choices().previews) note += "Installing stable turns off beta checks in this profile. ";
             if (!chosen["latest"].toBool() && choices().automatic) note += "Automatic checks may offer a newer build. ";
             note += "Vocum will verify the download and ask before restarting.";
         } else if (!listing_ && listWarning_.isEmpty()) {

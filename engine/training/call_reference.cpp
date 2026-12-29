@@ -13,9 +13,8 @@
 int main(int argc, char** argv) {
     using namespace vocum;
     if (argc < 3 || argc > 4) return 2;
-    const bool classic = std::string_view(argv[1]) == "classic";
     const bool cadence = std::string_view(argv[1]) == "cadence";
-    if (!cadence && !classic && std::string_view(argv[1]) != "temporal") return 2;
+    if (!cadence && std::string_view(argv[1]) != "temporal") return 2;
     const std::string_view strength(argv[2]);
     const char* end = strength.data() + strength.size();
     int percent = 0;
@@ -27,7 +26,7 @@ int main(int argc, char** argv) {
         if (std::string_view(argv[3]) != "echo") return 2;
         echo.emplace();
     }
-    Denoiser denoiser(cadence ? Model::Cadence : classic ? Model::Classic : Model::Temporal);
+    Denoiser denoiser(cadence ? Model::Cadence : Model::Temporal);
     std::array<float, hop> input{}, playback{}, clean{}, base{};
     const std::array<VoiceSettings, 3> modes{{
         {Sensitivity::Automatic, false, lowCut},
@@ -48,7 +47,7 @@ int main(int argc, char** argv) {
         VoiceLevels v;
         for (size_t i = 0; i < voices.size(); ++i) {
             auto output = base;
-            v = voices[i].process(denoiser.frame(), classic, output.data(), modes[i], dominance, percent);
+            v = voices[i].process(denoiser.frame(), output.data(), modes[i], dominance, percent);
             if (std::fwrite(output.data(), sizeof(float), hop, stdout) != hop) return 1;
         }
         const float row[] = {v.probability, float(v.open),     v.level,  v.threshold,

@@ -67,7 +67,7 @@ def child(argv, env, **kwargs):
 
 
 def measure(
-    root, source, engine, model, quantum, duration, echo, classic, voice=False, stress_listen=False,
+    root, source, engine, model, quantum, duration, echo, stock, voice=False, stress_listen=False,
     low_latency=False, cpu=False,
 ):
     work = str(root)
@@ -120,7 +120,7 @@ def measure(
             stdin=source,
         )
         time.sleep(0.25)
-        options = [] if classic else ["--model", model]
+        options = [] if stock else ["--model", model]
         preset = {
             "sensitivity": "auto",
             "autoGain": True,
@@ -232,7 +232,7 @@ def measure(
             for _ in range(3):
                 if event("levels")["thresholdDb"] != -32:
                     raise RuntimeError("Bad voice settings changed the microphone")
-            if model == "cadence" and not classic:
+            if model == "cadence" and not stock:
                 # Cadence was introduced after the original two-model Sampler.
                 # Check the applied live preview on the output node itself.
                 nodes = [obj["info"]["props"] for obj in json.loads(command("pw-dump"))
@@ -270,7 +270,7 @@ def measure(
         summary = next((j for j in map(json.loads, remaining) if j.get("event") == "timing"), {})
         raw.seek(0)
         result = dict(
-            model="stock" if classic else model,
+            model="stock" if stock else model,
             quantum=quantum,
             low_latency=low_latency,
             cpu_only=ready.get("cpuOnly", False),
@@ -294,7 +294,7 @@ def main():
     ap.add_argument("speech", type=Path, help="public 48 kHz mono speech clip")
     ap.add_argument("--duration", type=float, default=3.5)
     ap.add_argument("--quantum", type=int, nargs="+", default=[128, 256, 512, 1024])
-    ap.add_argument("--model", choices=["temporal", "classic", "cadence"], default="temporal")
+    ap.add_argument("--model", choices=["cadence", "temporal"], default="cadence")
     ap.add_argument("--cpu", action="store_true", help="hide CUDA and require CPU-only Cadence")
     ap.add_argument("--low-latency", action="store_true", help="request 128 frames (quantum 0 leaves negotiation open)")
     ap.add_argument("--echo", action="store_true")

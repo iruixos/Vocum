@@ -1,11 +1,11 @@
 pkgname=vocum
-pkgver=1.3.0beta14
+pkgver=1.3.0beta15
 pkgrel=1
 pkgdesc="Local CPU and CUDA microphone noise suppression for PipeWire"
 arch=('x86_64')
 license=('MIT')
 depends=('qt6-base' 'qt6-svg' 'kdbusaddons' 'kwindowsystem' 'gst-plugins-base-libs' 'pipewire' 'pipewire-audio' 'wireplumber')
-optdepends=('nvidia-utils: CUDA for Temporal, Classic and accelerated Cadence' 'pipewire-pulse: use the virtual microphone in PulseAudio applications')
+optdepends=('nvidia-utils: CUDA for Temporal and accelerated Cadence' 'pipewire-pulse: use the virtual microphone in PulseAudio applications')
 makedepends=('pkgconf' 'gcc' 'make')
 source=('vocum-src.tar')
 # build.sh fills in the checksum of the self-contained local sources.

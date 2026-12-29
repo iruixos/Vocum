@@ -25,7 +25,7 @@ struct Fixture {
     Block input{}, output{};
     VoiceLevels tick(VoiceSettings options, float echo = 0.f, int strength = 85) {
         spectrum.analyze(input.data());
-        return processor.process(spectrum.view(mask), false, output.data(), options, echo, strength);
+        return processor.process(spectrum.view(mask), output.data(), options, echo, strength);
     }
     void voiced(float a) {
         // Synthetic harmonics and a speech-like mask. Recordings are tested
@@ -61,6 +61,12 @@ void testOptions() {
             }
         }
     }
+    auto focused = automatic;
+    focused.nearby = true;
+    auto invalid = voiceOptions(focused);
+    invalid.insert("nearby", 1);
+    expect(parseVoice(voiceOptions(focused)) == focused && !parseVoice(invalid),
+           "nearby speech opt-in is preserved and malformed settings rejected");
     expect(ok, "all voice modes and range boundaries round trip");
     auto legacy = voiceOptions(automatic);
     legacy.remove("volumeDb");
@@ -79,8 +85,8 @@ void testOptions() {
     expect(ok, "incomplete, out-of-range or mistyped voice settings rejected");
     const ProcessingSettings initial{{}, 85, Model::Temporal, false, false};
     const auto changed = updatedSettings(initial, {{"strength", 0}, {"voice", voiceOptions(automatic)},
-                                                    {"model", "classic"}, {"echo", true}, {"monitorRaw", true}});
-    expect(changed == ProcessingSettings{automatic, 0, Model::Classic, true, true},
+                                                    {"model", "cadence"}, {"echo", true}, {"monitorRaw", true}});
+    expect(changed == ProcessingSettings{automatic, 0, Model::Cadence, true, true},
            "one live control snapshot includes the model, voice, strength, echo and headphone source");
     const auto cadence = updatedSettings(changed, {{"model", "cadence"}});
     expect(cadence == ProcessingSettings{automatic, 0, Model::Cadence, true, true} &&
@@ -90,7 +96,33 @@ void testOptions() {
                                      {"model", "bad"}, {"monitorRaw", "false"}}) == changed,
            "malformed live controls preserve active values");
     expect(updatedSettings(changed, {{"strength", 100}, {"monitorRaw", false}}) ==
-           ProcessingSettings{automatic, 100, Model::Classic, true, false}, "unrelated controls survive partial edits");
+           ProcessingSettings{automatic, 100, Model::Cadence, true, false}, "unrelated controls survive partial edits");
+}
+
+void testNearby() {
+    Fixture f;
+    auto options = automatic;
+    options.autoGain = false;
+    options.nearby = true;
+    auto run = [&](float level, int duration) {
+        f.voiced(level);
+        VoiceLevels state;
+        while (duration--) {
+            f.output = f.input;
+            state = f.tick(options);
+        }
+        return state;
+    };
+    expect(run(.1f, 100).open, "nearby mode opens normally on strong speech");
+    run(0, 65);
+    expect(!run(.003f, 70).open, "much quieter speech cannot immediately reopen after a clear phrase");
+    expect(run(.08f, 4).open, "foreground speech resumes after a pause");
+    run(0, 610);
+    expect(run(.003f, 20).open, "nearby preference decays after a longer pause");
+    run(.1f, 130);
+    run(0, 65);
+    options.nearby = false;
+    expect(run(.003f, 20).open, "disabling nearby preference immediately forgets the reference");
 }
 
 void testManual() {
@@ -229,7 +261,7 @@ void testAirflowEvidence() {
     samples.fill(.01f);
     Gains power{}, mask{};
     mask.fill(1);
-    auto analyze = [&] { return detector.analyze({samples, power, mask}, false); };
+    auto analyze = [&] { return detector.analyze({samples, power, mask}); };
     power[1] = 16;
     power[2] = 6;
     power[4] = 1;
@@ -476,6 +508,7 @@ void testGain() {
 
 int main() {
     testOptions();
+    testNearby();
     testManual();
     testGusts();
     testAirflowEvidence();

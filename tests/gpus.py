@@ -27,17 +27,22 @@ def check(engine, directory):
     assert report["algorithmic_delay_ms"] == report["block_ms"] == 10
     assert report["test_noise_reduction_db"] > 15
     run("--check-cadence", "--gpu", "unknown", error="unavailable")
+    default = subprocess.run([engine, "--check"], env=dict(PATH=os.defpath, HOME=directory,
+                             LD_LIBRARY_PATH=directory), capture_output=True, timeout=30, check=True)
+    assert json.loads(default.stdout)["model"] == "cadence"
+    run("--check-classic", error="Use --list")
     print("PASS Cadence CPU path, pinned-device error, noise suppression and latency", report)
     cards = run("--list-gpus")
     assert len(cards) == 2 and cards[0]["name"] == cards[1]["name"]
     assert cards[0]["bus"] != cards[1]["bus"] and cards[0]["id"] != cards[1]["id"]
     assert run("--list-gpus", REVERSE="1") == cards[::-1]
-    run("--check", error="opened first card")
-    run("--check", REVERSE="1", error="opened second card")
-    for model in ("--check", "--check-classic"):
-        run(model, BUSY="1", error="opened second card")
-        run(model, BUSY="2", REVERSE="1", error="opened first card")
-        run(model, BUSY="12", error="second card busy")
+    run("--check-temporal", error="opened first card")
+    run("--check-temporal", REVERSE="1", error="opened second card")
+    for model in ("--check-temporal", "--check-cadence"):
+        if model == "--check-temporal":
+            run(model, BUSY="1", error="opened second card")
+            run(model, BUSY="2", REVERSE="1", error="opened first card")
+            run(model, BUSY="12", error="second card busy")
         run(model, "--gpu", cards[0]["id"], BUSY="1", error="first card busy")
         run(model, "--gpu", cards[1]["id"], error="opened second card")
         run(model, "--gpu", cards[1]["id"], REVERSE="1", error="opened second card")

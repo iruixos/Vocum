@@ -14,6 +14,7 @@ class QJsonArray;
 class QJsonObject;
 class QLabel;
 class QPushButton;
+class QProgressBar;
 class QSlider;
 class QStackedWidget;
 class QVBoxLayout;
@@ -21,7 +22,7 @@ class QVBoxLayout;
 namespace vocum {
 
 struct AudioSettings {
-    QString model = "temporal";
+    QString model = "cadence";
     int strength = 85;
     VoiceSettings voice;
     bool echo = false;
@@ -55,18 +56,23 @@ class SettingsDialog final : public AeroDialog {
     bool lowLatency() const;
     void setGpus(const QJsonArray &devices);
     void setVoiceLevels(const QJsonObject &levels);
+    std::function<void(const QString &)> checkAction;
+    void syncCheck(bool checking, bool available, const QString &message);
+    void checkProgress(const QJsonObject &event);
     Preferences choices() const;
     bool themeChosen() const { return themeChosen_; }
     void showUpdates();
     void done(int result) override;
 
   private:
-    enum Page { AppearancePage, Themes, Microphone, Voice, Startup, UpdatePage, Compatibility, About };
+    enum Page { AppearancePage, Themes, Microphone, Voice, Check, Startup, UpdatePage, Compatibility, About };
     QVBoxLayout *page(Page index, const QString &summary);
     void buildAppearance();
     void buildThemes();
     void buildMicrophone();
     void buildVoice();
+    void buildCheck();
+    void showTiming(const QJsonObject &levels);
     AudioSettings audio() const;
     void setAudio(const AudioSettings &value);
     void audioChanged(bool send = true);
@@ -97,15 +103,19 @@ class SettingsDialog final : public AeroDialog {
     QCheckBox *reduced_, *echo_, *close_;
     QSlider *strength_;
     QComboBox *sensitivity_;
-    QCheckBox *autoGain_, *lowCut_, *lowLatency_;
+    QCheckBox *autoGain_, *lowCut_, *lowLatency_, *nearby_;
     QSlider *threshold_, *target_, *volume_;
     QLabel *sensitivityHint_, *opening_, *targetLevel_, *voiceStatus_, *voiceWarning_;
     QLabel *listenHint_, *outputLevel_;
     QPushButton *listenButton_, *volumeReset_;
+    QPushButton *record_, *original_, *filtered_, *stopReplay_;
+    QProgressBar *progress_;
+    QLabel *instructions_, *results_, *timing_ = nullptr, *bufferStatus_;
+    bool checking_ = false;
     VoiceMeter *voiceMeter_, *outputMeter_;
     bool loadingAudio_ = false;
     int clipWarning_ = 0;
-    QPushButton *refreshButton_, *highlight_;
+    QPushButton *refreshButton_, *highlight_, *cpuChoice_;
     QWidget *highlightRow_;
     QString draftInput_;
     bool themeChosen_ = false;

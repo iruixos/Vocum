@@ -1,8 +1,10 @@
-# Publishing Vocum 1.3.0 Beta 14
+# Publishing Vocum 1.3.0 Beta 15
 
-[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta14.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
+[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta15.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
 
-The preview is **`beta-1.3.0-14`**. Its application version is **`1.3.0beta14`**, packaging revision **1**. Mark it as a **pre-release** and keep stable as Latest. A new beta profile starts with automatic checks and **Include pre-releases** off.
+The preview is **`beta-1.3.0-15`**. Its application version is **`1.3.0beta15`**, packaging revision **1**. Mark it as a **pre-release** and keep stable as Latest. A new beta profile starts with automatic checks and **Include pre-releases** off.
+
+AppStream uses `1.3.0~beta15` so that previews sort before the eventual stable version. Filename and Git tag conventions are unchanged. The build version selects the settings profile, login flags and update defaults. Test a new profile, Classic migration to Cadence and a saved Temporal choice with `python3 -IB tests/profiles.py build/vocum`. Check that a login action for the other channel cannot start a microphone.
 
 ## Beta assets
 
@@ -10,11 +12,11 @@ Upload these ten files with their exact names. The updater needs both manifest f
 
 | Files | Count | Purpose |
 | --- | ---: | --- |
-| `Vocum-1.3.0beta14-x86_64.AppImage` and its `.sha256` | 2 | Recommended bundled build |
-| `Vocum-1.3.0beta14-x86_64-v3.AppImage` and its `.sha256` | 2 | Same baseline payload, dedicated identity for earlier v3 installations |
-| `Vocum-1.3.0beta14-x86_64-system-libs.AppImage` and its `.sha256` | 2 | Host Qt, KDE and audio libraries |
-| `vocum-1.3.0beta14.tar.gz` | 1 | Vocum source, models, notices, tests and packaging recipes |
-| `Vocum-1.3.0beta14-third-party-sources.tar` | 1 | Source packages for bundled libraries and the Type 2 runtime |
+| `Vocum-1.3.0beta15-x86_64.AppImage` and its `.sha256` | 2 | Recommended bundled build |
+| `Vocum-1.3.0beta15-x86_64-v3.AppImage` and its `.sha256` | 2 | Same baseline payload, dedicated identity for earlier v3 installations |
+| `Vocum-1.3.0beta15-x86_64-system-libs.AppImage` and its `.sha256` | 2 | Host Qt, KDE and audio libraries |
+| `vocum-1.3.0beta15.tar.gz` | 1 | Vocum source, models, notices, tests and packaging recipes |
+| `Vocum-1.3.0beta15-third-party-sources.tar` | 1 | Source packages for bundled libraries and the Type 2 runtime |
 | `updates-v1.json` and `updates-v1.json.sig` | 2 | One signed preview manifest covering all three AppImages |
 
 Renaming a file cannot change its embedded identity. The v3 build carries a distinct, authenticated marker. Check [the source inventory](packaging/appimage/source-files.tsv) before changing any bundled dependencies.
@@ -46,8 +48,8 @@ Use the upstream [AppImage Type 2 runtime](https://github.com/AppImage/type2-run
 
 ```bash
 set -euo pipefail
-version=1.3.0beta14
-tag=beta-1.3.0-14
+version=1.3.0beta15
+tag=beta-1.3.0-15
 runtime=/path/to/runtime-x86_64
 build="$PWD/dist/local/$tag"
 python3 -IB packaging/appimage/portable_release.py --runtime "$runtime" --check
@@ -78,7 +80,7 @@ python3 -B tests/upgrade_pilot.py --runtime "$runtime" --bundled
 for image in "$build"/*.AppImage; do
     "$image" --appimage-extract-and-run --check-runtime
     "$image" --appimage-extract-and-run --check
-    "$image" --appimage-extract-and-run --check-classic
+    "$image" --appimage-extract-and-run --check-temporal
     "$image" --appimage-extract-and-run --check-cadence
     CUDA_VISIBLE_DEVICES="" "$image" --appimage-extract-and-run --check-cadence
 done
@@ -90,7 +92,7 @@ Exercise the call preset with the [voice checks](engine/VOICE.md#reproducing-the
 
 Check [Cadence framing and timing](engine/CADENCE.md#reproduce-the-checks) with both buffer requests. Test the CPU-only path with CUDA hidden and the GPU set to Automatic. Confirm that a missing pinned card stays unavailable.
 
-List GPUs locally with `--list-gpus`. Pass a returned identifier to `--check --gpu ID`, `--check-classic --gpu ID` and `--check-cadence --gpu ID` to test that specific device. Keep identifiers out of public reports. The simulated driver in `make test` covers duplicate models, reordering and missing cards.
+In Beta 15 `--check` and `--check-cadence` both test Cadence. The Temporal test requires CUDA. List GPUs locally with `--list-gpus`. Pass a returned identifier to `--check --gpu ID`, `--check-temporal --gpu ID` and `--check-cadence --gpu ID` to test that specific device. Keep identifiers out of public reports. The simulated driver in `make test` covers duplicate models, reordering and missing cards.
 
 Run the upgrade pilots inside a compatible build environment. They compile temporary apps, sign with disposable keys, simulate GitHub and check update consent, rollback and recovery. No release key or live microphone is needed. Check Orbit and Dock at 100%, 125%, 150% and 200%, including focus after Settings closes. Repeat the hardware tests on each target desktop where possible.
 
@@ -127,7 +129,7 @@ python3 -B sign_updates.py verify --github --out "$out" "$out"/*.AppImage
 
 ## Next beta
 
-1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README and these instructions. The UI uses the package version. For Beta 14, `1.3.0beta14` produces `beta-1.3.0-14`. A stable version continues to produce `release-<version>`.
+1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README and these instructions. The UI uses the package version. For Beta 15, `1.3.0beta15` produces `beta-1.3.0-15`. A stable version continues to produce `release-<version>`.
 2. Write `RELEASE_NOTES_<version>.md` before building. The source package and installed documentation include only the note matching the build version. Keep older notes in the release history. The post-update confirmation embeds up to 64 KiB of the **What’s new** section, stopping at the next level-two heading. Reuse [the Beta header](resources/readme-header-beta.png) for the next beta and update the tag in the GitHub release description.
 3. Each version starts at packaging revision 1. A packaging-only rebuild of an existing version uses `--revision 2` and appends `-r2`. A new beta increments the beta number. Retain byte-identical original files for any unchanged editions. Never reuse an existing version and revision for different bytes.
 

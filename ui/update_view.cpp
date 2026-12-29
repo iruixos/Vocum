@@ -388,9 +388,16 @@ QDialog *updateResult(QWidget *parent, const QString &version, const QString &re
     const int width = qMin(limit.width(), 552);
     int height = layout->totalHeightForWidth(width);
     if (notes) {
-        notes->document()->setTextWidth(width - layout->contentsMargins().left() - layout->contentsMargins().right());
+        // Measure the polished viewport with room for the scrollbar. At
+        // fractional scales even a small change in width can wrap a list
+        // item onto another line and leave the dialog needlessly short.
+        dialog->resize(width, limit.height());
+        layout->activate();
+        const auto viewport = notes->maximumViewportSize();
+        const int scrollbar = notes->verticalScrollBar()->sizeHint().width();
+        notes->document()->setTextWidth(qMax(1, viewport.width() - scrollbar));
         const int content = qCeil(notes->document()->size().height()) + 4;
-        height += qMax(notes->minimumSizeHint().height(), content) - notes->sizeHint().height();
+        height = limit.height() - viewport.height() + qMax(notes->minimumSizeHint().height(), content);
     }
     dialog->resize(width, qMin(limit.height(), height));
     return dialog;

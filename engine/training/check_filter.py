@@ -63,11 +63,7 @@ def check(binary):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("--classic", type=Path)
     args = parser.parse_args()
     check_input(args.binary.resolve())
     check_mute(args.binary.resolve())
-    if args.classic:
-        check_input(args.classic.resolve())
-        check_mute(args.classic.resolve())
     check(args.binary.resolve())

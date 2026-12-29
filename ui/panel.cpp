@@ -1,3 +1,4 @@
+#include "identity.hpp"
 #include "panel.hpp"
 #include "aero.hpp"
 #include "art.hpp"
@@ -432,7 +433,7 @@ QFrame *rule() {
 
 class Identity final : public QWidget {
   public:
-    Identity() { setAccessibleName("Vocum Beta"); }
+    Identity() { setAccessibleName(appTitle()); }
     void setDock(bool dock, bool narrow) {
         dock_ = dock;
         narrow_ = narrow;
@@ -476,7 +477,8 @@ class Identity final : public QWidget {
             p.drawLine(edge, y - 10, edge, y + 10);
         const auto left = dock_ ? w + 11 : edge + 18;
         const auto cy = dock_ ? 41 : y;
-        const auto ink = running_ ? s.good() : text_ == "Attention" ? s.warning : c.muted;
+        const auto ink = text_ == "Muted" || text_ == "Muting" || text_ == "Attention" ?
+                         s.warning : running_ ? s.good() : c.muted;
         p.setPen(Qt::NoPen);
         p.setBrush(ink);
         if (s.developer())
@@ -600,10 +602,9 @@ Panel::Panel(QWidget *parent) : QWidget(parent) {
     input = new DeviceChoice(true);
     input->setPlaceholderText("Select microphone");
     model = new DeviceChoice(false);
-    model->addItem("Temporal", "temporal");
-    model->addItem("Classic", "classic");
     model->addItem("Cadence", "cadence");
-    model->setToolTip("Temporal and Classic use NVIDIA CUDA. Cadence can also run on the CPU.");
+    model->addItem("Temporal", "temporal");
+    model->setToolTip("Cadence works on CPU or NVIDIA CUDA. Temporal requires CUDA.");
     strength = new Suppression;
     percentage_ = caption("85%");
     percentage_->setObjectName("percentage");
@@ -618,6 +619,7 @@ Panel::Panel(QWidget *parent) : QWidget(parent) {
     start->setIconSize(QSize(16, 16));
     start->setDefault(true);
     hideButton = tool("hideToTray", "Hide to tray");
+    mute = tool("muteMic", "Mute microphone");
     collapse = tool("toggleDock", "Collapse controls");
     settings = tool("openSettings", "Settings");
     refresh = tool("refreshMicrophones", "Refresh microphones");
@@ -640,7 +642,7 @@ Panel::Panel(QWidget *parent) : QWidget(parent) {
     // Every control has one owner, even when absent from the compact strip.
     for (QWidget *w : std::initializer_list<QWidget *>{
              identity_, signal_, raw_,         filtered_, mini_,      input,    model,    strength,  percentage_,
-             amount_,   echo,    monitor,      start,     hideButton, collapse, settings, refresh,   vocum_,
+             amount_,   echo,    monitor,      start,     hideButton, mute, collapse, settings, refresh, vocum_,
              iruixos_,  source_, destination_, output_,   status_,    line_,    divider_, separator_})
         w->setParent(this);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
@@ -667,6 +669,7 @@ void Panel::setAppearance(const Appearance &look, QWidget *version) {
         meter->setAppearance(look);
     settings->setIcon(glyph(Glyph::Gear, c.meterLabel, 21));
     hideButton->setIcon(glyph(Glyph::Tray, c.meterLabel, 21));
+    setMute(mute->property("muted").toBool(), mute->isEnabled());
     refresh->setIcon(glyph(Glyph::Refresh, s.hotInk, 19));
     collapse->setIcon(glyph(look.compact ? Glyph::Down : Glyph::Up, c.meterLabel));
     collapse->setAccessibleName(look.compact ? "Expand controls" : "Collapse controls");
@@ -776,9 +779,20 @@ void Panel::header(QVBoxLayout *page) {
     } else
         row->addWidget(hideButton);
     levels->addWidget(refresh);
+    row->addWidget(mute);
     row->addWidget(settings);
     page->addLayout(row);
     if (narrow_) page->addLayout(levels);
+}
+
+void Panel::setMute(bool muted, bool allowed) {
+    mute->setEnabled(allowed);
+    mute->setProperty("muted", muted);
+    const QString title = muted ? "Unmute microphone" : "Mute microphone";
+    mute->setAccessibleName(title);
+    mute->setToolTip(title + " (Ctrl+Shift+M in Vocum)");
+    const auto& s = currentStyle();
+    mute->setIcon(glyph(muted ? Glyph::Muted : Glyph::Mic, muted ? s.hotInk : s.colors.meterLabel, 21));
 }
 
 void Panel::orbit(QVBoxLayout *page) {

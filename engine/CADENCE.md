@@ -2,7 +2,7 @@
 
 [Cadence controls](../resources/preview-cadence.png) · [Choosing a filter](../README.md#set-up-your-microphone) · [Temporal](TEMPORAL.md) · [Voice controls](VOICE.md) · [Credits](../THIRD-PARTY.md#cadence)
 
-Try **Cadence at 85%** when fans, hum or a keyboard are audible over speech. Listen for the beginning of quiet words as well as the pauses. Compare Temporal at the same strength. Both can pass nearby voices. Cadence has no speaker enrollment and does not try to identify you.
+Cadence is the default in Beta 15. Try **85%** when fans, hum or a keyboard are audible over speech. Listen for the beginning of quiet words as well as the pauses. Compare Temporal at the same strength. Both can pass nearby voices. Cadence has no speaker enrollment and does not try to identify you.
 
 ## What runs during a call
 
@@ -21,7 +21,7 @@ The [original model configuration](https://github.com/salute-developers/giga-edg
 
 Cadence keeps 32 ms of analysis history and advances by 480 samples. Inspired by [Wang, Wichern, Watanabe and Le Roux](https://zqwang7.github.io/publications/TASLP2022_STFTlowlat.pdf), it synthesizes the most recent 960 samples and overlaps two neighboring outputs. A raised-cosine taper and normalization by the two analysis/synthesis products give unity dry gain. The first call emits silence. Each subsequent call emits the preceding 480-sample block. That **10 ms signal offset** matches Temporal and Classic. Running the recurrent network more often changes its effective time scale and costs more CPU. This is a Vocum adaptation of the model.
 
-The helper’s `--check-cadence` reports the block offset separately from how long it takes to process a block. A real call also waits for capture blocks, scheduling, devices and the call application. **Settings → Microphone → Request shorter PipeWire buffers** lowers the request from 480 to 128 frames. [PipeWire negotiates the period](https://docs.pipewire.org/page_man_pipewire-props_7.html) for the graph. Vocum leaves the server configuration and forced quantum alone. Stop filtering and listening before changing the setting. If the system struggles, restore the default.
+The helper’s `--check-cadence` (also `--check` since Beta 15) reports the block offset separately from how long it takes to process a block. A real call also waits for capture blocks, scheduling, devices and the call application. **Settings → Microphone → Request shorter PipeWire buffers** lowers the request from 480 to 128 frames. [PipeWire negotiates the period](https://docs.pipewire.org/page_man_pipewire-props_7.html) for the graph. Vocum leaves the server configuration and forced quantum alone. Stop filtering and listening before changing the setting. If the system struggles, restore the default.
 
 ## Listening and measurements
 
@@ -31,7 +31,7 @@ The Beta 10 comparison used Vocum’s existing VCTK regression set with eight sp
 
 | Filter | Typing during speech | Whole mixture | Keyboard alone | Clean SI-SDR |
 | --- | ---: | ---: | ---: | ---: |
-| Classic 85% | 2.82 dB | 4.44 dB | 6.68 dB | 22.47 dB |
+| Classic 85% (historical) | 2.82 dB | 4.44 dB | 6.68 dB | 22.47 dB |
 | Temporal 85% | 6.78 dB | 8.25 dB | 13.54 dB | 39.08 dB |
 | Cadence 85% | 7.24 dB | 8.58 dB | 13.62 dB | 39.21 dB |
 | Temporal 100% | 7.24 dB | 9.29 dB | 19.65 dB | 37.67 dB |

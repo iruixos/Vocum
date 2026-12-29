@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
         std::copy(features.begin(),features.end(),m.input);
         vocum::temporal::reference(m);
         for (int k=0;k<vocum::bins;++k) masks[k]=m.output[vocum::temporal::band(k)];
-        spectrum.reconstruct(masks,strength,output.data(),nullptr,true);
+        spectrum.reconstruct(masks,strength,output.data());
 #endif
         if (std::fwrite(output.data(),sizeof(float),output.size(),stdout)!=output.size()) return 1;
     }

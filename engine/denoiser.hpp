@@ -20,7 +20,7 @@ std::vector<Gpu> listGpus();
 
 class Denoiser {
 public:
-    explicit Denoiser(Model model = Model::Temporal, bool switchable = false, const std::string& gpuId = {});
+    explicit Denoiser(Model model = Model::Cadence, bool switchable = false, const std::string& gpuId = {});
     ~Denoiser();
     Denoiser(const Denoiser&) = delete;
     Denoiser& operator=(const Denoiser&) = delete;
@@ -30,6 +30,7 @@ public:
     const std::vector<std::string>& gpuModels() const;
     int gpuIndex() const;
     void setModel(Model model);
+    void resetStream();
     void process(const float* input, float* output, float strength, const Gains* echo = nullptr);
     VoiceFrame frame() const;
 

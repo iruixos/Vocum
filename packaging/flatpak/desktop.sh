@@ -9,3 +9,6 @@ rm "$apps/vocum.desktop"
 mv "$icons/scalable/apps/vocum.svg" "$icons/scalable/apps/$id.svg"
 install -Dm644 resources/vocum-icon.png "$icons/512x512/apps/$id.png"
 install -Dm644 "packaging/flatpak/$id.metainfo.xml" "$prefix/share/metainfo/$id.metainfo.xml"
+if grep -qx 'Name=Vocum' "$apps/$id.desktop"; then
+    sed -i 's/<name>Vocum Beta<\/name>/<name>Vocum<\/name>/' "$prefix/share/metainfo/$id.metainfo.xml"
+fi

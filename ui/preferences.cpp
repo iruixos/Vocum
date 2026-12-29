@@ -1,3 +1,4 @@
+#include "identity.hpp"
 #include "preferences.hpp"
 #include "art.hpp"
 #include "brandcredit.hpp"
@@ -21,6 +22,7 @@
 #include <QMessageBox>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QProgressBar>
 #include <QRadioButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -41,6 +43,7 @@ struct Section {
 };
 constexpr Section sections[] = {{"Appearance", Glyph::Palette}, {"Themes", Glyph::Swatch},
                                 {"Microphone", Glyph::Mic},     {"Voice & Filter", Glyph::Waveform},
+                                {"Mic check", Glyph::Listen},
                                 {"Startup", Glyph::Power},      {"Updates", Glyph::Update},
                                 {"Compatibility", Glyph::Check}, {"About", Glyph::Info}};
 
@@ -111,7 +114,7 @@ QSize available(QWidget *parent, QSize preferred) {
 void showAttributions(QWidget *parent) {
     auto *dialog = new AeroDialog(parent);
     dialog->setObjectName("vocumAttributions");
-    dialog->setWindowTitle("Attributions · Vocum Beta");
+    dialog->setWindowTitle("Attributions · " + appTitle());
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     auto *layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(20, 18, 20, 18);
@@ -164,7 +167,8 @@ void showAttributions(QWidget *parent) {
 
     auto *footer = row(layout);
     auto *notices = action("Full credits and licences ↗", "openNotices");
-    const QUrl url("https://github.com/iruixos/Vocum/blob/beta/1.3/THIRD-PARTY.md");
+    const QUrl url(beta ? "https://github.com/iruixos/Vocum/blob/beta/1.3/THIRD-PARTY.md"
+                        : "https://github.com/iruixos/Vocum/blob/main/THIRD-PARTY.md");
     notices->setToolTip(url.toString());
     QObject::connect(notices, &QPushButton::clicked, dialog, [dialog, url] {
         if (!QDesktopServices::openUrl(url)) QMessageBox::information(dialog, "Third-party notices", url.toString());
@@ -434,7 +438,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, Preferences saved, Updates &upda
       preview_(std::move(preview)), refresh_(std::move(refresh)), previewAudio_(std::move(previewAudio)),
       listen_(std::move(listen)), scanGpus_(std::move(scanGpus)), draftInput_(saved_.input) {
     setObjectName("vocumSettings");
-    setWindowTitle("Vocum Beta settings");
+    setWindowTitle(appTitle() + " settings");
     setModal(true);
     auto *shell = new QVBoxLayout(this);
     shell->setContentsMargins(0, 0, 0, 0);
@@ -488,6 +492,7 @@ SettingsDialog::SettingsDialog(QWidget *parent, Preferences saved, Updates &upda
     buildThemes();
     buildMicrophone();
     buildVoice();
+    buildCheck();
     buildStartup();
     buildUpdates();
     buildCompatibility();
@@ -673,7 +678,15 @@ void SettingsDialog::buildMicrophone() {
         gpuChoice_->setCurrentIndex(1);
     }
     processing->addWidget(gpuChoice_);
-    processing->addWidget(gpuHint_ = label("Looking for compatible NVIDIA GPUs…"));
+    auto *hint = row(processing);
+    hint->addWidget(gpuHint_ = label("Looking for compatible NVIDIA GPUs…"), 1);
+    hint->addWidget(cpuChoice_ = action("Use Cadence", "useCadence"));
+    cpuChoice_->hide();
+    connect(cpuChoice_, &QPushButton::clicked, this, [this] {
+        gpuChoice_->setCurrentIndex(0);
+        model_->setCurrentIndex(model_->findData("cadence"));
+        gpuHint_->setText("Cadence can filter on the CPU. Save to keep this choice.");
+    });
     connect(gpuChoice_, &QComboBox::currentIndexChanged, this, [this] {
         gpuChoice_->setToolTip(Qt::convertFromPlainText(gpuChoice_->currentText()));
         gpuHint_->setText(gpuChoice_->currentIndex() == 0 ? "Automatic uses the first available compatible NVIDIA GPU."
@@ -695,6 +708,7 @@ void SettingsDialog::buildMicrophone() {
         if (input_->isEnabled()) {
             listenButton_->setEnabled(input_->currentIndex() >= 0);
             listenSource_->setEnabled(input_->currentIndex() >= 0);
+            if (!checking_) syncCheck(false, input_->currentIndex() >= 0, "Select a microphone first.");
         }
     });
 }
@@ -728,6 +742,7 @@ void SettingsDialog::setGpus(const QJsonArray &devices) {
         gpuChoice_->setItemData(gpuChoice_->count() - 1, true, Qt::UserRole + 1);
     }
     gpuChoice_->setCurrentIndex(gpuChoice_->findData(preferred));
+    cpuChoice_->setVisible(!count);
     if (!count && preferred.isEmpty())
         gpuHint_->setText("No selectable GPU found. Choose Cadence and Automatic to filter on the CPU.");
 }
@@ -797,9 +812,8 @@ void SettingsDialog::buildVoice() {
     auto *modelRow = row(filter);
     modelRow->addWidget(label("Noise filter", "section"));
     model_ = combo("Noise filter", "settingsModel");
-    model_->addItem("Temporal", "temporal");
-    model_->addItem("Classic", "classic");
     model_->addItem("Cadence", "cadence");
+    model_->addItem("Temporal", "temporal");
     modelRow->addWidget(model_);
     modelRow->addWidget(label("Suppression"));
     strength_ = slider("settingsStrength", "Noise suppression percentage", 0, 100);
@@ -825,7 +839,11 @@ void SettingsDialog::buildVoice() {
     sensitivity_->addItems({"Always open", "Automatic", "Manual"});
     mode->addWidget(sensitivity_);
     mode->addWidget(calls);
-    gate->addWidget(sensitivityHint_ = label({}));
+    auto *hint = row(gate);
+    hint->addWidget(sensitivityHint_ = label({}), 1);
+    hint->addWidget(nearby_ = check("Prefer nearby speech", "voiceNearby"));
+    nearby_->setToolTip("After a clear phrase, make much quieter voices less likely to reopen the mic. "
+                        "Quiet words may also be missed. This does not recognise speakers.");
     auto *manual = row(gate);
     manual->addWidget(opening_ = label({}, "percentage"));
     threshold_ = slider("voiceThreshold", "Opening threshold in dBFS", VoiceSettings::minThreshold,
@@ -852,7 +870,7 @@ void SettingsDialog::buildVoice() {
     setAudio(saved_.audio);
     for (auto *c : {sensitivity_, model_})
         connect(c, &QComboBox::currentIndexChanged, this, [this] { audioChanged(); });
-    for (auto *c : {autoGain_, lowCut_, echo_})
+    for (auto *c : {autoGain_, lowCut_, echo_, nearby_})
         connect(c, &QCheckBox::toggled, this, [this] { audioChanged(); });
     for (auto *s : {target_, threshold_, strength_, volume_})
         connect(s, &QSlider::valueChanged, this, [this] { audioChanged(); });
@@ -870,6 +888,7 @@ AudioSettings SettingsDialog::audio() const {
     value.voice.target = target_->value();
     value.voice.lowCut = lowCut_->isChecked();
     value.voice.volumeDb = volume_->value();
+    value.voice.nearby = nearby_->isChecked();
     return value;
 }
 
@@ -884,6 +903,7 @@ void SettingsDialog::setAudio(const AudioSettings &value) {
     autoGain_->setChecked(value.voice.autoGain);
     target_->setValue(value.voice.target);
     lowCut_->setChecked(value.voice.lowCut);
+    nearby_->setChecked(value.voice.nearby);
     volume_->setValue(value.voice.volumeDb);
     loadingAudio_ = false;
 }
@@ -893,12 +913,15 @@ void SettingsDialog::audioChanged(bool send) {
     const auto value = audio();
     const auto mode = value.voice.sensitivity;
     const bool manual = mode == Sensitivity::Manual;
+    nearby_->setVisible(mode == Sensitivity::Automatic);
+    nearby_->setEnabled(value.strength > 0);
     sensitivityHint_->setText(manual ? "A manual threshold can close the mic even at 0% suppression."
         : mode == Sensitivity::Automatic
             ? value.strength == 0 ? "At 0% the mic stays open. Gain, volume and other effects still apply."
               : value.strength < VoiceSettings::fullGateStrength
                   ? "Below 85% some room sound passes through between words."
-                  : "Quiet the gaps between words. Nearby voices may still come through."
+                  : value.voice.nearby ? "Quieter voices and soft starts may be missed."
+                                       : "Quiet the gaps between words."
         : "The mic stays open. At 0% noise suppression is off.");
     opening_->setText(QString("Open at %1 dBFS").arg(threshold_->value()));
     opening_->setVisible(manual);
@@ -929,6 +952,7 @@ void SettingsDialog::syncListen(bool listening, bool available, bool canSwitch, 
 QString SettingsDialog::selectedInput() const { return input_->currentData().toString(); }
 
 void SettingsDialog::setVoiceLevels(const QJsonObject &levels) {
+    if (timing_) showTiming(levels);
     const bool available = levels.value("levelDb").isDouble();
     const auto db = qRound(levels.value("levelDb").toDouble(-100));
     const auto threshold = qRound(levels.value("thresholdDb").toDouble(-100));
@@ -963,6 +987,109 @@ void SettingsDialog::setVoiceLevels(const QJsonObject &levels) {
     else if (levels.value("input").toDouble() >= .999) clipWarning_ = 20;
     else if (clipWarning_) --clipWarning_;
     voiceWarning_->setVisible(clipWarning_ > 0);
+}
+
+void SettingsDialog::buildCheck() {
+    auto *column = page(Check, "Compare the same 10 seconds before and after filtering. Playback uses your default output. "
+                               "Use headphones. Leaving this page erases both tracks.");
+    auto *sample = card(column);
+    auto *line = row(sample);
+    line->addWidget(instructions_ = label({}, "section"), 1);
+    line->addWidget(record_ = action("Start check", "recordCheck"));
+    progress_ = new QProgressBar;
+    progress_->setAccessibleName("Mic check progress");
+    progress_->setRange(0, 1000);
+    progress_->setTextVisible(false);
+    progress_->setFixedHeight(8);
+    sample->addWidget(progress_);
+    sample->addWidget(results_ = label({}));
+    results_->setObjectName("checkResults");
+    auto *play = row(sample);
+    play->addWidget(original_ = action("Play original", "playOriginal"));
+    play->addWidget(filtered_ = action("Play filtered", "playFiltered"));
+    play->addWidget(stopReplay_ = action("Stop", "stopReplay"));
+    play->addStretch();
+    connect(record_, &QPushButton::clicked, this, [this] { checkAction(checking_ ? "clear" : "start"); });
+    connect(original_, &QPushButton::clicked, this, [this] { checkAction("original"); });
+    connect(filtered_, &QPushButton::clicked, this, [this] { checkAction("filtered"); });
+    connect(stopReplay_, &QPushButton::clicked, this, [this] { checkAction("stop"); });
+    syncCheck(false, false, {});
+    auto *live = card(column);
+    live->addWidget(label("Live timing", "section"));
+    live->addWidget(timing_ = label({}));
+    timing_->setObjectName("streamTiming");
+    live->addWidget(bufferStatus_ = label({}));
+    showTiming({});
+}
+
+void SettingsDialog::syncCheck(bool checking, bool available, const QString &message) {
+    record_->setText(checking ? "Clear" : "Start check");
+    record_->setEnabled(checking || available);
+    if (checking && checking_) return;
+    checking_ = checking;
+    original_->setEnabled(false);
+    filtered_->setEnabled(false);
+    stopReplay_->setEnabled(false);
+    progress_->setValue(0);
+    instructions_->setText(checking ? "Getting the microphone ready…" :
+                           available ? "Stay quiet for 2 seconds, then speak for 8." : "Check unavailable");
+    results_->setText(checking || (available && message.isEmpty()) ?
+        "Try saying “Five friends found fresh flowers.” Start softly and finish at your normal volume." : message);
+}
+
+void SettingsDialog::checkProgress(const QJsonObject &event) {
+    if (!checking_) return;
+    const auto state = event.value("state").toString();
+    const int position = std::clamp(event.value("position").toInt(), 0, 1000);
+    progress_->setValue(state == "ready" ? 1000 : position);
+    if (state == "recording") {
+        instructions_->setText(position < 200 ? QString("Stay quiet · %1 s").arg((299 - position) / 100)
+                                             : QString("Speak now · %1 s left").arg((1099 - position) / 100));
+        return;
+    }
+    const bool playing = state == "original" || state == "filtered";
+    original_->setEnabled(state != "original");
+    filtered_->setEnabled(state != "filtered");
+    stopReplay_->setEnabled(playing);
+    QString caption = playing ? QString("Playing %1 · %2 s").arg(state).arg(position / 100)
+                              : QString("Check complete · microphone off");
+    instructions_->setText(event.value("message").toString(caption));
+    const auto reduction = event.value("reduction").toDouble();
+    const auto change = event.value("change").toDouble();
+    const QString noise = !event.value("quiet").toBool() ? "Background unclear. Try a steady, quiet start."
+                          : event.value("silence").toBool() ? "Background below the meter floor after filtering."
+                          : QString("Background %1 dB %2.").arg(std::abs(reduction), 0, 'f', 1)
+                              .arg(reduction >= 0 ? "quieter" : "louder");
+    const QString voice = !event.value("speech").toBool() ? "Too little contrast to measure speech."
+                          : !event.value("passed").toBool() ? "No filtered voice detected. Check your sensitivity."
+                          : QString("Spoken part %1 dBFS (%2%3 dB).")
+                              .arg(event.value("voiceDb").toDouble(), 0, 'f', 1)
+                              .arg(change >= 0 ? "+" : "").arg(change, 0, 'f', 1);
+    const QString peak = event.value("clippedIn").toBool() ? "Input peaked. Lower your microphone gain."
+                         : event.value("clippedOut").toBool() ? "Output peaked. Lower the output volume."
+                         : "No clipped peaks detected.";
+    results_->setText(noise + "\n" + voice + "\n" + peak);
+}
+
+void SettingsDialog::showTiming(const QJsonObject &levels) {
+    if (!levels.contains("p95") || levels.value("inputOnly").toBool()) {
+        timing_->setText("Start filtering to see processing time and audio interruptions here.");
+        bufferStatus_->setText("Each audio block gives Vocum 10 ms to finish. Timing excludes your device and network.");
+        return;
+    }
+    const int frames = levels.value("quantum").toInt();
+    timing_->setText(QString("Processing (95th percentile)  %1 / 10 ms     ·     Queue  %2 ms\n"
+                             "Late blocks  %3     ·     Underruns  %4     ·     Dropped samples  %5")
+        .arg(levels.value("p95").toDouble(), 0, 'f', 2).arg(levels.value("queued").toInt() / 48., 0, 'f', 1)
+        .arg(levels.value("late").toInteger()).arg(levels.value("underruns").toInt()).arg(levels.value("lost").toInteger()));
+    const QString note = levels.value("muted").toBool() ? "Muted. Processing paused."
+                       : levels.value("normalBuffers").toBool() ?
+                             "Requested normal buffers temporarily. If this repeats, turn off shorter buffers in Microphone."
+                       : levels.value("pressure").toBool() ? "Repeated delays. Try reducing the load on your computer."
+                       : checking_ ? "Timings cover the private recording. Echo cancellation is off during a mic check."
+                       : frames ? QString("Output buffer %1 frames. Counts cover this session.").arg(frames)
+                                : "Waiting for a virtual microphone listener.";
+    bufferStatus_->setText(note);
 }
 
 void SettingsDialog::buildStartup() {
@@ -1036,7 +1163,7 @@ void SettingsDialog::buildCompatibility() {
     auto *desktop = card(column);
     desktop->addWidget(label("Bundled AppImage · Linux x86-64", "section"));
     desktop->addWidget(label("Use glibc 2.39+, OpenGL, PipeWire and WirePlumber. Cadence runs on the CPU. "
-                             "Temporal and Classic require NVIDIA CUDA (compute capability 5.2+)."));
+                             "Temporal requires NVIDIA CUDA (compute capability 5.2+)."));
     auto *matrix = new QGridLayout;
     matrix->setHorizontalSpacing(20);
     matrix->setVerticalSpacing(7);
@@ -1097,7 +1224,7 @@ void SettingsDialog::buildAbout() {
     origin->addWidget(definition);
     auto *app = card(column);
     auto *version = row(app);
-    version->addWidget(label("Vocum Beta · " + qApp->applicationVersion(), "section"), 1);
+    version->addWidget(label(appTitle() + " · " + qApp->applicationVersion(), "section"), 1);
     auto *updates = action("Updates", "goUpdates");
     connect(updates, &QPushButton::clicked, this, &SettingsDialog::showUpdates);
     version->addWidget(updates);
@@ -1121,6 +1248,7 @@ void SettingsDialog::buildAbout() {
 }
 
 void SettingsDialog::select(Page index) {
+    if (checking_ && index != Check && checkAction) checkAction("clear");
     stack_->setCurrentIndex(index);
     navigation_->button(index)->setChecked(true);
     if (index == Microphone && !gpuScanStarted_) {
@@ -1158,6 +1286,7 @@ void SettingsDialog::syncSession(const Panel &panel, bool scanning, bool loginBu
     }
     input_->setEnabled(source.isEnabled());
     gpuChoice_->setEnabled(panel.refresh->isEnabled());
+    cpuChoice_->setEnabled(panel.refresh->isEnabled());
     lowLatency_->setEnabled(panel.refresh->isEnabled());
     model_->setEnabled(panel.model->isEnabled());
     refreshButton_->setEnabled(panel.refresh->isEnabled());
@@ -1169,9 +1298,9 @@ void SettingsDialog::syncSession(const Panel &panel, bool scanning, bool loginBu
     for (auto *button : modes_->buttons())
         button->setEnabled(!scanning && !loginBusy);
     trayHint_->setText(trayAvailable ? "Click × to hide Vocum and keep filtering. Open it from the tray or choose "
-                                       "Quit Vocum Beta there to stop and exit."
+                                       "Quit from its menu to stop and exit."
                                      : "No system tray is available. Closing exits Vocum. With a tray, × hides the "
-                                       "window and keeps filtering until you choose Quit Vocum Beta.");
+                                       "window and keeps filtering until you choose Quit.");
     gpu_->setText("Linux x86-64 · Qt 6 · PipeWire · " + (gpu.isEmpty() ? "CPU or NVIDIA CUDA" : gpu));
     describe();
 }
@@ -1185,8 +1314,6 @@ void SettingsDialog::describe() {
     percentage_->setText(QString::number(strength_->value()) + "%");
     modelHint_->setText(model_->currentData() == "cadence"
                         ? "Cadence targets fan noise, hum and typing. It can run on the CPU."
-                        : model_->currentData() == "classic"
-                        ? "Classic uses the original Vocum 1.2.4 filter on NVIDIA CUDA."
                         : "Temporal targets typing during speech. It requires NVIDIA CUDA.");
     model_->setToolTip(modelHint_->text());
     if (modes_->checkedId() == int(LoginMode::Filter)) {

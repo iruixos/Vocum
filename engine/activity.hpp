@@ -18,7 +18,7 @@ public:
         bool focusedSpeech;
         float upperSpeechPower;
     };
-    Analysis analyze(VoiceFrame frame, bool classic);
+    Analysis analyze(VoiceFrame frame);
     static float probability(const Input& input);
 
 private:

@@ -91,7 +91,109 @@ void checkChunks() {
     std::puts("PASS wrapped, empty, corrupt, misaligned, partial, missing and oversized PipeWire buffers");
 }
 
+void checkMute() {
+    std::atomic<unsigned> epoch{0};
+    AudioOutput out;
+    out.generation = &epoch;
+    std::array<float, frame_size> data;
+    data.fill(.5f);
+    spa_chunk chunk{};
+    spa_data plane{};
+    plane.data = data.data();
+    plane.chunk = &chunk;
+    plane.maxsize = sizeof(data);
+    for (const auto generation : {1u, 2u, 4u, 9u}) {
+        data.fill(.5f);
+        out.queue.push(data.data(), frame_size);
+        out.state.playing = true;
+        epoch.store(generation);
+        out.fill(plane, frame_size);
+        require(!out.queue.size() && std::all_of(data.begin(), data.end(), [](float v) { return v == 0; }),
+                "stale block survived a mute transition");
+        out.accepted = generation;
+    }
+    require(out.state.underruns == 0, "mute counted as an underrun");
+    std::puts("PASS queued and in-flight samples discarded on mute, unmute and rapid toggles");
+}
+
+void checkTiming() {
+    Timing t;
+    auto run = [&](int n, double ms) { while (n--) t.observe(ms, true); };
+    run(1, 17);
+    run(110, 2);
+    require(!t.status.normalBuffers && t.status.missed == 1 && t.status.p95 == 2, "cold block changed buffers");
+    run(3, 11);
+    ++t.status.underruns;
+    run(1, 1);
+    require(t.status.normalBuffers && t.status.pressure && t.status.missed == 4, "sustained delays ignored");
+    run(1499, 1);
+    require(t.status.normalBuffers && !t.status.pressure, "recovery attempted too early");
+    run(1, 1);
+    require(!t.status.normalBuffers, "healthy stream never returned to short buffers");
+    run(4, 12);
+    run(2999, 1);
+    require(t.status.normalBuffers, "failed trial did not back off");
+    run(1, 1);
+    require(!t.status.normalBuffers, "retry did not restore original request");
+    for (int i = 0; i < 20; ++i) t.observe(22., false);
+    require(!t.status.normalBuffers && t.status.pressure, "standard session changed buffer request");
+    Queue queue;
+    std::array<float, queue_capacity + 87> samples{};
+    queue.push(samples.data(), 51);
+    queue.push(samples.data(), samples.size());
+    require(queue.dropped() == 138, "wrong number of discarded samples");
+    std::puts("PASS timing window, cold start, pressure, recovery, backoff and dropped samples");
+}
+
+void checkRecording() {
+    using Play = MicCheck::Play;
+    for (const bool silence : {false, true}) {
+        MicCheck recording;
+        require(!recording.track(Play::Original), "incomplete recording available");
+        std::array<float, frame_size> input{}, output{};
+        for (size_t frame = 0; frame <= MicCheck::blocks; ++frame) {
+            const bool speaking = frame >= 200;
+            input.fill(silence ? 0.f : speaking ? .1f : .01f);
+            recording.append(input.data(), output.data());
+            output.fill(input[0] * (speaking ? .5f : .1f));
+        }
+        require(recording.complete() && recording.recorded() == 1000, "wrong recording length");
+        const auto result = recording.measure();
+        if (silence) {
+            require(!result.quiet && !result.speech, "silence produced a measurement");
+            continue;
+        }
+        require(result.quiet && result.speech && result.passed && !result.clippedIn && !result.clippedOut &&
+                std::abs(result.reduction - 20) < .01 && std::abs(result.change + 6.02) < .01, "bad A/B result");
+        AudioOutput sink;
+        std::array<float, 513> buffer{};
+        spa_chunk chunk{};
+        spa_data plane{};
+        plane.data = buffer.data();
+        plane.maxsize = sizeof(buffer);
+        plane.chunk = &chunk;
+        for (auto which : {Play::Original, Play::Filtered}) {
+            sink.review = recording.track(which);
+            sink.played = 0;
+            while (sink.played < MicCheck::samples) {
+                const auto offset = sink.played;
+                require(sink.fill(plane, buffer.size()) == buffer.size(), "short playback block");
+                for (size_t i = 0; i < buffer.size(); ++i) {
+                    const bool quiet = offset + i < 200 * frame_size;
+                    const float factor = which == Play::Original ? 1.f : quiet ? .1f : .5f;
+                    const float expected = offset + i >= MicCheck::samples ? 0 : (quiet ? .01f : .1f) * factor;
+                    require(buffer[i] == expected, "playback shift, wrong track, or stale audio after end");
+                }
+            }
+        }
+    }
+    std::puts("PASS ten-second aligned tracks, matching level windows, inconclusive silence and local replay");
+}
+
 int main() {
+    checkMute();
+    checkTiming();
+    checkRecording();
     HeadphoneMix mix;
     std::array<float, frame_size> raw{}, filtered{};
     raw.fill(-.8f);

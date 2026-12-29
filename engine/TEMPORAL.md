@@ -1,6 +1,6 @@
 # Vocum Temporal
 
-**1.3.0 Beta 1** · [Classic model](MODEL.md) · [Microphone controls](../README.md#set-up-your-microphone) · [Attribution](../THIRD-PARTY.md#temporal-training-and-evaluation)
+**1.3.0 Beta 1** · [Classic history](MODEL.md) · [Microphone controls](../README.md#set-up-your-microphone) · [Attribution](../THIRD-PARTY.md#temporal-training-and-evaluation)
 
 Temporal estimates how much speech to keep in each band. Use it to reduce typing, airflow and other non-speech sounds. There is no target-speaker input in the desktop model. Another conversation in the room can pass through. The optional echo canceller can remove sound correlated with desktop playback.
 
@@ -43,7 +43,7 @@ Build from the source root on x86-64 Linux. The release build needs no CUDA tool
 ```bash
 set -euo pipefail
 sha256sum -c engine/temporal.sha256
-make -j3 build/temporal-reference build/temporal-cuda build/classic-reference
+make -j3 build/temporal-reference build/temporal-cuda
 make -j2 test
 data="$PWD/.lab"
 t=engine/training/temporal

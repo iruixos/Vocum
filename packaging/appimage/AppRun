@@ -21,7 +21,7 @@ startup_error() {
             if command -v zenity >/dev/null 2>&1 &&
                     zenity --error --no-markup --title="Vocum" --text="$message"; then return 0; fi
             ;;
-        --login|--login-filter) ;;
+        --login|--login-filter|--login-beta|--login-filter-beta|--login-stable|--login-filter-stable) ;;
         *) return 0 ;;
     esac
     if command -v notify-send >/dev/null 2>&1; then
@@ -44,7 +44,7 @@ fi
 # be reported before a login or updater restart is treated as successful.
 probe=--version
 case "$#:${1:-}" in
-    0:|1:--login|1:--login-filter) probe=--check-runtime ;;
+    0:|1:--login|1:--login-filter|1:--login-beta|1:--login-filter-beta|1:--login-stable|1:--login-filter-stable) probe=--check-runtime ;;
 esac
 if diagnostic=$(unset VOCUM_UPDATE_ACK VOCUM_UPDATE_RESULT
                 LC_ALL=C.UTF-8 "$program" "$probe" 2>&1); then
@@ -57,7 +57,7 @@ else
     case "$diagnostic" in
         *"version "?GLIBC_[0-9]*" not found"*)
             reason="Your system glibc is too old for this AppImage."
-            advice="The portable Vocum beta needs glibc 2.39 or later.
+            advice="The portable Vocum AppImage needs glibc 2.39 or later.
 Use a supported Linux release or build from source.
 https://github.com/iruixos/Vocum" ;;
         *"version "?Qt_6.[0-9]*" not found"*)
@@ -102,7 +102,7 @@ fi
 # Only a normal GUI launch uses the supervisor. Diagnostic commands must
 # remain scriptable and never start an update check or open a microphone.
 case "$#:${1:-}" in
-    0:|1:--login|1:--login-filter)
+    0:|1:--login|1:--login-filter|1:--login-beta|1:--login-filter-beta|1:--login-stable|1:--login-filter-stable)
         if [ -n "${APPIMAGE:-}" ] && [ -n "${APPDIR:-}" ] && [ -x /usr/bin/python3 ] &&
            [ -x /usr/bin/openssl ] && [ -f "$appdir/usr/updates/supervisor.py" ] &&
            /usr/bin/python3 -IB -c 'import sys, ssl, ctypes; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then

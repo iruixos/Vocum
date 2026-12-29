@@ -7,53 +7,56 @@
   <project_license>MIT</project_license>
   <developer id="com.iruixos"><name>iruixos</name></developer>
   <description>
-    <p>Choose Cadence for local CPU filtering or use NVIDIA CUDA with Temporal and Classic. Select a physical microphone and send the filtered audio to your calling, streaming or recording app through the Vocum Microphone PipeWire source.</p>
+    <p>Choose Cadence for local CPU filtering or use NVIDIA CUDA with Temporal. Select a physical microphone and send the filtered audio to your calling, streaming or recording app through the Vocum Microphone PipeWire source.</p>
     <p>Adjust the suppression strength, monitor your voice through headphones, and choose whether filtering starts when you log in.</p>
   </description>
   <launchable type="desktop-id">com.iruixos.Vocum.desktop</launchable>
   <url type="homepage">https://vocum.app/</url>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="1.3.0beta14" type="development" date="2026-12-29">
+    <release version="1.3.0~beta15" type="development" date="2026-12-29">
+      <description><p>Compare ten seconds of original and filtered audio in a private mic check, mute without disconnecting, and see live processing times. Cadence is now the default filter and replaces Classic in saved setups.</p></description>
+    </release>
+    <release version="1.3.0~beta14" type="development" date="2026-12-29">
       <description><p>With rumble reduction enabled, Automatic sensitivity helps keep desk fans and short sniffs from opening the microphone between words.</p></description>
     </release>
-    <release version="1.3.0beta13" type="development" date="2026-12-27">
+    <release version="1.3.0~beta13" type="development" date="2026-12-27">
       <description><p>Automatic sensitivity can ignore low gusts when rumble reduction is on. The meters distinguish quiet sound from digital silence.</p></description>
     </release>
-    <release version="1.3.0beta12" type="development" date="2026-12-26">
+    <release version="1.3.0~beta12" type="development" date="2026-12-26">
       <description><p>Automatic gain fades more gently between syllables. Manage AppImage updates directly in Settings and choose a highlight colour without scrolling through The Developer theme gallery.</p></description>
     </release>
-    <release version="1.3.0beta11" type="development" date="2026-12-26">
+    <release version="1.3.0~beta11" type="development" date="2026-12-26">
       <description><p>Open Attributions from Settings → About to explore the people and projects behind Vocum. The updated Vocum Sampler saves Cadence settings with new recordings.</p></description>
     </release>
-    <release version="1.3.0beta10" type="development" date="2026-12-26">
+    <release version="1.3.0~beta10" type="development" date="2026-12-26">
       <description><p>Cadence combines GigaEdge Enhance and Temporal for local noise filtering. Use it on the CPU or with NVIDIA acceleration.</p></description>
     </release>
-    <release version="1.3.0beta9" type="development" date="2026-12-24">
+    <release version="1.3.0~beta9" type="development" date="2026-12-24">
       <description><p>Keep fully muted audio silent and use less CPU for speaker echo cancellation. AppImage updates leave filtering off when switching between beta and stable microphone profiles.</p></description>
     </release>
-    <release version="1.3.0beta8" type="development" date="2026-12-24">
+    <release version="1.3.0~beta8" type="development" date="2026-12-24">
       <description><p>Try four new themes and smoother voice levels after short pauses. AppImage users can choose an older signed version. Vocum Sampler can capture the current filter settings while recording.</p></description>
     </release>
-    <release version="1.3.0beta7" type="development" date="2026-12-23">
+    <release version="1.3.0~beta7" type="development" date="2026-12-23">
       <description><p>Compare raw and filtered headphones, choose a processing GPU and adjust volume up to +24 dB. Automatic room attenuation now follows the suppression control. Find Linux compatibility and support in Settings.</p></description>
     </release>
-    <release version="1.3.0beta6" type="development" date="2026-12-23">
+    <release version="1.3.0~beta6" type="development" date="2026-12-23">
       <description><p>Listen and adjust microphone volume, voice controls and noise filtering together. Hear changes immediately and cancel to restore your settings. Includes clearer Aero menus and Wayland window icons.</p></description>
     </release>
-    <release version="1.3.0beta5" type="development" date="2026-12-23">
+    <release version="1.3.0~beta5" type="development" date="2026-12-23">
       <description><p>Try automatic input sensitivity, voice levelling and low rumble reduction. Speaker echo cancellation adapts to volume changes and distortion. Select Aero for a glass frame on desktops with blur support.</p></description>
     </release>
-    <release version="1.3.0beta4" type="development" date="2026-12-23">
+    <release version="1.3.0~beta4" type="development" date="2026-12-23">
       <description><p>Run the bundled AppImage on more Linux desktops and recover from interrupted audio sessions.</p></description>
     </release>
-    <release version="1.3.0beta3" type="development" date="2026-12-23">
+    <release version="1.3.0~beta3" type="development" date="2026-12-23">
       <description><p>Switch from Orbit to a wide Dock on KDE Wayland, keep the compact strip when closing Settings and reach the controls in narrow windows.</p></description>
     </release>
-    <release version="1.3.0beta2" type="development" date="2026-12-23">
+    <release version="1.3.0~beta2" type="development" date="2026-12-23">
       <description><p>Adjust suppression in Orbit or Dock, choose Skyline or The Developer, and optionally keep filtering in the tray when you close the window.</p></description>
     </release>
-    <release version="1.3.0beta1" type="development" date="2026-12-22">
+    <release version="1.3.0~beta1" type="development" date="2026-12-22">
       <description><p>Compare the Temporal noise filter with Classic on the same microphone.</p></description>
     </release>
     <release version="1.2.4" date="2026-12-16">

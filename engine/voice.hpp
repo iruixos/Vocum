@@ -13,7 +13,7 @@ struct VoiceLevels {
 // stream. The classifier and limiter use only samples already in hand.
 class VoiceProcessor {
 public:
-    VoiceLevels process(VoiceFrame frame, bool classic, float* output, VoiceSettings options,
+    VoiceLevels process(VoiceFrame frame, float* output, VoiceSettings options,
                         float echoDominance = 0.f, int strength = VoiceSettings::fullGateStrength);
 
 private:
@@ -29,6 +29,9 @@ private:
     float background = -72, envelope = 0, gainDb = 0, speechPower = 0, headroom = 1;
     int hold = 0, confidence = 0, gustRecovery = 0, speakingFor = 0, quietFor = 0;
     float previousEcho = 0, appliedDb = 0, previousFloor = 0;
+    // Short-lived level estimate only. No audio, embeddings or voice identity.
+    float localLevel = 0;
+    int localFrames = 0, localAge = 0;
 };
 
 }

@@ -10,12 +10,14 @@ inline QJsonObject voiceOptions(const VoiceSettings& v) {
     const QString mode = v.sensitivity == Sensitivity::Automatic ? "auto"
                          : v.sensitivity == Sensitivity::Manual  ? "manual"
                                                                  : "open";
-    return {{"sensitivity", mode},
+    QJsonObject value{{"sensitivity", mode},
             {"threshold", int(v.threshold)},
             {"autoGain", v.autoGain},
             {"target", int(v.target)},
             {"volumeDb", int(v.volumeDb)},
             {"lowCut", v.lowCut}};
+    if (v.nearby) value.insert("nearby", true);
+    return value;
 }
 
 // Reject a partial or corrupt update as a unit. In particular a malformed
@@ -42,6 +44,8 @@ inline std::optional<VoiceSettings> parseVoice(const QJsonObject& obj) {
     v.volumeDb = volume;
     v.autoGain = obj.value("autoGain").toBool();
     v.lowCut = obj.value("lowCut").toBool();
+    if (obj.contains("nearby") && !obj.value("nearby").isBool()) return std::nullopt;
+    v.nearby = obj.value("nearby").toBool();
     return v;
 }
 
@@ -51,7 +55,6 @@ inline ProcessingSettings updatedSettings(ProcessingSettings next, const QJsonOb
     if (const auto voice = parseVoice(command.value("voice").toObject())) next.voice = *voice;
     const auto model = command.value("model").toString();
     if (model == "temporal") next.model = Model::Temporal;
-    else if (model == "classic") next.model = Model::Classic;
     else if (model == "cadence") next.model = Model::Cadence;
     if (command.value("echo").isBool()) next.echo = command.value("echo").toBool();
     if (command.value("monitorRaw").isBool()) next.raw = command.value("monitorRaw").toBool();
