@@ -181,7 +181,7 @@ class Beta(unittest.TestCase):
             "resources/preview-about.png",
             "resources/preview-attributions.png",
             "resources/preview-highlights.png",
-            "resources/readme-header-beta.png",
+            f"resources/readme-header-{VERSION}.png",
             f"RELEASE_NOTES_{VERSION}.md",
         ):
             self.assertIn(path, files)
@@ -230,7 +230,7 @@ class Beta(unittest.TestCase):
                 notice = root / "out/usr/share/licenses/vocum" / credit
                 self.assertEqual(notice.read_bytes(), (SOURCE / "resources" / credit).read_bytes())
             if "beta" in VERSION:
-                banner = "resources/readme-header-beta.png"
+                banner = f"resources/readme-header-{VERSION}.png"
                 self.assertEqual((docs / banner).read_bytes(), (SOURCE / banner).read_bytes())
                 for preview in (SOURCE / "resources").glob("preview-*.png"):
                     self.assertEqual((docs / "resources" / preview.name).read_bytes(), preview.read_bytes())

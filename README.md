@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="resources/readme-header-beta.png" alt="Vocum Beta" width="100%" />
+  <img src="resources/readme-header-1.3.0beta16.png" alt="Vocum Beta" width="100%" />
 </h1>
 
 <p align="center">
@@ -19,9 +19,9 @@
 
 Vocum turns a physical microphone into **Vocum Microphone**, a noise-filtered input for calls, recording and streaming on Linux. Audio processing stays on your computer. **Cadence** is the default and runs with or without an NVIDIA GPU. **Temporal** requires CUDA.
 
-**Vocum 1.3.0 Beta 15** lets you [compare ten seconds of your own voice](#mic-check-and-mute), mute a call without disconnecting and see when audio is dropping out. [Release notes](RELEASE_NOTES_1.3.0beta15.md) · [Updates in Settings](resources/preview-updates.png)
+**Vocum 1.3.0 Beta 16** can share update choices with Verity. You can [compare ten seconds of your own voice](#mic-check-and-mute), mute a call without disconnecting and see when audio is dropping out. [Release notes](RELEASE_NOTES_1.3.0beta16.md) · [Updates in Settings](resources/preview-updates.png)
 
-[**Download the portable AppImage**](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage) · [Checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage.sha256) · [What changed](RELEASE_NOTES_1.3.0beta15.md)
+[**Download the portable AppImage**](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-16/Vocum-1.3.0beta16-x86_64.AppImage) · [Checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-16/Vocum-1.3.0beta16-x86_64.AppImage.sha256) · [What changed](RELEASE_NOTES_1.3.0beta16.md)
 
 Put on headphones and press **Listen** in standby to hear your raw microphone. Start filtering to hear the change, or switch sources in **Settings → Voice & Filter**. [Set up Discord](#voice-calls-and-discord) · [Preview Aero glass](#aero-glass) · [Check your Linux desktop](#install)
 
@@ -29,18 +29,18 @@ Put on headphones and press **Listen** in standby to hear your raw microphone. S
 
 [![Dock showing the filter and a sample microphone](resources/preview-dock.png)](resources/preview-dock.png)
 
-Start at **85%** in a noisy room. Beta 15 removes Classic. A saved Classic choice moves to Cadence the next time you open that profile. A saved Temporal choice stays on Temporal. Your microphone, GPU selection and suppression level stay in place.
+Start at **85%** in a noisy room. Classic was removed in Beta 15. A saved Classic choice moves to Cadence the next time you open that profile. A saved Temporal choice stays on Temporal. Your microphone, GPU selection and suppression level stay in place.
 
-[Beta 15 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-15) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta15.md) · [Cadence tests](engine/CADENCE.md#listening-and-measurements) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
+[Beta 16 on GitHub](https://github.com/iruixos/Vocum/releases/tag/beta-1.3.0-16) · [Quick start](#quick-start) · [Release notes](RELEASE_NOTES_1.3.0beta16.md) · [Cadence tests](engine/CADENCE.md#listening-and-measurements) · [Stable release](https://github.com/iruixos/Vocum/releases/latest) · [Build from source](#build-from-source)
 
 ## Quick start
 
-1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
+1. Keep your stable AppImage. Save the [bundled beta](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-16/Vocum-1.3.0beta16-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-16/Vocum-1.3.0beta16-x86_64.AppImage.sha256) in a separate folder. [Check compatibility and run it](#bundled-appimage-recommended).
 2. Stop filtering in other copies. Select your physical **Input microphone**, put on headphones and press **Listen** on the main panel. You’ll hear your raw input. Press the same button again to stop.
 3. Open **Settings → Voice & Filter**. Select **Cadence** at 85% and try **Use call settings**. Choose **Filtered** and press **Listen**. Switch between **Raw input** and **Filtered** as you type and speak. **Save settings** keeps your edits. Closing this private Settings preview stops it.
 4. Select **Start filtering** and choose **Vocum Microphone** in your calling app. Listen for clipped syllables or keyboard clicks. [Share feedback](https://github.com/iruixos/Vocum/issues) with the model, suppression, mic, CPU or GPU and PipeWire buffer size if known. Keep recordings private unless everyone in them agreed to share.
 
-The beta has separate preferences and a separate login entry. A login entry created for one channel cannot start filtering in the other channel in Beta 15. All copies use the same virtual microphone. To go back, turn off any beta login action, stop the beta and open your stable copy. A new beta profile starts with automatic updates, listening and speaker echo off.
+The beta has separate preferences and a separate login entry. A login entry created for one channel cannot start filtering in the other channel in Beta 16. All copies use the same virtual microphone. To go back, turn off any beta login action, stop the beta and open your stable copy. A new beta profile starts with automatic updates, listening and speaker echo off.
 
 ## Install
 
@@ -58,10 +58,10 @@ The isolated environments exercised X11 and Wayland windows, the updater’s fil
 
 ### Bundled AppImage (recommended)
 
-Save the [AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64.AppImage.sha256) to a folder you own. In that folder, run the following commands.
+Save the [AppImage](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-16/Vocum-1.3.0beta16-x86_64.AppImage) and its [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-16/Vocum-1.3.0beta16-x86_64.AppImage.sha256) to a folder you own. In that folder, run the following commands.
 
 ```sh
-app=Vocum-1.3.0beta15-x86_64.AppImage
+app=Vocum-1.3.0beta16-x86_64.AppImage
 sha256sum -c "$app.sha256" &&
   chmod +x "$app" &&
   "./$app" --check-runtime &&
@@ -69,17 +69,25 @@ sha256sum -c "$app.sha256" &&
   "./$app"
 ```
 
-Stop if the checksum fails. `--check-runtime` tests the app, helper and PipeWire client modules without opening your mic or using CUDA. It prints the loaded Qt and PipeWire client versions. `--check-cadence` runs a generated signal through Cadence and reports block time, processor and filter delay. In Beta 15, `--check` also tests Cadence. Use `--check-temporal` to test Temporal on the GPU or `--list-inputs` to inspect PipeWire sources.
+Stop if the checksum fails. `--check-runtime` tests the app, helper and PipeWire client modules without opening your mic or using CUDA. It prints the loaded Qt and PipeWire client versions. `--check-cadence` runs a generated signal through Cadence and reports block time, processor and filter delay. In Beta 16, `--check` also tests Cadence. Use `--check-temporal` to test Temporal on the GPU or `--list-inputs` to inspect PipeWire sources.
 
 If [FUSE is unavailable](https://docs.appimage.org/user-guide/troubleshooting/fuse.html), run `"./$app" --appimage-extract-and-run`. Put options such as `--check-runtime` after that flag. The login entry and updater remember extraction mode. To move the AppImage, first turn off **At login**, move it and re-enable the setting in its new location.
 
 ### AppImage with system libraries
 
-The [smaller system-libs file](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64-system-libs.AppImage) and [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64-system-libs.AppImage.sha256) are for desktops that already provide compatible Qt 6.8+ with SVG and the appropriate Wayland or XCB plugins, KDE Frameworks 6 (KDBusAddons and KWindowSystem), GStreamer FFT, PipeWire and a recent C++ runtime. Test it with `--check-runtime`. If any library is missing, use the bundled build. On a read-only system such as Bazzite, keep the bundled file in your home directory.
+The [smaller system-libs file](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-16/Vocum-1.3.0beta16-x86_64-system-libs.AppImage) and [checksum](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-16/Vocum-1.3.0beta16-x86_64-system-libs.AppImage.sha256) are for desktops that already provide compatible Qt 6.8+ with SVG and the appropriate Wayland or XCB plugins, KDE Frameworks 6 (KDBusAddons and KWindowSystem), GStreamer FFT, PipeWire and a recent C++ runtime. Test it with `--check-runtime`. If any library is missing, use the bundled build. On a read-only system such as Bazzite, keep the bundled file in your home directory.
 
-Existing `x86_64-v3` installations can still update. The [v3 download](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-15/Vocum-1.3.0beta15-x86_64-v3.AppImage) contains the same baseline code and libraries as the recommended bundle and keeps its own updater identity. New installations only need one AppImage.
+Existing `x86_64-v3` installations can still update. The [v3 download](https://github.com/iruixos/Vocum/releases/download/beta-1.3.0-16/Vocum-1.3.0beta16-x86_64-v3.AppImage) contains the same baseline code and libraries as the recommended bundle and keeps its own updater identity. New installations only need one AppImage.
 
 ### AppImage updates
+
+**Optional Verity integration.** In Verity, open **Settings**, find Vocum and choose **Link…**. Review the starting channel and schedule. Open Settings → Updates in Vocum to change them from either app. Verity handles scheduled checks for linked AppImages. Keep Verity running for those checks. A manual check still works when checks are paused. Each installation needs separate confirmation.
+
+- **Keep this version** holds just this copy. Selecting a specific version also creates a hold. Resume updates to follow the channel again.
+- Pause checks for 6 or 12 hours, one day, one or two weeks, one calendar month or indefinitely. Resume a global pause in Verity. Any individual pause stays in effect.
+- Back up your settings and data before going back. Older releases may lack fixes or use different settings. Builds without Verity support keep their own preferences. If a version has no updater, use Verity to resume or select a newer compatible version.
+
+The link shares update preferences locally through **coordination v1**. Unlink in Verity to use the app’s independent settings again. Verity never accepts an installation path or executable instruction from this record. [Technical details](UPDATES.md#sharing-update-choices)
 
 Use a separate AppImage for this pre-release. The same file can be replaced by a signed update when you choose **Restart & install**. Keep stable and beta in different locations. Beta settings live in the VocumBeta profile, even if a beta replaces a stable executable in place.
 
@@ -243,7 +251,7 @@ make -j2
 
 Run `make test` with Qt Test, Python 3, NumPy and OpenSSL installed. The panel tests use an isolated profile, sample audio events and local browser-link checks. They do not need a microphone.
 
-Beta 15 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
+Beta 16 targets AppImage. The other packaging recipes share installed names with stable. Run `./build.sh` as a regular user to create a CachyOS binary package and matching source package. The Bazzite build script produces a binary RPM and source RPM. Normal builds use the checked-in model weights and CUDA kernel. The model notes include instructions for retraining and rebuilding the kernel.
 
 ### Rebuild the portable packages
 

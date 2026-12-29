@@ -13,7 +13,7 @@ files=(
     packaging/appimage/{AppRun,vocum-engine,*.py,source-files.tsv}
     packaging/appimage/runtime-licenses/{libfuse-LGPL2.txt,musl-COPYRIGHT,*-LICENSE}
     packaging/flatpak/*.{py,sh,json,xml} packaging/rpm/{build.sh,vocum.spec}
-    packaging/updater/{installation.py,releases.py,supervisor.py,public.pem}
+    packaging/updater/{coordination.py,installation.py,releases.py,supervisor.py,public.pem}
     resources/*-COPYING resources/*.{svg,png,desktop,qrc} service/*.{cpp,hpp} tests/*.{py,hpp,cpp}
     ui/*.{cpp,hpp} ui/ext-background-effect-v1.xml
 )

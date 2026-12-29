@@ -51,7 +51,9 @@ public:
     QComboBox *versions;
     QPushButton *choose, *refresh, *prepare;
     QCheckBox *legacy;
-    QCheckBox *automatic, *previews, *resume;
+    QCheckBox *automatic, *previews, *resume, *hold;
+    QComboBox *pause;
+    void updatePause(const QJsonObject &policy);
     QComboBox *interval;
     QProgressBar *progress;
     QPushButton *back, *check, *later, *install, *releases;

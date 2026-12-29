@@ -1,23 +1,25 @@
-# Publishing Vocum 1.3.0 Beta 15
+# Publishing Vocum 1.3.0 Beta 16
 
-[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta15.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
+[User controls](README.md#appimage-updates) · [Release notes](RELEASE_NOTES_1.3.0beta16.md) · [GitHub Releases](https://github.com/iruixos/Vocum/releases)
 
-The preview is **`beta-1.3.0-15`**. Its application version is **`1.3.0beta15`**, packaging revision **1**. Mark it as a **pre-release** and keep stable as Latest. A new beta profile starts with automatic checks and **Include pre-releases** off.
+The preview is **`beta-1.3.0-16`**. Its application version is **`1.3.0beta16`**, packaging revision **1**. Mark it as a **pre-release** and keep stable as Latest. A new beta profile starts with automatic checks and **Include pre-releases** off.
 
-AppStream uses `1.3.0~beta15` so that previews sort before the eventual stable version. Filename and Git tag conventions are unchanged. The build version selects the settings profile, login flags and update defaults. Test a new profile, Classic migration to Cadence and a saved Temporal choice with `python3 -IB tests/profiles.py build/vocum`. Check that a login action for the other channel cannot start a microphone.
+AppStream uses `1.3.0~beta16` so that previews sort before the eventual stable version. Filename and Git tag conventions are unchanged. The build version selects the settings profile, login flags and update defaults. Test a new profile, Classic migration to Cadence and a saved Temporal choice with `python3 -IB tests/profiles.py build/vocum`. Check that a login action for the other channel cannot start a microphone.
 
 ## Beta assets
 
-Upload these ten files with their exact names. The updater needs both manifest files and uses the edition recorded in each image. Keep the source ZIP and combined `SHA256SUMS` for local transfer and review.
+Upload these fourteen files with their exact names. The updater needs both manifest files and uses the edition recorded in each image. Keep the optional source ZIP for local transfer and review.
 
 | Files | Count | Purpose |
 | --- | ---: | --- |
-| `Vocum-1.3.0beta15-x86_64.AppImage` and its `.sha256` | 2 | Recommended bundled build |
-| `Vocum-1.3.0beta15-x86_64-v3.AppImage` and its `.sha256` | 2 | Same baseline payload, dedicated identity for earlier v3 installations |
-| `Vocum-1.3.0beta15-x86_64-system-libs.AppImage` and its `.sha256` | 2 | Host Qt, KDE and audio libraries |
-| `vocum-1.3.0beta15.tar.gz` | 1 | Vocum source, models, notices, tests and packaging recipes |
-| `Vocum-1.3.0beta15-third-party-sources.tar` | 1 | Source packages for bundled libraries and the Type 2 runtime |
+| `Vocum-1.3.0beta16-x86_64.AppImage` and its `.sha256` | 2 | Recommended bundled build |
+| `Vocum-1.3.0beta16-x86_64-v3.AppImage` and its `.sha256` | 2 | Same baseline payload, dedicated identity for earlier v3 installations |
+| `Vocum-1.3.0beta16-x86_64-system-libs.AppImage` and its `.sha256` | 2 | Host Qt, KDE and audio libraries |
+| `vocum-1.3.0beta16.tar.gz` | 1 | Vocum source, models, notices, tests and packaging recipes |
+| `Vocum-1.3.0beta16-third-party-sources.tar` | 1 | Source packages for bundled libraries and the Type 2 runtime |
+| `verity-compat-v1.json` and `verity-compat-v1.json.sig` | 2 | Vocum’s signed historical download list for Verity |
 | `updates-v1.json` and `updates-v1.json.sig` | 2 | One signed preview manifest covering all three AppImages |
+| `SHA256SUMS` and `SHA256SUMS.sig` | 2 | Signed checksums covering the twelve files above |
 
 Renaming a file cannot change its embedded identity. The v3 build carries a distinct, authenticated marker. Check [the source inventory](packaging/appimage/source-files.tsv) before changing any bundled dependencies.
 
@@ -48,8 +50,8 @@ Use the upstream [AppImage Type 2 runtime](https://github.com/AppImage/type2-run
 
 ```bash
 set -euo pipefail
-version=1.3.0beta15
-tag=beta-1.3.0-15
+version=1.3.0beta16
+tag=beta-1.3.0-16
 runtime=/path/to/runtime-x86_64
 build="$PWD/dist/local/$tag"
 python3 -IB packaging/appimage/portable_release.py --runtime "$runtime" --check
@@ -92,7 +94,7 @@ Exercise the call preset with the [voice checks](engine/VOICE.md#reproducing-the
 
 Check [Cadence framing and timing](engine/CADENCE.md#reproduce-the-checks) with both buffer requests. Test the CPU-only path with CUDA hidden and the GPU set to Automatic. Confirm that a missing pinned card stays unavailable.
 
-In Beta 15 `--check` and `--check-cadence` both test Cadence. The Temporal test requires CUDA. List GPUs locally with `--list-gpus`. Pass a returned identifier to `--check --gpu ID`, `--check-temporal --gpu ID` and `--check-cadence --gpu ID` to test that specific device. Keep identifiers out of public reports. The simulated driver in `make test` covers duplicate models, reordering and missing cards.
+In Beta 16 `--check` and `--check-cadence` both test Cadence. The Temporal test requires CUDA. List GPUs locally with `--list-gpus`. Pass a returned identifier to `--check --gpu ID`, `--check-temporal --gpu ID` and `--check-cadence --gpu ID` to test that specific device. Keep identifiers out of public reports. The simulated driver in `make test` covers duplicate models, reordering and missing cards.
 
 Run the upgrade pilots inside a compatible build environment. They compile temporary apps, sign with disposable keys, simulate GitHub and check update consent, rollback and recovery. No release key or live microphone is needed. Check Orbit and Dock at 100%, 125%, 150% and 200%, including focus after Settings closes. Repeat the hardware tests on each target desktop where possible.
 
@@ -104,13 +106,18 @@ Sign only the final, tested images with the original Vocum key corresponding to 
 out="$PWD/dist/signed/$tag"
 images=("$build/Vocum-$version-x86_64.AppImage" "$build/Vocum-$version-x86_64-v3.AppImage" "$build/Vocum-$version-x86_64-system-libs.AppImage")
 python3 -IB "$release_tools/sign_from_store.py" Vocum --tag "$tag" --out "$out" "${images[@]}"
+# Place the two reviewed, already signed historical files in the build directory.
+cp -n -- "$build"/verity-compat-v1.json{,.sig} "$out/"
 cp -- "${images[@]}" "$build"/*.AppImage.sha256 "$build/vocum-$version.tar.gz" "$build/Vocum-$version-third-party-sources.tar" "$out/"
 python3 -IB sign_updates.py verify --out "$out" "$out"/*.AppImage
 (
     cd "$out"
-    sha256sum -- *.AppImage *.AppImage.sha256 *.tar.gz *.tar updates-v1.json updates-v1.json.sig > SHA256SUMS
+    sha256sum -- *.AppImage *.AppImage.sha256 *.tar.gz *.tar updates-v1.json updates-v1.json.sig verity-compat-v1.json verity-compat-v1.json.sig > SHA256SUMS
     sha256sum -c SHA256SUMS
 )
+# Sign SHA256SUMS separately with the same Vocum Ed25519 release identity.
+openssl pkeyutl -verify -pubin -inkey packaging/updater/public.pem -rawin \
+  -in "$out/SHA256SUMS" -sigfile "$out/SHA256SUMS.sig"
 python3 -IB "$release_tools/check_release.py" Vocum --version "$version" --channel preview \
   --tag "$tag" --out "$out" --inventory "$out/SHA256SUMS" "${images[@]}"
 ```
@@ -129,8 +136,8 @@ python3 -B sign_updates.py verify --github --out "$out" "$out"/*.AppImage
 
 ## Next beta
 
-1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README and these instructions. The UI uses the package version. For Beta 15, `1.3.0beta15` produces `beta-1.3.0-15`. A stable version continues to produce `release-<version>`.
-2. Write `RELEASE_NOTES_<version>.md` before building. The source package and installed documentation include only the note matching the build version. Keep older notes in the release history. The post-update confirmation embeds up to 64 KiB of the **What’s new** section, stopping at the next level-two heading. Reuse [the Beta header](resources/readme-header-beta.png) for the next beta and update the tag in the GitHub release description.
+1. Update `pkgver` in [PKGBUILD](PKGBUILD), the [RPM spec](packaging/rpm/vocum.spec), [Flatpak metadata](packaging/flatpak/com.iruixos.Vocum.metainfo.xml), the README and these instructions. The UI uses the package version. For Beta 16, `1.3.0beta16` produces `beta-1.3.0-16`. A stable version continues to produce `release-<version>`.
+2. Write `RELEASE_NOTES_<version>.md` before building. The source package and installed documentation include only the note matching the build version. Keep older notes in the release history. The post-update confirmation embeds up to 64 KiB of the **What’s new** section, stopping at the next level-two heading. Export a versioned header for each beta, following [the Beta 16 header](resources/readme-header-1.3.0beta16.png). Update the links and release tag.
 3. Each version starts at packaging revision 1. A packaging-only rebuild of an existing version uses `--revision 2` and appends `-r2`. A new beta increments the beta number. Retain byte-identical original files for any unchanged editions. Never reuse an existing version and revision for different bytes.
 
 ## Installation and recovery
@@ -150,3 +157,20 @@ The **Choose version…** command lists up to ten other signed releases from Lat
 - The original 1.2.3, 1.2.4 and 1.3.0 Betas 1–3 bundles require x86-64-v3 and glibc 2.43. If a standard build has no same-edition target, the chooser can offer that specific older bundle when the loader reports v3 support. It checks compatibility again before installation, requires an explicit switch and tests the downloaded executable. A switch changes the edition for future checks. Ordinary checks never take that path.
 - Open **Settings → Updates** from the footer, tray and About. Check that the page can list versions and track downloads while another page has unsaved edits. Cancel an in-flight preview opt-in and confirm a late response cannot offer that build on the stable channel. Exercise the restart warning with an unsaved change and verify that cancelling preserves the draft.
 - Verify **Back**, **Later**, **Review download** and **Refresh**, including a change of selection after ticking the v3 box. Confirm downgrades start idle. A successful switch to stable disables pre-release checks in the beta profile on restart. Failed startup and recovery restore that preference. The stable profile remains independent. Test only on disposable copies.
+
+## Sharing update choices
+
+The [AppImage supervisor](packaging/updater/supervisor.py) uses [coordination v1](packaging/updater/coordination.py) after explicit linking in Verity. The file is `$XDG_STATE_HOME/org.iruixos.verity/coordination-v1/vocum.json`, falling back to `~/.local/state`. The shared directory is private. Writes use an exclusive advisory lock, a checked generation and atomic replacement. A separate `verity.json` supplies the global pause. The on-disk record contains release preferences and SHA-256 identifiers derived from absolute paths, never a launch command or download location.
+
+Automatic checks move to Verity while linked. Manual operations still require this app’s normal approval and signature checks. Keep the original signing key and existing replay, failed-build and pending-trial checks. A version selection holds that copy. Selecting stable opts linked clients out of previews. A pause delays scheduled checks and reminders. A hold keeps routine upgrades off until resumed. A global pause and an app pause can overlap.
+
+The supervisor listens for local changes while the GUI is open and checks again before acting. A changed generation invalidates existing offers and version selections. Reopen the update panel and review the current choices after a conflict. A malformed or insecure profile blocks the shared operation. Unlinking restores the independent client preferences. A release that predates coordination cannot read the profile. Use Verity to manage an older copy without an updater.
+
+Run `python3 -B -m unittest discover -s tests -p test_coordination.py` to exercise both directions, stale edits, live linking, holds and calendar deadlines under a temporary account.
+
+This release also supplies `verity-compat-v1.json` and `verity-compat-v1.json.sig`. These are a separate, signed list of specific historical assets. They authorize only Verity’s explicit version picker. They are never input to this app’s ordinary update client. Verify the exact bytes against this project’s public key before distribution.
+
+```sh
+openssl pkeyutl -verify -pubin -inkey packaging/updater/public.pem -rawin \
+  -in "$out/verity-compat-v1.json" -sigfile "$out/verity-compat-v1.json.sig"
+```

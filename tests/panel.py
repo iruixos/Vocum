@@ -189,7 +189,30 @@ def check_picker(root, env):
                 time.sleep(.02)
             replies.write((json.dumps(dict(type="ready", prerelease=False, **stable)) + '\n').encode())
             assert proc.wait(timeout=15) == 0 and not messages.read(), "no install on dismissal"
-    print("PASS Settings updater, v3 consent, refresh, Back, Later, opt-out, stale replies and background progress")
+    receive, writer = os.pipe()
+    reader, send = os.pipe()
+    runenv = dict(env, APPIMAGE=str(image), APPDIR=str(root / "fixture"), VOCUM_UPDATE_FD=f"{receive},{send}")
+    profile.write_text("[General]\ntheme=celestial\n\n[updates]\nautomatic=false\nincludePrereleases=false\n")
+    with subprocess.Popen([image, "--shared-choices"], env=runenv, pass_fds=[receive, send]) as proc, \
+            os.fdopen(reader, "rb", buffering=0) as messages, os.fdopen(writer, "wb", buffering=0) as replies:
+        os.close(receive)
+        os.close(send)
+        def receive_message():
+            assert select.select([messages], [], [], 10)[0] and proc.poll() is None
+            return json.loads(messages.readline())
+        assert receive_message()["type"] == "started"
+        options = dict(automatic=True, interval=12, include_prereleases=False)
+        shared = dict(generation=1, preferences=options, held=False, pause_until=0, pause_all=0)
+        replies.write((json.dumps(dict(type="hello", supported=True, revision=1, result="", verity=shared)) + "\n").encode())
+        choice = receive_message()
+        options["include_prereleases"] = True
+        assert choice == dict(type="sync_preferences", generation=1, pause="fortnight", held=True,
+                              preferences=options), choice
+        shared.update(generation=2, held=True, pause_until=1)
+        replies.write((json.dumps(dict(type="coordination", verity=shared, saved=True)) + "\n").encode())
+        assert proc.wait(timeout=15) == 0 and not messages.read()
+        assert "includePrereleases=true" not in profile.read_text()
+    print("PASS Settings updater, v3 consent, refresh, Back, Later, opt-out, shared settings and background progress")
 
 
 def check_blur(root, env):

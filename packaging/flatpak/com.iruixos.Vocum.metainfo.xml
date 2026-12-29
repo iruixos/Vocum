@@ -14,6 +14,9 @@
   <url type="homepage">https://vocum.app/</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.3.0~beta16" type="development" date="2026-12-29">
+      <description><p>Optionally share your AppImage update schedule, release channel and version holds with Verity.</p></description>
+    </release>
     <release version="1.3.0~beta15" type="development" date="2026-12-29">
       <description><p>Compare ten seconds of original and filtered audio in a private mic check, mute without disconnecting, and see live processing times. Cadence is now the default filter and replaces Classic in saved setups.</p></description>
     </release>

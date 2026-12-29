@@ -35,7 +35,7 @@ def stage_updates(prefix, edition, revision):
     der = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", key, "-outform", "DER"])
     if len(der) != 44 or der[:12] != bytes.fromhex("302a300506032b6570032100"):
         raise ValueError("Expected an Ed25519 update public key")
-    for name in ("installation.py", "releases.py", "supervisor.py"):
+    for name in ("coordination.py", "installation.py", "releases.py", "supervisor.py"):
         copy(source / name, target / name)
     # Re-export just the public portion, never an arbitrary PEM file.
     (target / "public.pem").write_bytes(subprocess.check_output(

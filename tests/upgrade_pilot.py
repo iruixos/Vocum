@@ -93,12 +93,15 @@ def send(**fields):
     print(json.dumps(fields), flush=True)
 if '--check-runtime' in sys.argv:
     send(event='runtime', qt='6.8.2', pipewire='1.4.2')
+elif sys.argv[1:] == ['--list-gpus']:
+    send(gpus=[dict(id='GPU-00000000-0000-0000-0000-000000000001',
+                    name='Test GPU', bus='0000:01:00.0')])
 elif '--list' in sys.argv:
     send(default='test', sources=[dict(id='test', name='Studio microphone')])
 else:
-    assert sys.argv[1:] == ['--input', 'test', '--strength', '71', '--model', 'temporal']
+    assert sys.argv[1:] == ['--input', 'test', '--strength', '71', '--model', 'cadence']
     log('start')
-    send(event='ready', gpu='Test GPU')
+    send(event='ready', gpu='Test GPU', cpuOnly=False)
     for line in sys.stdin:
         message = json.loads(line)
         if message.get('stop'):

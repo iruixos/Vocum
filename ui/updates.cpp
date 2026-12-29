@@ -105,11 +105,12 @@ Updates::Updates(QWidget *panel, QSettings &settings, Theme theme, std::function
     int index = view_->interval->findData(saved.toInt());
     if (index < 0 || saved != QString::number(saved.toInt())) index = view_->interval->findData(6);
     view_->interval->setCurrentIndex(index);
-    saved_ = choices();
+    independent_ = saved_ = choices();
     requestedPreviews_ = saved_.previews;
     view_->installEventFilter(this);
     connect(button_, &QAbstractButton::clicked, this, &Updates::open);
     connect(view_->automatic, &QCheckBox::toggled, this, &Updates::render);
+    connect(view_->hold, &QCheckBox::toggled, this, &Updates::render);
     connect(view_->previews, &QCheckBox::toggled, this, [this] {
         // Never let an automatic request use an unsaved opt-in. Manual
         // checks and the version picker may use the channel on screen.
@@ -194,6 +195,7 @@ void Updates::resetPreferences() {
     if (!supported_ || installing()) return;
     if (browsing_) endBrowse();
     view_->automatic->setChecked(false);
+    if (!verity.isEmpty()) view_->hold->setChecked(false);
     view_->interval->setCurrentIndex(view_->interval->findData(6));
     if (view_->previews->isEnabled()) view_->previews->setChecked(false);
 }
@@ -205,17 +207,26 @@ void Updates::finishEditing(bool accepted) {
     hasOtherEdits_ = {};
     deferred_ = false;
     view_->resume->setChecked(false);
-    const bool changed = choices() != saved_;
+    const bool changed = choices() != saved_ || view_->hold->isChecked() != verity.value("held").toBool()
+                         || view_->pause->currentIndex() > 0;
     const bool reschedule = browsing_ || changed;
     browsing_ = false;
-    if (changed && accepted) {
-        saved_ = choices();
+    if (changed && accepted && verity.contains("generation")) {
+        const auto next = choices();
+        QJsonObject options{{"automatic", next.automatic}, {"include_prereleases", next.previews},
+                            {"interval", next.interval}};
+        send({{"type", "sync_preferences"}, {"generation", verity.value("generation")},
+              {"pause", view_->pause->currentData().toString()}, {"held", view_->hold->isChecked()}, {"preferences", options}});
+    } else if (changed && accepted && verity.isEmpty()) {
+        independent_ = saved_ = choices();
         settings_.setValue(automaticKey, saved_.automatic);
         settings_.setValue(intervalKey, saved_.interval);
         settings_.setValue(previewKey, saved_.previews);
         if (!saved_.automatic) startup_.stop();
     } else if (changed) {
         const QSignalBlocker a(view_->automatic), b(view_->previews);
+        view_->hold->setChecked(verity.value("held").toBool());
+        view_->updatePause(verity);
         view_->automatic->setChecked(saved_.automatic);
         view_->previews->setChecked(saved_.previews);
         view_->interval->setCurrentIndex(view_->interval->findData(saved_.interval));
@@ -310,7 +321,7 @@ void Updates::present(QDialog *owner) {
 
 void Updates::schedule() {
     periodic_.stop();
-    if (browsing_ || listing_ || choices().previews != saved_.previews) return;
+    if (!verity.isEmpty() || browsing_ || listing_ || choices().previews != saved_.previews) return;
     if (resumeStartup_) {
         resumeStartup_ = false;
         if (supported_ && saved_.automatic) startup_.start(3000);
@@ -323,6 +334,7 @@ void Updates::schedule() {
 
 void Updates::check() {
     const auto state = visibleState();
+    if (verity.value("held").toBool() || verity.value("error").toBool()) return;
     if (browsing_ || listing_ || !supported_ ||
         (state != State::Idle && state != State::Current && state != State::Error)) return;
     requestedPreviews_ = choices().previews;
@@ -417,7 +429,7 @@ void Updates::prepareVersion() {
 void Updates::install() {
     if (!editor_ || browsing_ || listing_ || deferred_ || !view_->isVisible() || !supported_ ||
         visibleState() != State::Ready || digest_.isEmpty() || (preview_ && !choices().previews)) return;
-    if (choices() != saved_ || hasOtherEdits_()) {
+    if (choices() != saved_ || view_->pause->currentIndex() > 0 || view_->hold->isChecked() != verity.value("held").toBool() || hasOtherEdits_()) {
         QMessageBox confirm(QMessageBox::Question, "Unsaved settings",
                             "Restart without saving your changes?", QMessageBox::Cancel, editor_);
         confirm.setInformativeText("To keep your changes, cancel the restart and choose Save settings first.");
@@ -466,7 +478,10 @@ void Updates::disconnectChannel() {
 }
 
 void Updates::send(const QJsonObject &message) {
-    const auto data = QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n';
+    QJsonObject request = message;
+    if (verity.contains("generation") && message["type"] != "sync_preferences" && message["type"] != "started")
+        request["verity_generation"] = verity.value("generation");
+    const auto data = QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
     ssize_t written;
     do { written = ::write(writer_, data.constData(), data.size()); } while (written < 0 && errno == EINTR);
     if (written != data.size()) disconnectChannel();
@@ -490,6 +505,29 @@ void Updates::readMessages() {
         }
     }
 }
+void Updates::applySync(const QJsonObject &message) {
+    startup_.stop();
+    periodic_.stop();
+    resumeStartup_ = false;
+    verity = message.value("verity").toObject();
+    saved_ = independent_;
+    if (verity.contains("generation")) {
+        const auto pref = verity.value("preferences").toObject();
+        saved_ = {pref["automatic"].toBool(), pref["include_prereleases"].toBool(), pref["interval"].toInt(6)};
+    }
+    const QSignalBlocker a(view_->automatic), b(view_->previews), c(view_->hold);
+    view_->automatic->setChecked(saved_.automatic);
+    view_->interval->setCurrentIndex(view_->interval->findData(saved_.interval));
+    view_->previews->setChecked(saved_.previews);
+    view_->hold->setChecked(verity.value("held").toBool());
+    view_->hold->setVisible(verity.contains("generation"));
+    view_->updatePause(verity);
+    view_->automatic->setText(verity.contains("generation") ? "Check at Verity startup" : "Check and download at startup");
+    view_->automatic->setToolTip(verity.contains("generation") ? "Verity handles scheduled checks." :
+                                "Download verified updates automatically. You choose when Vocum restarts.");
+    requestedPreviews_ = saved_.previews;
+}
+
 bool Updates::receive(const QJsonObject &msg) {
     const auto type = msg["type"].toString();
     if (!connected_) {
@@ -508,17 +546,31 @@ bool Updates::receive(const QJsonObject &msg) {
             settings_.remove(restoreKey);
             settings_.sync();
         }
+        independent_ = saved_;
+        if (!msg.value("verity").toObject().isEmpty()) applySync(msg);
         if (result == "updated" || result == "restored" || result == "unchanged") {
             pendingResult_ = result;
             if (panel_->isHidden() || panel_->isMinimized()) panel_->showNormal();
-        } else if (supported_ && saved_.automatic) startup_.start(3000);
+        } else if (supported_ && saved_.automatic && verity.isEmpty()) startup_.start(3000);
+    } else if (type == "coordination") {
+        browsing_ = listing_ = deferred_ = pendingNotice_ = false;
+        selection_ = {};
+        digest_.clear();
+        candidate_.clear();
+        downloadingId_.clear();
+        view_->resume->setChecked(false);
+        applySync(msg);
+        state_ = State::Current;
+        detail_ = msg["saved"].toBool() ? "Shared choices saved." :
+            "Update settings changed. Review the current choices before trying again.";
+        schedule();
     } else if (type == "versions" && listing_) {
         if (!receiveVersions(msg)) return false;
     } else if (type == "quit" && state_ == State::Installing && !digest_.isEmpty() && msg["id"] == digest_) {
         notifier_->setEnabled(false); // The supervisor now closes its pipe and waits for our exit.
         // Only a verified and approved restart may change the beta channel.
         // Older stable builds use their own independent profile.
-        if (beta && !preview_ && saved_.previews) {
+        if (verity.isEmpty() && beta && !preview_ && saved_.previews) {
             settings_.setValue(restoreKey, true);
             settings_.setValue(previewKey, false);
             settings_.sync();
@@ -650,7 +702,8 @@ void Updates::render() {
             if (chosen["downgrade"].toBool()) note += "Older versions may lack fixes or ignore newer settings. ";
             if (chosen["prerelease"].toBool()) note += "This is a pre-release. ";
             else if (beta && choices().previews) note += "Installing stable turns off beta checks in this profile. ";
-            if (!chosen["latest"].toBool() && choices().automatic) note += "Automatic checks may offer a newer build. ";
+            if (!chosen["latest"].toBool() && choices().automatic)
+                note += verity.contains("generation") ? "Verity will hold this version. " : "Automatic checks may offer a newer build. ";
             note += "Vocum will verify the download and ask before restarting.";
         } else if (!listing_ && listWarning_.isEmpty()) {
             note = choices().previews ? "No other compatible signed builds are available."
@@ -658,11 +711,20 @@ void Updates::render() {
         }
         if (!listing_ && !choices().previews) note += " Go back and turn on “Include pre-releases” to see betas.";
     }
+    const bool linked = verity.contains("generation");
+    const bool syncError = verity.value("error").toBool();
+    if (syncError) text = "Verity settings are unavailable. Check their permissions and reopen Vocum.";
+    else if (linked && !browsing_ && !busy && !installing)
+        text += choices().previews != saved_.previews ? " Save settings before checking the new channel." :
+            " Synced with Verity. Verity runs scheduled checks.";
     view_->title->setText(title);
     view_->detail->setText(text);
     if (editor_) editor_->setEnabled(!installing);
     view_->progress->setVisible(download);
     view_->preferences->setVisible(supported_ && !browsing_);
+    view_->preferences->setEnabled(!syncError);
+    view_->hold->setEnabled(!installing && !busy);
+    view_->pause->setEnabled(!installing && !busy);
     view_->automatic->setEnabled(!installing);
     view_->previews->setEnabled(!installing && !busy && !listing_ && !browsing_);
     view_->interval->setEnabled(!installing && view_->automatic->isChecked());
@@ -688,7 +750,10 @@ void Updates::render() {
     view_->install->setText(downgrade ? "Restart && downgrade" : "Restart && install");
     view_->install->setAccessibleName(downgrade ? "Restart and downgrade" : "Restart and install");
     view_->check->setVisible(!browsing_ && supported_ && !busy && !ready && !installing);
-    view_->check->setEnabled(!listing_);
+    const bool dirty = linked && (choices().previews != saved_.previews ||
+                                         view_->hold->isChecked() != verity.value("held").toBool());
+    view_->check->setEnabled(!listing_ && !dirty && !syncError && !verity.value("held").toBool());
+    view_->choose->setEnabled(!listing_ && !dirty && !syncError);
     view_->releases->setVisible(browsing_ ? !listing_ && !available :
         state == State::Error || (!supported_ && (connected_ || reader_ < 0)));
     button_->setRelease(installed_, ready ? candidate_ : QString(), download ? view_->progress->value() : -1);

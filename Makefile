@@ -5,7 +5,7 @@ BUILD ?= build
 PREFIX ?= /usr
 LIBEXECDIR ?= $(PREFIX)/lib/vocum
 VOCUM_VERSION ?= $(shell sed -n 's/^pkgver=//p' PKGBUILD)
-readme_header = $(if $(findstring beta,$(VOCUM_VERSION)),resources/readme-header-beta.png,resources/vocum-header.png)
+readme_header = $(if $(findstring beta,$(VOCUM_VERSION)),resources/readme-header-$(VOCUM_VERSION).png,resources/vocum-header.png)
 RCC ?= $(shell $(PKG_CONFIG) --variable=libexecdir Qt6Core)/rcc
 MOC ?= $(shell $(PKG_CONFIG) --variable=libexecdir Qt6Core)/moc
 KF6_INCLUDEDIR ?= $(shell $(PKG_CONFIG) --variable=prefix KF6WindowSystem)/include/KF6

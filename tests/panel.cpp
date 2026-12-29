@@ -1178,6 +1178,33 @@ void testInstruments(VocumWindow &window) {
     std::puts("PASS gallery keyboard and large type, dial endpoints, peaks, reduced motion and Mastering meter");
 }
 
+void testSharedChoices(VocumWindow &window) {
+    auto *dialog = get<QWidget>(&window, "updateView");
+    auto *hold = get(dialog, "keepVersion");
+    auto *pause = get<QComboBox>(dialog, "pauseChecks");
+    auto *interval = get<QComboBox>(dialog, "updateInterval");
+    check(QTest::qWaitFor([&] { return hold->isVisibleTo(dialog); }), "linked to Verity");
+    auto *editor = settings(window);
+    press(editor, "navUpdates");
+    auto *area = qobject_cast<QScrollArea *>(editor->findChild<QStackedWidget *>()->currentWidget());
+    check(area && !area->horizontalScrollBar()->maximum(), "linked options fit horizontally");
+    check(get(dialog, "automaticUpdates")->isChecked() && interval->currentData() == 12 &&
+              !get(dialog, "includePrereleases")->isChecked() && !hold->isChecked(), "Verity choices");
+    press(dialog, "includePrereleases");
+    press(dialog, "keepVersion");
+    int index = pause->findData("fortnight");
+    check(index > 0 && !get(dialog, "checkUpdates")->isEnabled(), "hold blocks a stale check");
+    pause->setCurrentIndex(index);
+    press(editor, "saveSettings");
+    check(QTest::qWaitFor([&] { return pause->findData("resume") > 0; }), "shared save");
+    editor = settings(window);
+    press(editor, "navUpdates");
+    check(get(dialog, "includePrereleases")->isChecked() && hold->isChecked() &&
+              !get(dialog, "checkUpdates")->isEnabled(), "saved hold");
+    grab(editor, "linked-choices");
+    press(editor, "cancelSettings");
+}
+
 void testVersionPicker(VocumWindow &window) {
     auto *dialog = get<QWidget>(&window, "updateView");
     auto *choose = get(dialog, "chooseVersion");
@@ -1614,6 +1641,11 @@ int main(int argc, char **argv) {
         }
         if (scenario == "--instruments") {
             testInstruments(window);
+            app.quit();
+            return;
+        }
+        if (scenario == "--shared-choices") {
+            testSharedChoices(window);
             app.quit();
             return;
         }

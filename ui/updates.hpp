@@ -57,6 +57,7 @@ private:
     bool receiveVersions(const QJsonObject &message);
     void prepareVersion();
     void install();
+    QJsonObject verity;
     void render();
     void presentNotice();
     void present(QDialog *owner);
@@ -66,7 +67,8 @@ private:
     std::function<QDialog *()> openPage_;
     std::function<void(bool)> restart_;
     std::function<bool()> hasOtherEdits_;
-    UpdatePreferences saved_;
+    UpdatePreferences saved_, independent_;
+    void applySync(const QJsonObject &message);
     bool requestedPreviews_ = false;
     VersionButton *button_;
     UpdateView *view_;

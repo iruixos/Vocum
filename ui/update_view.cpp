@@ -1,4 +1,5 @@
 #include "update_view.hpp"
+#include <QDateTime>
 #include "aero.hpp"
 #include "art.hpp"
 #include "theme.hpp"
@@ -279,6 +280,17 @@ UpdateView::UpdateView(QWidget *parent) : QWidget(parent) {
     previews->setObjectName("includePrereleases");
     previews->setToolTip("Also check recent releases on GitHub for signed preview builds.");
     options->addWidget(previews);
+    hold = new QCheckBox("Keep this version");
+    hold->setObjectName("keepVersion");
+    hold->setToolTip("Pause routine updates for this copy in both applications. Choose version remains available.");
+    hold->hide();
+    options->addWidget(hold);
+    pause = new QComboBox;
+    pause->setObjectName("pauseChecks");
+    pause->setAccessibleName("Pause scheduled checks in Verity");
+    pause->setToolTip("Pauses scheduled checks and reminders. A manual check does not end the pause.");
+    pause->hide();
+    options->addWidget(pause);
     options->addWidget(line("Manual checks use this selection right away. Save settings to keep it. "
                             "Vocum verifies each download and waits for you to restart."));
     layout->addWidget(card);
@@ -403,4 +415,36 @@ QDialog *updateResult(QWidget *parent, const QString &version, const QString &re
     return dialog;
 }
 
+}
+
+namespace vocum {
+
+void UpdateView::updatePause(const QJsonObject &policy) {
+    pause->clear();
+    pause->setVisible(policy.contains("generation"));
+    if (!policy.contains("generation")) return;
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    auto label = [now](qint64 value) -> QString {
+        if (value == 1) return "Paused until resumed";
+        if (value <= now) return {};
+        return "Paused until " + QDateTime::fromSecsSinceEpoch(value).toString("dd MMM yyyy hh:mm");
+    };
+    const auto current = label(policy["pause_until"].toInteger());
+    const auto global = label(policy["pause_all"].toInteger());
+    pause->addItem(current.isEmpty() ? "Pause checks…" : current, "keep");
+    if (!current.isEmpty()) pause->addItem("Resume checks", "resume");
+    pause->addItem("6 hours", "6h");
+    pause->addItem("12 hours", "12h");
+    pause->addItem("1 day", "day");
+    pause->addItem("1 week", "week");
+    pause->addItem("2 weeks", "fortnight");
+    pause->addItem("1 month", "month");
+    pause->addItem("Indefinitely", "indefinite");
+    if (!global.isEmpty()) {
+        pause->setItemText(0, "All apps · " + global);
+        pause->setToolTip("Verity paused all apps. The individual pause is preserved. Resume all in Verity.");
+    } else pause->setToolTip("A manual check does not end the pause.");
+    pause->setMinimumContentsLength(16);
+    pause->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+}
 }

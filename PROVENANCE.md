@@ -1,6 +1,10 @@
 # Vocum provenance notes
 
-Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 15.
+Vocum is an iruixos project developed with Codex. These notes cover the source comparison for Vocum 1.0.0 and the origins of the models, artwork and software components through Vocum 1.3.0 Beta 16.
+
+## Beta 16, shared update choices
+
+The AppImage supervisor can exchange a small local JSON record with Verity. The update service, authentication key, audio engine and models are unchanged. The [versioned header](resources/readme-header-1.3.0beta16.png) uses the original brand art with a new version badge exported with Qt.
 
 ## Beta 15, local comparison and call controls
 
