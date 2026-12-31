@@ -1,3 +1,4 @@
+#include "identity.hpp"
 #include "loginportal.hpp"
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -43,7 +44,7 @@ void LoginPortalRequest::start() {
     QVariantMap options{{"handle_token", token}, {"autostart", autostart},
                         {"reason", "Apply the Vocum startup preference for your desktop session."}};
     if (autostart)
-        options.insert("commandline", QStringList{"vocum", mode_ == LoginMode::Filter ? "--login-filter" : "--login"});
+        options.insert("commandline", QStringList{"vocum", loginFlag(mode_ == LoginMode::Filter)});
     auto method = QDBusMessage::createMethodCall(service, portal, "org.freedesktop.portal.Background", "RequestBackground");
     method << QString() << options;
     auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(method), this);

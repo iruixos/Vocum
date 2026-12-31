@@ -1,5 +1,6 @@
 #pragma once
 #include "geometry.hpp"
+#include "temporal.hpp"
 #include <array>
 #ifdef VOCUM_TRAINING_FFTW
 #include <fftw3.h>
@@ -9,7 +10,14 @@
 
 namespace vocum {
 using Gains = std::array<float, bins>;
-using Features = std::array<std::array<float, features>, bins>;
+
+// Read-only view of the denoiser's existing 20 ms window. Reconstruction
+// emits the first half of this window. A view expires at the next analysis.
+struct VoiceFrame {
+    const std::array<float, windowSize>& samples;
+    const Gains& power;
+    const Gains& mask;
+};
 
 class Spectrum {
 public:
@@ -17,10 +25,12 @@ public:
     ~Spectrum();
     Spectrum(const Spectrum&) = delete;
     Spectrum& operator=(const Spectrum&) = delete;
-    void analyze(const float* input);
-    void reconstruct(const Gains& gains, float strength, float* output);
-    Features observations{};
+    void analyze(const float* input, temporal::Input* recurrent = nullptr);
+    void resetStream();
+    void reconstruct(const Gains& gains, float strength, float* output,
+                     const Gains* echo = nullptr);
     Gains power{};
+    VoiceFrame view(const Gains& mask) const { return {frame, power, mask}; }
 
 private:
     std::array<float, windowSize> frame{}, signal{}, window{};
@@ -34,12 +44,9 @@ private:
     std::array<ComplexBin, bins> coefficients{};
     std::array<float, hop> tail{};
     Plan forward = nullptr, inverse = nullptr;
-    Gains average{}, runningMin{}, previousLog{}, lastMask{};
-    std::array<Gains, 4> blockMin{};
-    int counter = 0, oldest = 0;
-    float slowMid = 0, slowHigh = 0;
-    float release = .55f;
-    float lastTotal = 0, lastHigh = 0, lastMid = 0, recentPitch = 0;
+    void extractTemporal(temporal::Input& features);
+    std::array<float,bins> previousReal{}, previousImag{};
+    temporal::Mask oldEnergy{}, oldLevel{};
     bool started = false;
 };
 }

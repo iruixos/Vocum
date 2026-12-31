@@ -1,10 +1,13 @@
 Name:           vocum
-Version:        1.2.4
+Version:        1.3.0
 Release:        1%{?dist}
-Summary:        Native CUDA microphone noise suppression for PipeWire
+Summary:        Local CPU and CUDA microphone noise suppression for PipeWire
 License:        MIT
 URL:            https://vocum.app/
-Source0:        %{name}-%{version}.tar.gz
+# RPM previews sort below stable (e.g. 1.3.0~beta16). Keep the original
+# upstream version in the tarball, executable, notes and AppImage metadata.
+%global vocum_version %(echo '%{version}' | sed 's/~beta/beta/')
+Source0:        %{name}-%{vocum_version}.tar.gz
 ExclusiveArch:  x86_64
 
 BuildRequires:  gcc-c++
@@ -25,20 +28,20 @@ Requires:       pipewire
 Requires:       wireplumber
 
 %description
-Vocum filters microphone noise on an NVIDIA GPU and publishes the result as a
-PipeWire microphone. The desktop control panel supports live monitoring, ten
-themes and per-user login startup. Filtering uses the CUDA driver provided by
-the host's NVIDIA installation.
+Vocum filters microphone noise locally and publishes the result as a
+PipeWire microphone. Choose Orbit or Dock, customise the theme and monitor
+filtered audio through headphones. Vocum can start at login. Cadence runs on the CPU.
+Temporal requires the NVIDIA CUDA driver.
 
 %prep
-%autosetup
+%autosetup -n %{name}-%{vocum_version}
 
 %build
 %set_build_flags
-%make_build VOCUM_VERSION=%{version} PREFIX=%{_prefix} LIBEXECDIR=%{_libexecdir}/%{name}
+%make_build VOCUM_VERSION=%{vocum_version} PREFIX=%{_prefix} LIBEXECDIR=%{_libexecdir}/%{name}
 
 %install
-%make_install VOCUM_VERSION=%{version} PREFIX=%{_prefix} LIBEXECDIR=%{_libexecdir}/%{name}
+%make_install VOCUM_VERSION=%{vocum_version} PREFIX=%{_prefix} LIBEXECDIR=%{_libexecdir}/%{name}
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/vocum.desktop

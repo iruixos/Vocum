@@ -4,7 +4,8 @@ set -euo pipefail
 project=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 spec="$project/packaging/rpm/vocum.spec"
 version=$(awk '$1 == "Version:" { print $2; exit }' "$spec")
-source_name="vocum-$version.tar.gz"
+app_version=$(sed -n 's/^pkgver=//p' "$project/PKGBUILD")
+source_name="vocum-$app_version.tar.gz"
 output=$project
 fedora_release=
 source_only=false
@@ -35,7 +36,7 @@ staging=$(mktemp -d)
 trap 'rm -rf -- "$staging"' EXIT
 mkdir "$staging/input" "$staging/result"
 cd -- "$project"
-if [[ "$(sed -n 's/^pkgver=//p' PKGBUILD)" != "$version" ]]; then
+if [[ "${app_version/beta/\~beta}" != "$version" ]]; then
     echo 'Version mismatch between PKGBUILD and the RPM spec' >&2
     exit 1
 fi

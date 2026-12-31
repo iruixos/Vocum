@@ -18,10 +18,12 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 PACKER = ROOT / 'packaging/appimage'
 sys.path.insert(0, str(ROOT / "packaging"))
-from vocum_build import VERSION
+from vocum_build import VERSION, release_tag
 sys.path.pop(0)
 prefix, patch = re.match(r'^(\d+\.\d+)\.(\d+)', VERSION).groups()
 FIRST = VERSION
+# A beta follows an older stable build on GitHub's Latest route.
+STABLE = '1.2.4' if 'beta' in VERSION else FIRST
 NEXT, FINAL, BROKEN = (f'{prefix}.{int(patch) + i}' for i in range(1, 4))
 PREVIEW = FINAL + '-rc.1'
 
@@ -57,6 +59,10 @@ class FixtureConnection:
                         if (folder / name).is_file():
                             location = 'https://release-assets.githubusercontent.com/' + folder.name + '/' + name
                         break
+        elif self.host == 'api.github.com':
+            content = json.dumps([dict(tag_name=(folder / 'github-tag').read_text(),
+                                       published_at='2026-12-18T13:30:00Z')
+                                  for folder in (stable, preview) if folder.exists()]).encode()
         else:
             assert self.host == 'release-assets.githubusercontent.com'
             content = (Path.home() / self.path.lstrip('/')).read_bytes()
@@ -85,12 +91,17 @@ def log(line):
         print(line, file=output)
 def send(**fields):
     print(json.dumps(fields), flush=True)
-if '--list' in sys.argv:
+if '--check-runtime' in sys.argv:
+    send(event='runtime', qt='6.8.2', pipewire='1.4.2')
+elif sys.argv[1:] == ['--list-gpus']:
+    send(gpus=[dict(id='GPU-00000000-0000-0000-0000-000000000001',
+                    name='Test GPU', bus='0000:01:00.0')])
+elif '--list' in sys.argv:
     send(default='test', sources=[dict(id='test', name='Studio microphone')])
 else:
-    assert sys.argv[1:] == ['--input', 'test', '--strength', '71']
+    assert sys.argv[1:] == ['--input', 'test', '--strength', '71', '--model', 'cadence']
     log('start')
-    send(event='ready', gpu='Test GPU')
+    send(event='ready', gpu='Test GPU', cpuOnly=False)
     for line in sys.stdin:
         message = json.loads(line)
         if message.get('stop'):
@@ -115,7 +126,7 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, stdout=subprocess.DEVNULL, **kwargs)
 
 
-def prepare(work, runtime, bundled):
+def prepare(work, runtime, bundled, v3_libraries):
     # No test key or test transport ever touches the source or release tree.
     src = work / 'source'
     src.mkdir()
@@ -152,8 +163,10 @@ def prepare(work, runtime, bundled):
     code = ('import build, shutil, sys; from types import SimpleNamespace; from pathlib import Path; '
             'build.pack_appdir=lambda appdir,runtime,target:shutil.copytree(appdir,sys.argv[1],symlinks=True); '
             'build.build(SimpleNamespace(runtime=Path(sys.argv[2]),runtime_licenses=Path("runtime-licenses"),'
-            'revision=1,system_libs=sys.argv[3]=="system",output_dir=Path(sys.argv[1]).parent))')
-    run(sys.executable, '-B', '-c', code, stage, runtime, 'bundled' if bundled else 'system', cwd=appimage)
+            'revision=1,portable=False,compat_v3=False,v3_libraries=Path(sys.argv[4]) if sys.argv[4] else None,'
+            'system_libs=sys.argv[3]=="system",output_dir=Path(sys.argv[1]).parent))')
+    run(sys.executable, '-B', '-c', code, stage, runtime, 'bundled' if bundled else 'system',
+        str(v3_libraries.resolve()) if v3_libraries else '', cwd=appimage)
     engine = stage / 'usr/lib/vocum/vocum-engine'
     engine.write_text(ENGINE)
     engine.chmod(0o755)
@@ -163,7 +176,7 @@ def prepare(work, runtime, bundled):
 def make_release(work, runtime, src, stage, version):
     update = stage / 'usr/updates'
     info = json.loads((update / 'build.json').read_text())
-    info.update(version=version, channel='preview' if version == PREVIEW else 'stable')
+    info.update(version=version, channel='preview' if version == PREVIEW or 'beta' in version else 'stable')
     (update / 'build.json').write_text(json.dumps(info, sort_keys=True, separators=(',', ':')))
     (update / 'changes.md').write_text(
         f'Changes for **{version}**.\n\n' + 'The microphone and strength settings were preserved.\n\n' * 25)
@@ -179,23 +192,23 @@ def make_release(work, runtime, src, stage, version):
     directory = work / ('signed-' + version)
     run(sys.executable, '-B', src / 'sign_updates.py', 'create', '--out', directory,
         '--key', work / 'pilot.pem', '--passphrase-file', work / 'passphrase', output)
-    require(json.loads((directory / 'updates-v1.json').read_text())['tag'] == 'release-' + version, 'label')
-    (directory / 'github-tag').write_text('early-access' if version == PREVIEW else 'release-' + version)
+    require(json.loads((directory / 'updates-v1.json').read_text())['tag'] == release_tag(version), 'label')
+    (directory / 'github-tag').write_text('early-access' if version == PREVIEW else release_tag(version))
     output.rename(directory / output.name)
     return directory / output.name
 def exercise(work, screenshots):
     src = work / 'source'
     stage = work / 'appdir'
-    assets = {v: next((work / ('signed-' + v)).glob('*.AppImage')) for v in (FIRST, NEXT, PREVIEW, FINAL, BROKEN)}
+    assets = {v: next((work / ('signed-' + v)).glob('*.AppImage')) for v in dict.fromkeys((STABLE, FIRST, NEXT, PREVIEW, FINAL, BROKEN))}
     live = work / 'My Vocum – pilot.AppImage'
     shutil.copy2(assets[FIRST], live)
     env = dict(PATH=os.defpath, HOME=str(work), TMPDIR=str(work), QT_QPA_PLATFORM='offscreen',
                XDG_RUNTIME_DIR=str(work), XDG_CONFIG_HOME=str(work / 'config'),
                XDG_DATA_HOME=str(work / 'data'), XDG_CACHE_HOME=str(work / 'cache'),
                DBUS_SESSION_BUS_ADDRESS='disabled:')
-    settings = work / 'config/Vocum/Vocum.conf'
+    settings = work / 'config/Vocum' / ('VocumBeta.conf' if 'beta' in VERSION else 'Vocum.conf')
     settings.parent.mkdir(parents=True, exist_ok=True)
-    desktop = work / 'config/autostart/vocum-login.desktop'
+    desktop = work / 'config/autostart' / ('vocum-beta-login.desktop' if 'beta' in VERSION else 'vocum-login.desktop')
     desktop.parent.mkdir(exist_ok=True)
     desktop.write_text(f'[Desktop Entry]\nExec="{live}" --appimage-extract-and-run --login\n')
     desktop_hash = checksum(desktop)
@@ -226,6 +239,9 @@ def exercise(work, screenshots):
         require(audio.splitlines().count('stop') == audio.splitlines().count('start'), audio)
         return network, audio
 
+    profile(auto='invalid', early='invalid')
+    network, _ = scenario('disabled', 'disabled')
+    require(not network, 'malformed setting enabled network checks')
     profile(hour='invalid')
     for mode in ('native', 'flatpak'):
         network, _ = scenario(mode, 'manual guidance', args=[stage / 'usr/bin/vocum'],
@@ -240,6 +256,15 @@ def exercise(work, screenshots):
             'includePrereleases=true' in settings.read_text(), 'settings persistence')
     network, _ = scenario('disabled', 'disabled')
     require(not network, 'disabled update made requests')
+    # Saving from Settings also writes the layout. Start the compact case
+    # with a fresh profile to avoid duplicate general keys in the INI file.
+    profile(auto=False, hour=24, early=True, theme="the-developer")
+    settings.write_text(settings.read_text().replace(
+        '[General]', '[General]\nlayout=dock\ndockCompact=true\nminimiseToTray=true\ndeveloperHighlight=#9b1b30'
+    ))
+    network, _ = scenario('settings', 'Dock preferences')
+    require(not network and 'intervalHours=12' in settings.read_text()
+            and 'includePrereleases=false' in settings.read_text(), 'Settings channel or timer')
     profile()
     published = publish(NEXT)
     published.unlink()
@@ -250,7 +275,7 @@ def exercise(work, screenshots):
     run(sys.executable, '-B', src / 'sign_updates.py', 'verify', '--github',
         '--out', work / 'release', published, env=env)
     (work / 'release').rename(work / 'available')
-    publish(FIRST)
+    publish(STABLE)
     network, audio = scenario('later', FIRST + ' scheduled in tray', FIRST + ' ready Vocum ' + NEXT)
     latest = 'github.com /iruixos/Vocum/releases/latest/download/updates-v1.json\n'
     require(network.count(latest) == 2 and '/download/amended-public-tag/' in network and '.atom' not in network,
@@ -259,8 +284,13 @@ def exercise(work, screenshots):
     (work / 'config/kdeglobals').write_text('[KDE]\nAnimationDurationFactor=0\n')
     scenario('reduced', 'ready Vocum ' + NEXT)
     (work / 'config/kdeglobals').unlink()
-    network, _ = scenario('restart', FIRST + ' ready', NEXT + ' installed matching notes')
-    require(assets[NEXT].name not in network and network.count(latest) == 1, 'staged file not reused')
+    if STABLE != FIRST:
+        network, audio = scenario('cross-profile', FIRST + ' ready', NEXT + ' installed matching notes')
+        require(audio.splitlines() == ['start', 'monitor on', 'stop'], 'different profile resumed capture')
+        require(assets[NEXT].name not in network and network.count(latest) == 1, 'staged file not reused')
+        shutil.copy2(assets[STABLE], live)
+    network, _ = scenario('restart', STABLE + ' ready', NEXT + ' installed matching notes')
+    require(network.count(latest) == 1, 'duplicate check on restart')
     require(checksum(live) == checksum(assets[NEXT]), 'update failed')
     require((work / 'audio').read_text().splitlines() == ['start', 'monitor on', 'stop', 'start', 'stop'],
             'resume did not wait for clean shutdown, or restarted listening')
@@ -292,26 +322,38 @@ def exercise(work, screenshots):
     require(checksum(live) == checksum(assets[FINAL]), 'rollback failed')
     network, _ = scenario('quarantine', FINAL + ' error This build failed')
     require('.AppImage' not in network and checksum(live) == checksum(assets[FINAL]), 'retried failed release')
+    profile(early=True, theme='dark')
+    publish(STABLE)
+    for kind, target in [('preview', PREVIEW), ('stable', STABLE)]:
+        network, audio = scenario('picker-' + kind, 'deferred ' + kind, target + ' installed matching notes')
+        require(checksum(live) == checksum(assets[target]), 'selected build')
+        require(network.count('api.github.com ') == 2 and network.count(latest) == (4 if kind == 'stable' else 3),
+                'browse, back, refresh and reconfirm selection')
+        require(('includePrereleases=' + ('true' if kind == 'preview' else 'false')) in settings.read_text()
+                and 'automatic=true' in settings.read_text() and 'intervalHours=6' in settings.read_text(),
+                'check schedule after switch')
+        require(audio.splitlines() == ['start', 'monitor on', 'stop'], 'downgrade must not resume')
     if screenshots:
         screenshots.mkdir(parents=True, exist_ok=True)
         for shot in work.glob('*.png'):
             shutil.copy2(shot, screenshots / shot.name)
     print('Passed signed GUI restart, scheduled and manual checks, audio consent, pre-releases, '
-          'deferred install, notes, rollback and quarantine.')
+          'deferred install, notes, rollback, quarantine and both downgrade channels.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runtime', type=Path, required=True)
     parser.add_argument('--bundled', action='store_true')
+    parser.add_argument('--v3-libraries',type=Path)
     parser.add_argument('--screenshots', type=Path)
     args = parser.parse_args()
     require(os.getuid() != 0, 'Run as a regular user')
     runtime = args.runtime.resolve()
     with tempfile.TemporaryDirectory(prefix='vocum-pilot-') as tmp:
         work = Path(tmp).resolve()
-        src, stage = prepare(work, runtime, args.bundled)
-        for version in (FIRST, NEXT, PREVIEW, FINAL, BROKEN):
+        src, stage = prepare(work, runtime, args.bundled, args.v3_libraries)
+        for version in dict.fromkeys((STABLE, FIRST, NEXT, PREVIEW, FINAL, BROKEN)):
             make_release(work, runtime, src, stage, version)
         exercise(work, args.screenshots)
 

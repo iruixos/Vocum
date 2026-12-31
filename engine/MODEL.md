@@ -1,4 +1,6 @@
-# Vocum spectral mask model
+# Vocum Classic spectral mask model
+
+These historical measurements describe the 1.2.4 filter. Beta 15 retired Classic and migrates its saved selections to [Cadence](CADENCE.md). The [Beta 14 sources](https://github.com/iruixos/Vocum/tree/beta-1.3.0-14/engine) contain the original model, training tools and kernel. The notes below apply to those earlier builds.
 
 Vocum processes local mono speech at 48 kHz. Each 480-sample hop advances a 960-sample sine window by 10 ms. GStreamer FFT produces 481 frequency bins. The speech mask is estimated by a shared 32 → 32 → 16 → 1 network with 1,601 learned parameters. CUDA processes all bins in one kernel launch. Startup checks 481 predictions against the CPU calculation. Live inference requires an NVIDIA GPU.
 
@@ -32,31 +34,4 @@ At full strength, 1.2.0 attenuated typing by 11.98 dB, keycaps by 14.65 dB, vacu
 
 This is a small controlled comparison. Performance varies with voice, language, microphone, room and noise. Loud overlapping sounds can still pass through or obscure syllables. Vocum targets one foreground voice and has no far-end reference for echo cancellation. Use headphones and the monitor control to check actual conditions. The CPU reference cannot measure GPU latency.
 
-## Reproducing the model
-
-Run from the Vocum directory. The training tools require NumPy, eSpeak NG, FFTW, a C++20 compiler and Clang with its NVPTX backend. The application uses the checked-in weights and PTX during normal builds. The embedded kernel keeps the 1.1.0 target of PTX 4.1 for sm_52.
-
-```sh
-g++ -std=c++20 -O2 -DVOCUM_TRAINING_FFTW -fPIC -shared engine/training/frontend.cpp engine/spectrum.cpp -lfftw3f -o /tmp/vocum-features.so
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python engine/training/train.py \
-    --frontend /tmp/vocum-features.so --out engine/weights.hpp
-engine/training/embed-kernel.sh
-```
-
-For a nonstandard eSpeak NG installation, pass `--espeak /path/to/libespeak-ng.so.1` and `--voice-data /directory/containing/espeak-ng-data`. The trainer sets the original eSpeak NG speech-noise seed (`1796352787`) and NumPy seed (`0x564F4355`). The recorded build used the eSpeak NG 1.52 library and voices from CachyOS `proton-cachyos-slr 1:11.0.20261015-1`, NumPy 2.5.5, FFTW 3.3.11, GCC 16.2.1 and Clang 23.1.5 on x86-64. On that system the eSpeak library is under `/usr/share/steam/compatibilitytools.d/proton-cachyos-slr/files/lib/x86_64-linux-gnu/` and its voice data is under `files/share/espeak-ng-data/`.
-
-Retraining from the generated mixtures and compiling the CUDA kernel on that setup reproduced both shipped files byte for byte. Run `sha256sum engine/weights.hpp engine/kernel.hpp` after building to compare. Other toolchain builds or voice datasets may produce different bytes.
-
-| Generated file | SHA-256 |
-| --- | --- |
-| `engine/weights.hpp` | `45082bb14c95d2537a530cff6782ad4e3e6a13718e387f134a195bea6c429a86` |
-| `engine/kernel.hpp` | `7481c43dc1ae44d7442d26538aa719ef61942f4fe5b3e57dc884cd8be7f15e96` |
-
-The recorded-speech evaluation uses FFmpeg to decode files in `/usr/share/sounds/alsa`. Run the same evaluator against a reference binary built from the 1.1.0 source to reproduce the baseline. The shorter filter check uses generated audio and verifies the slider, delay, silence, invalid samples and noise level changes.
-
-```sh
-g++ -std=c++20 -O2 engine/training/reference.cpp engine/spectrum.cpp $(pkg-config --cflags --libs gstreamer-fft-1.0) -o /tmp/vocum-reference
-python engine/training/check_filter.py /tmp/vocum-reference
-OPENBLAS_NUM_THREADS=1 python engine/training/evaluate.py /tmp/vocum-reference --strength .85
-OPENBLAS_NUM_THREADS=1 python engine/training/evaluate.py /tmp/vocum-reference
-```
+[Reproduce Classic using Beta 14](https://github.com/iruixos/Vocum/blob/beta-1.3.0-14/engine/MODEL.md#reproducing-the-model)

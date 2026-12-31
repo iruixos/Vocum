@@ -1,6 +1,8 @@
 #include "autostart.hpp"
+#include "identity.hpp"
 #include "loginportal.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -11,9 +13,10 @@
 
 namespace vocum {
 namespace {
-QString entryPath() {
+QString entryPath(bool preview = beta) {
     const auto config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
-    return config.isEmpty() ? QString{} : QDir(config).filePath("autostart/vocum-login.desktop");
+    return config.isEmpty() ? QString{} : QDir(config).filePath(preview ? "autostart/vocum-beta-login.desktop"
+                                                                      : "autostart/vocum-login.desktop");
 }
 
 QString desktopValue(QString value) {
@@ -33,6 +36,48 @@ QString quotedExecutable(const QString &path) {
     argument.replace('%', "%%");
     return desktopValue('"' + argument + '"');
 }
+
+QByteArray launcher(bool preview) {
+    QFile file(entryPath(preview));
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 65536) return {};
+    return file.readAll();
+}
+
+bool targetsThisCopy(const QByteArray& data) {
+    const auto image = qEnvironmentVariable("APPIMAGE");
+    const auto binary = image.isEmpty() ? QCoreApplication::applicationFilePath() : image;
+    for (const auto& line : data.split('\n')) {
+        if (line.startsWith("TryExec=")) {
+            const auto path = QString::fromUtf8(line.mid(8).trimmed());
+            if (path == desktopValue(binary) || QFileInfo(path) == QFileInfo(binary)) return true;
+        }
+        if (line.startsWith("Exec=") && (line.contains(quotedExecutable(binary).toUtf8()) ||
+            line.startsWith("Exec=" + binary.toUtf8() + ' ') ||
+            (image.isEmpty() && line.startsWith("Exec=vocum ")))) return true;
+    }
+    return false;
+}
+}
+
+bool allowLegacyFilterLogin() {
+    // An old --login-filter carries no channel. Never let a stale launcher
+    // for the other profile start this copy's saved microphone.
+    if (inVocumFlatpak()) return loginMode() == LoginMode::Filter;
+    const auto other = launcher(!beta);
+    return !other.contains(" --login-filter\n") || !targetsThisCopy(other);
+}
+
+void bindLegacyLogin() {
+    // Restrict migration to our own generated line for this exact executable.
+    // Preserve other copies, hidden/custom entries, and unrelated fields.
+    if (inVocumFlatpak() || QFileInfo(entryPath()).isSymLink() || loginMode() != LoginMode::Filter) return;
+    auto data = launcher(beta);
+    const QByteArray marker = " --login-filter\nX-Vocum-LoginMode=filter\n";
+    if (data.count(marker) != 1 || !data.contains("\nName=" + appTitle().toUtf8() + "\n") ||
+        !targetsThisCopy(data)) return;
+    data.replace(marker, " " + loginFlag(true).toUtf8() + "\nX-Vocum-LoginMode=filter\n");
+    QSaveFile file(entryPath());
+    if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size()) file.commit();
 }
 
 bool inVocumFlatpak() {
@@ -81,8 +126,9 @@ static bool writeDesktopEntry(LoginMode mode, QString &error) {
     }
 
     const QString image = qEnvironmentVariable("APPIMAGE");
-    QString executable = "vocum";
-    QString check = "vocum";
+    const auto pathToBinary = QCoreApplication::applicationFilePath();
+    QString executable = quotedExecutable(pathToBinary);
+    QString check = desktopValue(pathToBinary);
     if (!image.isEmpty()) {
         if (!QDir::isAbsolutePath(image)) {
             error = "The AppImage path must be absolute to start Vocum at login.";
@@ -94,10 +140,10 @@ static bool writeDesktopEntry(LoginMode mode, QString &error) {
         if (qgetenv("VOCUM_APPIMAGE_EXTRACTED") == "1")
             executable += " --appimage-extract-and-run";
     }
-    QByteArray contents = "[Desktop Entry]\nType=Application\nName=Vocum\nIcon=vocum\nTerminal=false\n";
+    QByteArray contents = "[Desktop Entry]\nType=Application\nName=" + appTitle().toUtf8() + "\nIcon=vocum\nTerminal=false\n";
     contents += "TryExec=" + check.toUtf8() + "\nExec=" + executable.toUtf8();
-    contents += mode == LoginMode::Filter ? " --login-filter\nX-Vocum-LoginMode=filter\n"
-                                          : " --login\nX-Vocum-LoginMode=open\n";
+    contents += " " + loginFlag(mode == LoginMode::Filter).toUtf8();
+    contents += mode == LoginMode::Filter ? "\nX-Vocum-LoginMode=filter\n" : "\nX-Vocum-LoginMode=open\n";
     QSaveFile file(path);
     if (file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size() && file.commit())
         return true;

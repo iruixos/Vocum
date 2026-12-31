@@ -2,7 +2,7 @@
 
 #include "theme.hpp"
 #include <QAbstractButton>
-#include <QDialog>
+#include <QJsonObject>
 #include <QVariantAnimation>
 
 class QCheckBox;
@@ -10,7 +10,7 @@ class QComboBox;
 class QLabel;
 class QProgressBar;
 class QPushButton;
-class QScrollArea;
+class QDialog;
 
 namespace vocum {
 
@@ -19,7 +19,7 @@ public:
     explicit VersionButton(QWidget *parent);
     QSize sizeHint() const override;
     void setTheme(Theme theme);
-    void setRelease(const QString &installed, const QString &available);
+    void setRelease(const QString &installed, const QString &available, int percent = -1);
     void syncMotion();
 
 protected:
@@ -30,29 +30,36 @@ protected:
 
 private:
     Theme theme_ = Theme::Dark;
+    QString installedLabel_;
     bool ready_ = false;
     QVariantAnimation pulse_{this};
 };
 
-class UpdateDialog final : public QDialog {
+class UpdateView final : public QWidget {
 public:
-    explicit UpdateDialog(QWidget *parent);
-    void fit();
-    void reject() override;
+    explicit UpdateView(QWidget *parent);
+    struct VersionChoice {
+        QString name;
+        QJsonObject offer;
+        QString published;
+    };
+    void setVersions(const QList<VersionChoice> &choices);
+    void refreshIcons();
 
-    QLabel *title, *detail, *preferenceError;
-    QCheckBox *automatic, *previews, *resume;
+    QLabel *title, *detail;
+    QLabel *pickerNote, *pickerWarning;
+    QComboBox *versions;
+    QPushButton *choose, *refresh, *prepare;
+    QCheckBox *legacy;
+    QCheckBox *automatic, *previews, *resume, *hold;
+    QComboBox *pause;
+    void updatePause(const QJsonObject &policy);
     QComboBox *interval;
     QProgressBar *progress;
-    QPushButton *dismiss, *check, *install, *releases;
+    QPushButton *back, *check, *later, *install, *releases;
     QWidget *preferences;
-    bool installing = false;
-
-private:
-    QScrollArea *scroll_;
 };
 
 QDialog *updateResult(QWidget *parent, const QString &version, const QString &result);
-void fitResult(QDialog *dialog);
 
 }

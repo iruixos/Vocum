@@ -17,12 +17,12 @@ import time
 sys.dont_write_bytecode = True
 UPDATER = Path(__file__).resolve().parent / 'packaging/updater'
 sys.path.insert(0, str(UPDATER.parent))
-from vocum_build import PROJECT, VERSION
+from vocum_build import PROJECT, VERSION, release_tag
 sys.path.pop(0)
 sys.path.insert(0, str(UPDATER))
 from installation import digest, matches
 from releases import (EDITIONS, LIMIT, MAX_SIZE, NAME, UpdateError, atom_tags, authenticate,
-                      channel_for, download, metadata, require, suffix, valid_tag)
+                      channel_for, download, metadata, require, valid_tag)
 sys.path.pop(0)
 
 PUBLIC = UPDATER / 'public.pem'
@@ -98,7 +98,7 @@ def run(args):
     signature = args.out / (NAME + '.sig')
     if args.action == 'create':
         revision = max(item['revision'] for item in items)
-        tag = args.tag if args.tag is not None else f'release-{VERSION}{suffix(revision)}'
+        tag = args.tag if args.tag is not None else release_tag(VERSION, revision)
         require(valid_tag(tag), 'Expected a simple release label without path separators')
         require(not args.out.exists(), 'Use a new metadata directory')
         require(1 <= args.days <= 365, 'Choose a lifetime of 1 to 365 days')
